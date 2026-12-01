@@ -11,6 +11,10 @@ export interface MapParams {
   continents: number;
   /** River abundance multiplier, 0.3–3. */
   riverDensity: number;
+  /** Number of kingdoms, 1–16. */
+  kingdoms: number;
+  /** Settlement density multiplier, 0.2–2.5. */
+  settlementDensity: number;
 }
 
 export interface SizePreset {
@@ -34,6 +38,8 @@ export const DEFAULT_PARAMS: Omit<MapParams, 'seed'> = {
   waterRatio: 0.6,
   continents: 3,
   riverDensity: 1,
+  kingdoms: 7,
+  settlementDensity: 1,
 };
 
 /** Real-world-ish scale used for the status bar and scale bar. */

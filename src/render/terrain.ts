@@ -1,6 +1,6 @@
 import { LAKE, LAND, OCEAN } from '../gen/hydrology';
 import type { World } from '../gen/world';
-import type { MapStyle } from './style';
+import type { LandColoring, MapStyle } from './style';
 
 /**
  * Per-cell "wetness" field whose 0-contour is every shoreline (ocean and lakes).
@@ -61,7 +61,7 @@ export function blur3(src: Float32Array, W: number, H: number): Float32Array {
  * bilinearly between neighbouring land cells (so biome edges are soft),
  * water is coloured by interpolated depth, and land gets NW-lit hillshading.
  */
-export function renderTerrain(world: World, style: MapStyle, scale: number): HTMLCanvasElement {
+export function renderTerrain(world: World, style: MapStyle, scale: number, mode: LandColoring = 'biome'): HTMLCanvasElement {
   const { width: W, height: H } = world.params;
   const { heights, hydro } = world;
   const N = W * H;
@@ -75,10 +75,21 @@ export function renderTerrain(world: World, style: MapStyle, scale: number): HTM
   for (let c = 0; c < N; c++) {
     isLand[c] = hydro.water[c] === LAND ? 1 : 0;
     if (isLand[c]) {
-      const rgb = style.landColor(world, c);
+      const rgb = style.landColor(world, c, mode);
       col[c * 3] = rgb[0];
       col[c * 3 + 1] = rgb[1];
       col[c * 3 + 2] = rgb[2];
+    }
+  }
+
+  // Soften categorical biome edges: blur each colour channel over land cells only.
+  {
+    const ch = new Float32Array(N);
+    const wsum = blur3(Float32Array.from(isLand), W, H);
+    for (let k = 0; k < 3; k++) {
+      for (let c = 0; c < N; c++) ch[c] = col[c * 3 + k] * isLand[c];
+      const bl = blur3(ch, W, H);
+      for (let c = 0; c < N; c++) if (isLand[c] && wsum[c] > 0) col[c * 3 + k] = bl[c] / wsum[c];
     }
   }
 
@@ -146,11 +157,12 @@ export function renderTerrain(world: World, style: MapStyle, scale: number): HTM
           g = (col[c00 * 3 + 1] * a00 + col[c10 * 3 + 1] * a10 + col[c01 * 3 + 1] * a01 + col[c11 * 3 + 1] * a11) / sum;
           b = (col[c00 * 3 + 2] * a00 + col[c10 * 3 + 2] * a10 + col[c01 * 3 + 2] * a01 + col[c11 * 3 + 2] * a11) / sum;
         } else {
-          [r, g, b] = style.landColor(world, c00);
+          [r, g, b] = style.landColor(world, c00, mode);
         }
         if (hs > 0) {
           const s = shade[c00] * w00 + shade[c10] * w10 + shade[c01] * w01 + shade[c11] * w11;
-          const f = 1 + s * hs;
+          // Highlights are capped so sunlit slopes don't wash out to white.
+          const f = 1 + Math.min(s * hs, 0.14);
           r *= f;
           g *= f;
           b *= f;

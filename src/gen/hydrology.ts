@@ -200,7 +200,7 @@ export function computeHydrology(
   }
   const meanPrecip = order.length ? precipSum / order.length : 1;
   // Scales with map area so river count is resolution independent.
-  const riverThreshold = (0.0011 * N * meanPrecip) / Math.max(0.1, riverDensity);
+  const riverThreshold = (0.0008 * N * meanPrecip) / Math.max(0.1, riverDensity);
 
   // --- 6. River tracing ---
   const isRiver = (c: number) => water[c] === LAND && flux[c] >= riverThreshold;

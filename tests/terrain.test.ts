@@ -12,6 +12,8 @@ const base: MapParams = {
   waterRatio: 0.6,
   continents: 3,
   riverDensity: 1,
+  kingdoms: 5,
+  settlementDensity: 1,
 };
 
 function hash(arr: ArrayLike<number>): number {

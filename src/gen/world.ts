@@ -1,44 +1,54 @@
-import { createRng } from '../core/random';
+import { classifyBiomes } from './biomes';
+import { computeClimate, type Climate } from './climate';
 import { generateHeightmap } from './heightmap';
 import { computeHydrology, type Hydrology } from './hydrology';
-import { fbm, makeNoise } from './noise';
 import type { MapParams } from './params';
+import { computeTerritory, generatePolitical, type Political } from './political';
 
 /**
- * A generated world: the editable source data (params + heights) plus every
- * layer derived from it. Derived layers are always recomputable from the
- * source, which is what makes terrain editing and save files simple.
+ * A generated world.
+ *
+ * Source data (what an edit changes and what a save file stores):
+ *   params, heights, political settlements/kingdoms.
+ * Derived layers (always recomputable from the source):
+ *   climate, hydro, biome, political.territory.
  */
 export interface World {
   params: MapParams;
   heights: Float32Array;
-  precip: Float32Array;
+  climate: Climate;
   hydro: Hydrology;
+  biome: Uint8Array;
+  political: Political;
 }
+
+export type NaturalWorld = Omit<World, 'political'>;
 
 export function generateWorld(params: MapParams): World {
   const heights = generateHeightmap(params);
-  return deriveWorld(params, heights);
+  const natural = deriveNatural(params, heights);
+  return { ...natural, political: generatePolitical(natural) };
 }
 
-/** Recompute everything that depends on the heightmap. */
-export function deriveWorld(params: MapParams, heights: Float32Array): World {
+/** Climate → hydrology → biomes, all from the heightmap. */
+export function deriveNatural(params: MapParams, heights: Float32Array): NaturalWorld {
   const { width: W, height: H } = params;
-  const precip = basePrecipitation(params);
-  const hydro = computeHydrology(heights, W, H, precip, params.riverDensity);
-  return { params, heights, precip, hydro };
+  const climate = computeClimate(params, heights);
+  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity);
+  const biome = classifyBiomes(params, heights, climate, hydro);
+  return { params, heights, climate, hydro, biome };
 }
 
-/** Phase 1 rainfall: smooth noise around 1.0. Replaced by the climate model in phase 2. */
-function basePrecipitation(params: MapParams): Float32Array {
-  const { width: W, height: H } = params;
-  const noise = makeNoise(createRng(params.seed).fork('rain'));
-  const out = new Float32Array(W * H);
-  const s = 1 / H;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      out[y * W + x] = 1 + 0.6 * fbm(noise, x * s * 2.5, y * s * 2.5, 3);
-    }
-  }
-  return out;
+/**
+ * Rebuild derived layers after the heightmap changed, keeping the user's
+ * settlements and kingdoms (settlements that ended up underwater are dropped).
+ */
+export function rederiveWorld(world: World): World {
+  const natural = deriveNatural(world.params, world.heights);
+  const { width: W } = world.params;
+  const settlements = world.political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === 0);
+  const kingdoms = world.political.kingdoms;
+  const territory = computeTerritory(natural, kingdoms, settlements);
+  for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
+  return { ...natural, political: { settlements, kingdoms, territory } };
 }

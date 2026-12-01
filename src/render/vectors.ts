@@ -2,7 +2,7 @@ import { sampleBilinear } from '../core/grid';
 import { createRng } from '../core/random';
 import { makeNoise } from '../gen/noise';
 import type { World } from '../gen/world';
-import { chaikin, marchingSquares, polylineToPath } from './contours';
+import { chaikin, marchingSquares } from './contours';
 import type { MapStyle } from './style';
 import { shorelineField } from './terrain';
 
@@ -19,34 +19,78 @@ export interface VectorLayers {
   rivers: RiverStroke[];
 }
 
+/**
+ * Geometry of the vector layers as plain typed arrays, so it can be built in a
+ * Web Worker and sent to the page cheaply. Points are interleaved x, y.
+ */
+export interface Polyline32 {
+  p: Float32Array;
+  closed: boolean;
+}
+
+export interface VectorData {
+  coast: Polyline32[];
+  ripples: Polyline32[][];
+  rivers: { p: Float32Array; width: number }[];
+}
+
 export function buildVectors(world: World, style: MapStyle): VectorLayers {
+  return vectorPaths(buildVectorData(world, style));
+}
+
+export function buildVectorData(world: World, style: MapStyle): VectorData {
   const field = shorelineField(world);
-  return { coast: buildCoast(world, field), ripples: buildRipples(world, field, style.ripples.count), rivers: buildRivers(world, style, field) };
+  const levels = [-0.016, -0.042, -0.08].slice(0, style.ripples.count);
+  return {
+    coast: contourData(world, field, 0, 4),
+    ripples: levels.map((level) => contourData(world, field, level, 6)),
+    rivers: riverChunks(world, style, field),
+  };
+}
+
+/** Turn geometry into canvas paths (main thread). */
+export function vectorPaths(d: VectorData): VectorLayers {
+  const toPath = (lines: Polyline32[]) => {
+    const path = new Path2D();
+    for (const l of lines) addPolyline(path, l.p, l.closed);
+    return path;
+  };
+  const rivers = d.rivers.map((r) => {
+    const path = new Path2D();
+    addPolyline(path, r.p, false);
+    return { path, width: r.width };
+  });
+  return { coast: toPath(d.coast), ripples: d.ripples.map(toPath), rivers };
+}
+
+function addPolyline(path: Path2D, p: Float32Array, closed: boolean): void {
+  if (p.length < 2) return;
+  path.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length; i += 2) path.lineTo(p[i], p[i + 1]);
+  if (closed) path.closePath();
+}
+
+function contourData(world: World, field: Float32Array, level: number, minPoints: number): Polyline32[] {
+  const { width: W, height: H } = world.params;
+  const out: Polyline32[] = [];
+  for (const l of marchingSquares(field, W, H, level, -1)) {
+    if (l.points.length < minPoints) continue;
+    const pts = chaikin(l.points, l.closed, 2);
+    const p = new Float32Array(pts.length * 2);
+    pts.forEach(([x, y], i) => {
+      p[i * 2] = x;
+      p[i * 2 + 1] = y;
+    });
+    out.push({ p, closed: l.closed });
+  }
+  return out;
 }
 
 /** Smooth vector outline of every shoreline (ocean and lakes). Fill it with 'evenodd' to get land. */
 export function buildCoast(world: World, field = shorelineField(world)): Path2D {
-  const { width: W, height: H } = world.params;
-  const coast = new Path2D();
-  for (const l of marchingSquares(field, W, H, 0, -1)) {
-    if (l.points.length < 4) continue;
-    polylineToPath(chaikin(l.points, l.closed, 2), l.closed, coast);
-  }
-  return coast;
-}
-
-/** Depth contours just offshore, drawn as the classic "ripple" lines around coasts. */
-function buildRipples(world: World, field: Float32Array, count: number): Path2D[] {
-  const { width: W, height: H } = world.params;
-  const levels = [-0.016, -0.042, -0.08].slice(0, count);
-  return levels.map((level) => {
-    const path = new Path2D();
-    for (const l of marchingSquares(field, W, H, level, -1)) {
-      if (l.points.length < 6) continue;
-      polylineToPath(chaikin(l.points, l.closed, 2), l.closed, path);
-    }
-    return path;
-  });
+  const path = new Path2D();
+  for (const l of contourData(world, field, 0, 4)) addPolyline(path, l.p, l.closed);
+  return path;
 }
 
 /** A smoothed river centre-line: [x, y, width] points in grid coordinates, source to mouth. */
@@ -145,31 +189,31 @@ function trimToLand(pts: P3[], wet: (x: number, y: number) => boolean): { pts: P
   return runs;
 }
 
-function buildRivers(world: World, style: MapStyle, field: Float32Array): RiverStroke[] {
-  const strokes: RiverStroke[] = [];
+function riverChunks(world: World, style: MapStyle, field: Float32Array): { p: Float32Array; width: number }[] {
+  const out: { p: Float32Array; width: number }[] = [];
   for (const line of riverLines(world, style.river, field)) {
     const sm = line.pts;
     // Split into short chunks of roughly constant width.
     let start = 0;
     while (start < sm.length - 1) {
       const end = Math.min(sm.length - 1, start + 6);
-      const path = new Path2D();
-      path.moveTo(sm[start][0], sm[start][1]);
+      const p = new Float32Array((end - start + 1) * 2);
       let w = 0;
-      for (let i = start + 1; i <= end; i++) {
-        path.lineTo(sm[i][0], sm[i][1]);
-        w += sm[i][2];
+      for (let i = start; i <= end; i++) {
+        p[(i - start) * 2] = sm[i][0];
+        p[(i - start) * 2 + 1] = sm[i][1];
+        if (i > start) w += sm[i][2];
       }
       let width = w / (end - start);
       // Estuary: the last stretch opens up a little where the river meets the sea.
       if (line.flare && end === sm.length - 1) width *= 1.3;
-      strokes.push({ path, width });
+      out.push({ p, width });
       start = end;
     }
   }
   // Wide strokes first so thin tributaries sit on top cleanly.
-  strokes.sort((a, b) => b.width - a.width);
-  return strokes;
+  out.sort((a, b) => b.width - a.width);
+  return out;
 }
 
 function chaikin3(pts: [number, number, number][]): [number, number, number][] {

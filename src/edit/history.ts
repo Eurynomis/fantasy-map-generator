@@ -145,6 +145,25 @@ export class MapDoc {
    * biomes and borders (needed after terrain changes).
    */
   commit(label: string, opts: { rederive?: boolean; kind?: ChangeKind } = {}): boolean {
+    if (!this.record(label)) return false;
+    if (opts.rederive) this.world = rederiveWorld(this.world);
+    this.emit(opts.kind ?? (this.undoStack[this.undoStack.length - 1].heights || this.undoStack[this.undoStack.length - 1].biome ? 'all' : 'political'));
+    return true;
+  }
+
+  /**
+   * Like `commit(label, { rederive: true })`, with the re-derivation done by
+   * `derive` (e.g. in a Web Worker) so the page keeps responding meanwhile.
+   */
+  async commitAsync(label: string, derive: (w: World) => Promise<World>): Promise<boolean> {
+    if (!this.record(label)) return false;
+    this.world = await derive(this.world);
+    this.emit('all');
+    return true;
+  }
+
+  /** Push the edit since `begin()` onto the undo stack (no rederive, no event). */
+  private record(label: string): boolean {
     const snap = this.snapshot;
     this.snapshot = null;
     if (!snap) return false;
@@ -158,8 +177,6 @@ export class MapDoc {
     this.redoStack = [];
     this.trim();
     this.modified = true;
-    if (opts.rederive) this.world = rederiveWorld(this.world);
-    this.emit(opts.kind ?? (heights || biome ? 'all' : 'political'));
     return true;
   }
 
@@ -212,7 +229,49 @@ export class MapDoc {
     return true;
   }
 
+  /** `undo()` with any terrain re-derivation done by `derive` (off the page). */
+  async undoAsync(derive: (w: World) => Promise<World>): Promise<boolean> {
+    const e = this.undoStack.pop();
+    if (!e) return false;
+    this.modified = true;
+    this.redoStack.push(e);
+    await this.restoreAsync(e, 'before', derive);
+    return true;
+  }
+
+  async redoAsync(derive: (w: World) => Promise<World>): Promise<boolean> {
+    const e = this.redoStack.pop();
+    if (!e) return false;
+    this.modified = true;
+    this.undoStack.push(e);
+    await this.restoreAsync(e, 'after', derive);
+    return true;
+  }
+
+  private async restoreAsync(e: Entry, which: 'before' | 'after', derive: (w: World) => Promise<World>): Promise<void> {
+    const { next, terrain } = this.restored(e, which);
+    if (terrain) {
+      this.world = await derive(next);
+      this.emit('all');
+    } else this.finishPolitical(e, next);
+  }
+
   private restore(e: Entry, which: 'before' | 'after'): void {
+    const { next, terrain } = this.restored(e, which);
+    if (terrain) {
+      this.world = rederiveWorld(next);
+      this.emit('all');
+    } else this.finishPolitical(e, next);
+  }
+
+  private finishPolitical(e: Entry, next: World): void {
+    next.political = retarget(next, next.political);
+    this.world = next;
+    this.emit(e.before.political === e.after.political ? 'meta' : 'political');
+  }
+
+  /** The world as it was before / after entry `e`, and whether its terrain must be re-derived. */
+  private restored(e: Entry, which: 'before' | 'after'): { next: World; terrain: boolean } {
     const m = e[which];
     const w = this.world;
     const heights = e.heights ? apply(w.heights, e.heights, which) : w.heights;
@@ -228,14 +287,7 @@ export class MapDoc {
       springs: [...m.springs],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
     };
-    if (sizeOrTerrain) {
-      this.world = rederiveWorld(next);
-      this.emit('all');
-    } else {
-      next.political = retarget(next, next.political);
-      this.world = next;
-      this.emit(e.before.political === e.after.political ? 'meta' : 'political');
-    }
+    return { next, terrain: !!sizeOrTerrain };
   }
 
   private trim(): void {

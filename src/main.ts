@@ -11,7 +11,9 @@ import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
-import { blankWorld, generateTitle, generateWorld } from './gen/world';
+import { blankWorld, generateTitle, type World } from './gen/world';
+import type { RenderBuild } from './render/build';
+import { runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { autosave } from './io/autosave';
@@ -58,30 +60,63 @@ const store = {
 
 const renderer = new Renderer(canvas, styleById(store.get('fmg.style') ?? 'vintage'));
 const initialParams: MapParams = readParamsFromHash() ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
-const doc = new MapDoc(generateWorld(initialParams));
+// A cheap empty world stands in until the first real one arrives from the worker.
+const doc = new MapDoc(blankWorld(initialParams));
 let lastGenMs = 0;
 let realmRolls = 0;
 
 // ---------- busy indicator ----------
+// Slow steps run one after another (a queue), so a second click can't start
+// work on a world that is still being computed. Heavy work happens in a Web
+// Worker, so the page — and the spinner — keep responding meanwhile.
 let busyDepth = 0;
-function busy(text: string, fn: () => void | Promise<void>): void {
+let busyQueue: Promise<void> = Promise.resolve();
+function busy(text: string, fn: () => void | Promise<unknown>): void {
   busyDepth++;
   busyText.textContent = text;
   busyEl.hidden = false;
-  // Let the browser paint the spinner before the heavy work runs.
-  requestAnimationFrame(() =>
-    setTimeout(async () => {
-      try {
-        await fn();
-      } catch (e) {
-        console.error(e);
-        toast(e instanceof Error && e.message ? `Something went wrong: ${e.message}` : 'Something went wrong.', 6000);
-      } finally {
-        if (--busyDepth === 0) busyEl.hidden = true;
-      }
-    }, 16),
+  busyQueue = busyQueue.then(
+    () =>
+      new Promise<void>((done) =>
+        // Let the browser paint the spinner before any work on the page.
+        requestAnimationFrame(() =>
+          setTimeout(async () => {
+            busyText.textContent = text;
+            try {
+              await fn();
+            } catch (e) {
+              console.error(e);
+              toast(e instanceof Error && e.message ? `Something went wrong: ${e.message}` : 'Something went wrong.', 6000);
+            } finally {
+              if (--busyDepth === 0) busyEl.hidden = true;
+              done();
+            }
+          }, 0),
+        ),
+      ),
   );
 }
+
+// ---------- world jobs (Web Worker) ----------
+/** Render data computed with a world in the worker, picked up by the renderer when the doc switches to that world. */
+const builds = new WeakMap<World, RenderBuild>();
+
+async function worldJob(job: { op: 'generate' | 'blank'; params: MapParams } | { op: 'rederive'; world: World }): Promise<World> {
+  const b = await runWorldJob({ ...job, styleId: renderer.style.id, mode: renderer.landMode });
+  builds.set(b.world, b);
+  return b.world;
+}
+
+/** Compute the render data for `world` itself (style change, loaded file) in the worker. */
+async function renderInWorker(world: World, style = renderer.style): Promise<RenderBuild> {
+  const b = await runWorldJob({ op: 'render', world, styleId: style.id, mode: renderer.landMode });
+  // The worker sent back a copy; keep the document's own world object.
+  b.world = world;
+  builds.set(world, b);
+  return b;
+}
+
+const deriveInWorker = (w: World) => worldJob({ op: 'rederive', world: w });
 
 let toastTimer = 0;
 function toast(msg: string, ms = 3200): void {
@@ -100,6 +135,8 @@ const tools = new Tools(
     renderer,
     busy,
     toast,
+    commitTerrain: (label, text) => busy(text, () => doc.commitAsync(label, deriveInWorker)),
+    isBusy: () => busyDepth > 0,
     inspectSettlement: (id, x, y) => inspector.settlement(id, x, y),
     inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),
     inspectTitle: (x, y) => inspector.title(x, y),
@@ -113,19 +150,21 @@ const tools = new Tools(
 
 function undo(): void {
   if (!doc.canUndo) return;
-  busy('Undoing…', () => void doc.undo());
+  busy('Undoing…', () => doc.undoAsync(deriveInWorker));
 }
 
 function redo(): void {
   if (!doc.canRedo) return;
-  busy('Redoing…', () => void doc.redo());
+  busy('Redoing…', () => doc.redoAsync(deriveInWorker));
 }
 
 doc.onChange((kind: ChangeKind) => {
   const world = doc.world;
   const sizeChanged = renderer.world?.params.width !== world.params.width || renderer.world?.params.height !== world.params.height;
   if (kind === 'all' || renderer.world !== world) {
-    renderer.setWorld(world);
+    const b = builds.get(world);
+    if (b) renderer.adopt(b);
+    else renderer.setWorld(world);
   } else if (kind === 'political') {
     renderer.rebuildPolitical();
   } else {
@@ -187,10 +226,10 @@ function readControls(): MapParams {
 
 function regenerate(next: MapParams, label = 'Generate world'): void {
   inspector.close();
-  busy('Shaping the world…', () => {
+  busy('Shaping the world…', async () => {
     const hadWork = doc.modified;
     const t0 = performance.now();
-    const world = generateWorld(next);
+    const world = await worldJob({ op: 'generate', params: next });
     lastGenMs = performance.now() - t0;
     doc.replace(world, label);
     if (hadWork) toast('Your edited map was replaced — press Ctrl+Z (or Undo) to bring it back.', 6000);
@@ -215,9 +254,9 @@ inSize.addEventListener('change', () => regenerate(readControls(), 'Change map s
 
 $('btn-blank').addEventListener('click', () => {
   inspector.close();
-  busy('Clearing the seas…', () => {
+  busy('Clearing the seas…', async () => {
     const hadWork = doc.modified;
-    doc.replace(blankWorld({ ...readControls() }), 'Blank map', { edited: true });
+    doc.replace(await worldJob({ op: 'blank', params: { ...readControls() } }), 'Blank map', { edited: true });
     tools.setTool('raise');
     toast(
       hadWork
@@ -254,8 +293,10 @@ for (const s of STYLES) {
     if (renderer.style.id === s.id) return;
     markStyleButtons(s.id);
     store.set('fmg.style', s.id);
-    busy('Repainting…', () => {
-      renderer.setStyle(s);
+    busy('Repainting…', async () => {
+      const b = await renderInWorker(doc.world, s);
+      if (doc.world === b.world) renderer.adopt(b, s);
+      else renderer.setStyle(s);
       renderKingdomList();
     });
   });
@@ -310,9 +351,17 @@ for (const key of Object.keys(LAYER_LABELS) as (keyof LayerVisibility)[]) {
   cb.type = 'checkbox';
   cb.checked = renderer.layers[key];
   cb.addEventListener('change', () => {
+    const mode = renderer.landMode;
     renderer.layers[key] = cb.checked;
     store.set('fmg.layers', JSON.stringify(renderer.layers));
-    renderer.layersChanged();
+    if (renderer.landMode !== mode) {
+      // Recolouring the terrain is slow: do it in the worker.
+      busy('Repainting…', async () => {
+        const b = await renderInWorker(doc.world);
+        if (doc.world === b.world && renderer.landMode === b.mode) renderer.adopt(b);
+        else renderer.layersChanged();
+      });
+    } else renderer.layersChanged();
   });
   label.append(cb, LAYER_LABELS[key]);
   layerChecks.append(label);
@@ -349,7 +398,7 @@ function renderKingdomList(): void {
       const z = Math.max(renderer.camera.zoom, renderer.fitZoom() * 2.5);
       const { width, height } = renderer.viewSize;
       renderer.camera = { zoom: z, x: width / 2 - cap.x * z, y: height / 2 - cap.y * z };
-      renderer.requestDraw();
+      renderer.requestView();
       inspector.kingdom(k.id, width / 2, height / 2);
     });
     list.append(li);
@@ -437,6 +486,7 @@ async function openProjectText(text: string, label: string): Promise<void> {
     inspector.close();
     const hadWork = doc.modified;
     if (style) adoptStyle(styleById(style));
+    await renderInWorker(world);
     doc.replace(world, `Open ${label}`);
     renderer.fit();
     toast(hadWork ? `Opened “${world.title}”. Your previous map is one Undo away.` : `Opened “${world.title}”.`, hadWork ? 6000 : 3200);
@@ -539,6 +589,7 @@ $('btn-restore').addEventListener('click', () =>
       return;
     }
     if (saved.style) adoptStyle(styleById(saved.style));
+    await renderInWorker(saved.world);
     doc.replace(saved.world, 'Restore session', { edited: true });
     renderer.fit();
     closeRestore();
@@ -667,8 +718,13 @@ function readParamsFromHash(): MapParams | null {
 // ---------- boot ----------
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 renderer.resize();
-renderer.setWorld(doc.world);
-renderer.fit();
+busy('Shaping the world…', async () => {
+  const t0 = performance.now();
+  const world = await worldJob({ op: 'generate', params: initialParams });
+  lastGenMs = performance.now() - t0;
+  doc.reset(world);
+  renderer.fit();
+});
 syncControls();
 renderKingdomList();
 updateStatus();

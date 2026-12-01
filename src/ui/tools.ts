@@ -12,8 +12,12 @@ export type ToolId = 'select' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river'
 export interface ToolHost {
   doc: MapDoc;
   renderer: Renderer;
-  /** Run a slow step (rederive) behind the busy indicator. */
-  busy(text: string, fn: () => void): void;
+  /** Run a slow step behind the busy indicator (queued; may be async). */
+  busy(text: string, fn: () => void | Promise<unknown>): void;
+  /** Record the pending terrain edit and re-derive rivers, climate and borders off the page. */
+  commitTerrain(label: string, text: string): void;
+  /** True while a queued slow step is running (editing is paused). */
+  isBusy(): boolean;
   toast(msg: string): void;
   inspectSettlement(id: number, sx: number, sy: number): void;
   inspectKingdom(id: number, sx: number, sy: number): void;
@@ -120,7 +124,7 @@ export class Tools {
     canvas.classList.add(BRUSH_TOOLS.has(id) ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
     if (id !== 'select') this.host.closeInspector();
     this.buildOptions();
-    this.host.renderer.requestDraw();
+    this.host.renderer.requestOverlay();
   }
 
   private buildOptions(): void {
@@ -136,7 +140,7 @@ export class Tools {
       o.append(
         slider(t === 'river' ? 'Valley' : 'Size', 1, 40, 1, this.size, (v) => {
           this.size = v;
-          this.host.renderer.requestDraw();
+          this.host.renderer.requestOverlay();
         }),
       );
     }
@@ -218,7 +222,7 @@ export class Tools {
     if (e.key === '[' || e.key === ']') {
       this.size = Math.max(1, Math.min(40, this.size + (e.key === ']' ? 2 : -2)));
       this.buildOptions();
-      this.host.renderer.requestDraw();
+      this.host.renderer.requestOverlay();
     }
     if (e.key === 'Escape') {
       this.host.closeInspector();
@@ -234,11 +238,11 @@ export class Tools {
         const r = this.host.renderer;
         const { x, y, zoom } = r.camera;
         this.mouse = { x: wx * zoom + x, y: wy * zoom + y };
-        if (this.tool !== 'select') r.requestDraw();
+        if (this.tool !== 'select') r.requestOverlay();
       },
       onLeave: () => {
         this.mouse = null;
-        this.host.renderer.requestDraw();
+        this.host.renderer.requestOverlay();
       },
       onPointerDown: (wx, wy, e) => this.down(wx, wy, e),
       onPointerDrag: (wx, wy) => this.move(wx, wy),
@@ -253,7 +257,8 @@ export class Tools {
   }
 
   private down(wx: number, wy: number, e: PointerEvent): boolean {
-    if (this.spaceDown) return false;
+    // While the world is being re-derived, edits wait (the view can still pan).
+    if (this.spaceDown || this.host.isBusy()) return false;
     const { doc } = this.host;
     if (this.tool === 'select') {
       const p = this.local(e);
@@ -298,7 +303,7 @@ export class Tools {
       this.dab(wx, wy);
     } else if (STROKE_TOOLS.has(this.tool)) {
       this.stroke.push([wx, wy]);
-      this.host.renderer.requestDraw();
+      this.host.renderer.requestOverlay();
     }
   }
 
@@ -340,22 +345,20 @@ export class Tools {
         // Painting doesn't move water: no need to recompute rivers.
         doc.commit(label);
       } else {
-        this.host.busy('Updating rivers and climate…', () => doc.commit(label, { rederive: true }));
+        this.host.commitTerrain(label, 'Updating rivers and climate…');
       }
       return;
     }
     const stroke = this.stroke;
     this.stroke = [];
-    renderer.requestDraw();
+    renderer.requestOverlay();
     if (stroke.length < 2) return;
     const w = doc.world;
     const { width: W, height: H } = w.params;
     if (tool === 'ridge') {
-      this.host.busy('Raising mountains…', () => {
-        doc.begin();
-        applyRidge(w.heights, W, H, stroke, Math.max(3, this.size), this.strength);
-        doc.commit('Mountain range', { rederive: true });
-      });
+      doc.begin();
+      applyRidge(w.heights, W, H, stroke, Math.max(3, this.size), this.strength);
+      this.host.commitTerrain('Mountain range', 'Raising mountains…');
     } else if (tool === 'river') {
       doc.begin();
       const carved = carveRiver(w.heights, W, H, w.hydro.water, stroke);
@@ -374,7 +377,7 @@ export class Tools {
         carveRiver(w.heights, W, H, w.hydro.water, carved.cells.map((c) => [c % W, Math.floor(c / W)] as Point));
       }
       w.springs.push(carved.spring);
-      this.host.busy('Carving the river…', () => doc.commit('Draw river', { rederive: true }));
+      this.host.commitTerrain('Draw river', 'Carving the river…');
     }
   }
 

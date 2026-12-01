@@ -41,7 +41,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
     cam.x = sx - (sx - cam.x) * k;
     cam.y = sy - (sy - cam.y) * k;
     cam.zoom = zoom;
-    renderer.requestDraw();
+    renderer.requestView();
   };
 
   canvas.addEventListener(
@@ -96,7 +96,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
         const d = pinchDistance();
         if (lastPinch > 0) zoomAt(mid.x, mid.y, d / lastPinch);
         lastPinch = d;
-        renderer.requestDraw();
+        renderer.requestView();
         return;
       }
       pointers.set(e.pointerId, p);
@@ -104,7 +104,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
       if (panning) {
         renderer.camera.x += p.x - prev.x;
         renderer.camera.y += p.y - prev.y;
-        renderer.requestDraw();
+        renderer.requestView();
       } else if (toolDrag) {
         const [wx, wy] = renderer.screenToWorld(p.x, p.y);
         hooks.onPointerDrag?.(wx, wy, e);
@@ -168,7 +168,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
       default:
         return;
     }
-    renderer.requestDraw();
+    renderer.requestView();
   });
 }
 

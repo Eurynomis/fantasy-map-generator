@@ -7,9 +7,11 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPHS, MAX_RISE } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
-import { buildSymbols, lodFor, type Symbols } from './symbols';
-import { paintTerrain, prepareTerrain, terrainScaleFor, type TerrainFields } from './terrain';
-import { buildCoast, buildVectors, type VectorLayers } from './vectors';
+import { buildSymbols, lodFor, symbolsFromData, type Symbols } from './symbols';
+import { chaikin, marchingSquares, polylineToPath } from './contours';
+import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
+import { buildVectors, vectorPaths, type VectorLayers } from './vectors';
+import type { RenderBuild } from './build';
 
 /** screen = world * zoom + (x, y), in CSS pixels. */
 export interface Camera {
@@ -60,6 +62,12 @@ export interface CellRect {
  * strokes and text, so panning and zooming stay smooth. During a brush stroke
  * only the touched part of the raster is repainted.
  */
+/** Quiet time after the last pan / zoom event before a sharp frame is drawn. */
+const SETTLE_MS = 140;
+/** Largest side of the low-resolution whole-map cache, in pixels. */
+const WORLD_CACHE_MAX = 2048;
+const MAX_DPR = 2;
+
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
   camera: Camera = { x: 0, y: 0, zoom: 1 };
@@ -88,12 +96,44 @@ export class Renderer {
   private kingdoms: KingdomShape[] = [];
   private symbols: Symbols | null = null;
   private frame = 0;
+  /** Content changed since the snapshot was drawn. */
+  private dirty = true;
+  /** A pan / zoom gesture is in progress. */
+  private interacting = false;
+  private settleTimer = 0;
+  /** Last sharp frame (map + labels, no tool overlay) and the camera it was drawn with. */
+  private snap: HTMLCanvasElement | null = null;
+  private snapCam: Camera | null = null;
+  /** Spare buffer the next sharp frame is drawn into. */
+  private back: HTMLCanvasElement | null = null;
+  /** Whole map at low resolution, to fill areas a gesture uncovers. */
+  private worldCache: { canvas: HTMLCanvasElement; margin: number; scale: number } | null = null;
+  /** Display layers under the map canvas, used during gestures (see gestureFrame). */
+  private layersEl: { snap: HTMLCanvasElement; under: HTMLCanvasElement } | null = null;
+  private gesture = false;
+  private worldCacheJob = 0;
+  /** Cells changed by a brush since the last frame (redrawn on their own). */
+  private pendingRegion: CellRect | null = null;
   private cssW = 1;
   private cssH = 1;
 
   constructor(readonly canvas: HTMLCanvasElement, style: MapStyle) {
     this.ctx = canvas.getContext('2d')!;
     this.style = style;
+    const parent = canvas.parentElement;
+    if (parent) {
+      const layer = () => {
+        const c = document.createElement('canvas');
+        c.className = 'map-layer';
+        c.setAttribute('aria-hidden', 'true');
+        parent.insertBefore(c, canvas);
+        return c;
+      };
+      // Order matters: the whole-map image goes under the last sharp frame.
+      const under = layer();
+      const snap = layer();
+      this.layersEl = { snap, under };
+    }
   }
 
   setWorld(world: World): void {
@@ -104,6 +144,38 @@ export class Renderer {
   setStyle(style: MapStyle): void {
     this.style = style;
     this.rebuild();
+  }
+
+  /** Terrain colouring the current layers ask for. */
+  get landMode(): LandColoring {
+    return this.layers.biomes ? 'biome' : 'height';
+  }
+
+  /**
+   * Take a world together with everything derived from it (computed in the
+   * Web Worker), instead of rebuilding here. Falls back to a rebuild if the
+   * build was made for another style or colouring.
+   */
+  adopt(build: RenderBuild, style = this.style): void {
+    this.style = style;
+    this.world = build.world;
+    if (build.styleId !== style.id || build.mode !== this.landMode) {
+      this.rebuild();
+      return;
+    }
+    this.previewing = false;
+    const canvas = document.createElement('canvas');
+    canvas.width = build.terrain.w;
+    canvas.height = build.terrain.h;
+    canvas.getContext('2d')!.putImageData(new ImageData(build.terrain.data, build.terrain.w, build.terrain.h), 0, 0);
+    this.terrain = canvas;
+    this.terrainScale = build.scale;
+    this.terrainMode = build.mode;
+    this.fields = build.fields;
+    this.vectors = vectorPaths(build.vectors);
+    this.symbols = build.symbols ? symbolsFromData(build.symbols) : null;
+    this.rebuildPolitical();
+    this.relayout();
   }
 
   /** Rebuild all cached layers (after generation, a terrain edit or a style change). */
@@ -167,11 +239,92 @@ export class Renderer {
       }
       this.previewing = true;
     }
-    this.fields = prepareTerrain(w, this.style, this.terrainMode ?? 'biome');
-    paintTerrain(this.terrain, w, this.style, this.fields, this.terrainScale, rect);
-    if (opts.heights && this.vectors) this.vectors = { ...this.vectors, coast: buildCoast(w), ripples: [] };
-    this.requestDraw();
+    // Only the fields and pixels around the dab are recomputed.
+    const mode = this.terrainMode ?? 'biome';
+    if (!this.fields) this.fields = prepareTerrain(w, this.style, mode);
+    const changed = updateTerrainFields(this.fields, w, this.style, mode, rect);
+    paintTerrain(this.terrain, w, this.style, this.fields, this.terrainScale, changed);
+    this.worldCache = null;
+    const p = this.pendingRegion;
+    this.pendingRegion = p
+      ? { x0: Math.min(p.x0, changed.x0), y0: Math.min(p.y0, changed.y0), x1: Math.max(p.x1, changed.x1), y1: Math.max(p.y1, changed.y1) }
+      : changed;
+    this.schedule();
   }
+
+  /**
+   * Redraw only the screen area over `r` (cells) into the snapshot. Used while
+   * sculpting: the coastline there comes from a local contour of the updated
+   * shoreline field, so nothing is rebuilt for the whole map.
+   */
+  private redrawRegion(snap: HTMLCanvasElement, r: CellRect): void {
+    const w = this.world!;
+    const ctx = snap.getContext('2d')!;
+    const dpr = this.canvas.width / this.cssW;
+    const { x, y, zoom } = this.camera;
+    const sx0 = Math.max(0, Math.floor(dpr * (x + (r.x0 - 2) * zoom)) - 2);
+    const sy0 = Math.max(0, Math.floor(dpr * (y + (r.y0 - 2) * zoom)) - 2);
+    const sx1 = Math.min(snap.width, Math.ceil(dpr * (x + (r.x1 + 2) * zoom)) + 2);
+    const sy1 = Math.min(snap.height, Math.ceil(dpr * (y + (r.y1 + 2) * zoom)) + 2);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    ctx.rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    ctx.clip();
+    ctx.fillStyle = this.style.background;
+    ctx.fillRect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
+    const vec = this.vectors!;
+    this.vectors = { ...vec, coast: this.localCoast(w, r), ripples: [] };
+    try {
+      this.drawMap(ctx, zoom * dpr, { x0: r.x0 - 3, y0: r.y0 - 3, x1: r.x1 + 3, y1: r.y1 + 3 });
+    } finally {
+      this.vectors = vec;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Names outside the stroke are still shown from the snapshot; redraw the
+    // part that falls inside the region (the overlay normally pauses while sculpting).
+    const wasPreviewing = this.previewing;
+    this.previewing = false;
+    this.drawOverlay(ctx, {
+      scale: zoom * dpr,
+      ox: x * dpr,
+      oy: y * dpr,
+      width: snap.width,
+      height: snap.height,
+      ui: dpr,
+      zoomRatio: zoom / this.fitZoom(),
+      bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
+    });
+    this.previewing = wasPreviewing;
+    ctx.restore();
+  }
+
+  /** Coastline of a window around `r`, from the current shoreline field. */
+  private localCoast(w: World, r: CellRect): Path2D {
+    const { width: W, height: H } = w.params;
+    const M = 6;
+    const x0 = Math.max(0, r.x0 - M);
+    const y0 = Math.max(0, r.y0 - M);
+    const x1 = Math.min(W - 1, r.x1 + M);
+    const y1 = Math.min(H - 1, r.y1 + M);
+    const SW = x1 - x0 + 1;
+    const SH = y1 - y0 + 1;
+    const sub = new Float32Array(SW * SH);
+    const wet = this.fields!.wet;
+    for (let yy = 0; yy < SH; yy++) for (let xx = 0; xx < SW; xx++) sub[yy * SW + xx] = wet[(y0 + yy) * W + x0 + xx];
+    // Where the window is cut inside the map, lines along its edge are an
+    // artefact; they fall outside the clipped region, so they never show.
+    const path = new Path2D();
+    for (const l of marchingSquares(sub, SW, SH, 0, -1)) {
+      if (l.points.length < 4) continue;
+      const pts = chaikin(l.points, l.closed, 2).map(([px, py]) => [px + x0, py + y0] as [number, number]);
+      polylineToPath(pts, l.closed, path);
+    }
+    return path;
+  }
+
 
   /** Call after toggling layers. */
   layersChanged(): void {
@@ -180,7 +333,8 @@ export class Renderer {
   }
 
   resize(): void {
-    const dpr = window.devicePixelRatio || 1;
+    // Beyond 2× the extra pixels cost a lot of fill time and are hard to see.
+    const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
     const rect = this.canvas.getBoundingClientRect();
     const oldW = this.cssW;
     const oldH = this.cssH;
@@ -214,7 +368,7 @@ export class Renderer {
       x: (this.cssW - W * zoom) / 2 + 0.5 * zoom,
       y: (this.cssH - H * zoom) / 2 + 0.5 * zoom,
     };
-    this.requestDraw();
+    this.schedule();
   }
 
   screenToWorld(sx: number, sy: number): [number, number] {
@@ -222,7 +376,33 @@ export class Renderer {
     return [(sx - x) / zoom, (sy - y) / zoom];
   }
 
+  /** The map's content changed: redraw everything sharply on the next frame. */
   requestDraw(): void {
+    this.dirty = true;
+    this.worldCache = null;
+    this.schedule();
+  }
+
+  /**
+   * Only the camera moved (pan / zoom / pinch). While the gesture lasts, frames
+   * are composed from cached bitmaps; a sharp frame is drawn once it settles.
+   */
+  requestView(): void {
+    this.interacting = true;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => {
+      this.interacting = false;
+      this.schedule();
+    }, SETTLE_MS);
+    this.schedule();
+  }
+
+  /** Only the tool overlay (brush cursor, stroke preview) changed. */
+  requestOverlay(): void {
+    this.schedule();
+  }
+
+  private schedule(): void {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -231,42 +411,181 @@ export class Renderer {
   }
 
   draw(): void {
+    if (!this.world || !this.terrain || !this.vectors) {
+      this.drawFull();
+      return;
+    }
+    const c = this.camera;
+    const s = this.snapCam;
+    const moved = !s || s.x !== c.x || s.y !== c.y || s.zoom !== c.zoom;
+    const snap = this.snap;
+    if (snap && !this.dirty && !moved && this.pendingRegion) {
+      this.redrawRegion(snap, this.pendingRegion);
+      this.pendingRegion = null;
+      this.blit(() => this.ctx.drawImage(snap, 0, 0));
+    } else if (snap && !this.dirty && !moved) {
+      // Nothing changed under the overlay: reuse the last frame.
+      this.blit(() => this.ctx.drawImage(snap, 0, 0));
+    } else if (snap && !this.dirty && this.interacting && s && this.layersEl) {
+      this.gestureFrame(s);
+    } else {
+      this.pendingRegion = null;
+      this.drawFull();
+      this.saveSnapshot();
+      if (!this.worldCache) this.scheduleWorldCache();
+    }
+  }
+
+  private blit(paint: () => void): void {
+    this.endGesture();
     const ctx = this.ctx;
-    const dpr = this.canvas.width / this.cssW;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = this.style.background;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!this.world || !this.terrain || !this.vectors) return;
-    const { x, y, zoom } = this.camera;
-    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
-    const [vx0, vy0] = this.screenToWorld(0, 0);
-    const [vx1, vy1] = this.screenToWorld(this.cssW, this.cssH);
-    const screen: ScreenView = {
-      scale: zoom * dpr,
-      ox: x * dpr,
-      oy: y * dpr,
-      width: this.canvas.width,
-      height: this.canvas.height,
-      ui: dpr,
-      zoomRatio: zoom / this.fitZoom(),
-      bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
-    };
-    if (this.layers.symbols) this.computeKeepOut(screen);
-    this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const placed = this.drawOverlay(ctx, screen);
-    // Store hit-test data in CSS pixels.
-    this.placed = placed.map((p) => ({
-      ...p,
-      sx: p.sx / dpr,
-      sy: p.sy / dpr,
-      r: p.r / dpr,
-      label: p.label && { x0: p.label.x0 / dpr, y0: p.label.y0 / dpr, x1: p.label.x1 / dpr, y1: p.label.y1 / dpr },
-    }));
-    if (this.toolOverlay) {
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.toolOverlay(ctx, dpr);
+    paint();
+    this.drawToolOverlay();
+  }
+
+  /**
+   * A frame during a gesture costs no drawing at all: the last sharp frame and
+   * the low-resolution whole-map image sit in two canvases under the (now
+   * transparent) map canvas, and only their CSS transforms change, which the
+   * browser composites on the GPU.
+   */
+  private gestureFrame(s: Camera): void {
+    const L = this.layersEl!;
+    if (!this.gesture) {
+      this.gesture = true;
+      const snap = this.snap!;
+      L.snap.width = snap.width;
+      L.snap.height = snap.height;
+      L.snap.style.width = `${this.cssW}px`;
+      L.snap.style.height = `${this.cssH}px`;
+      L.snap.getContext('2d')!.drawImage(snap, 0, 0);
+      L.snap.style.visibility = 'visible';
+      L.under.style.visibility = this.worldCache ? 'visible' : 'hidden';
+      L.snap.style.willChange = L.under.style.willChange = 'transform';
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
+    const { x, y, zoom } = this.camera;
+    const k = zoom / s.zoom;
+    L.snap.style.transform = `translate(${x - k * s.x}px, ${y - k * s.y}px) scale(${k})`;
+    const wc = this.worldCache;
+    if (wc) {
+      L.under.style.visibility = 'visible';
+      L.under.style.transform = `translate(${x - (wc.margin + 0.5) * zoom}px, ${y - (wc.margin + 0.5) * zoom}px) scale(${zoom / wc.scale})`;
+    }
+  }
+
+  /** Back to drawing on the map canvas itself. */
+  private endGesture(): void {
+    if (!this.gesture) return;
+    this.gesture = false;
+    const L = this.layersEl!;
+    for (const el of [L.snap, L.under]) {
+      el.style.visibility = 'hidden';
+      // Reset, so the next gesture starts from a 1:1 layer (a layer kept at an
+      // old scale can be re-rasterised blurry by the compositor).
+      el.style.transform = '';
+      el.style.willChange = 'auto';
+    }
+  }
+
+  /** The frame just drawn becomes the snapshot (double-buffered: no copy). */
+  private saveSnapshot(): void {
+    const drawn = this.back;
+    this.back = this.snap;
+    this.snap = drawn;
+    this.snapCam = { ...this.camera };
+    this.dirty = false;
+  }
+
+  /** Build the whole-map bitmap used to fill exposed areas mid-gesture, when the page is idle. */
+  private scheduleWorldCache(): void {
+    if (this.worldCacheJob) return;
+    const run = () => {
+      this.worldCacheJob = 0;
+      if (!this.world || this.worldCache || this.dirty) return;
+      // Never during a gesture: that is exactly when a long task would show.
+      if (this.interacting) {
+        this.scheduleWorldCache();
+        return;
+      }
+      const { width: W, height: H } = this.world.params;
+      const margin = 4;
+      const scale = Math.max(1, Math.min(4, Math.floor(Math.min(WORLD_CACHE_MAX / (W + 2 * margin), WORLD_CACHE_MAX / (H + 2 * margin)))));
+      const canvas = this.layersEl?.under ?? document.createElement('canvas');
+      canvas.width = Math.round((W + 2 * margin) * scale);
+      canvas.height = Math.round((H + 2 * margin) * scale);
+      canvas.style.width = `${canvas.width}px`;
+      canvas.style.height = `${canvas.height}px`;
+      const cx = canvas.getContext('2d')!;
+      cx.fillStyle = this.style.background;
+      cx.fillRect(0, 0, canvas.width, canvas.height);
+      cx.setTransform(scale, 0, 0, scale, (margin + 0.5) * scale, (margin + 0.5) * scale);
+      const keep = this.symbolKeepOut;
+      this.drawMap(cx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 });
+      this.symbolKeepOut = keep;
+      this.worldCache = { canvas, margin, scale };
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    this.worldCacheJob = ric ? ric(run, { timeout: 1500 }) : window.setTimeout(run, 300);
+  }
+
+  private drawToolOverlay(): void {
+    if (!this.toolOverlay) return;
+    const dpr = this.canvas.width / this.cssW;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.toolOverlay(this.ctx, dpr);
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /** A complete, sharp frame: map, labels and tool overlay. */
+  private drawFull(): void {
+    if (this.canvas.parentElement) this.canvas.parentElement.style.background = this.style.background;
+    // Draw the map into an offscreen layer, so it can be kept as the snapshot
+    // without the tool overlay, then copy it to the screen.
+    let layer = this.back;
+    if (!layer || layer.width !== this.canvas.width || layer.height !== this.canvas.height) {
+      layer = this.back = document.createElement('canvas');
+      layer.width = this.canvas.width;
+      layer.height = this.canvas.height;
+    }
+    const ctx = layer.getContext('2d')!;
+    const dpr = this.canvas.width / this.cssW;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = this.style.background;
+    ctx.fillRect(0, 0, layer.width, layer.height);
+    if (this.world && this.terrain && this.vectors) {
+      const { x, y, zoom } = this.camera;
+      ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
+      const [vx0, vy0] = this.screenToWorld(0, 0);
+      const [vx1, vy1] = this.screenToWorld(this.cssW, this.cssH);
+      const screen: ScreenView = {
+        scale: zoom * dpr,
+        ox: x * dpr,
+        oy: y * dpr,
+        width: layer.width,
+        height: layer.height,
+        ui: dpr,
+        zoomRatio: zoom / this.fitZoom(),
+        bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
+      };
+      if (this.layers.symbols) this.computeKeepOut(screen);
+      this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const placed = this.drawOverlay(ctx, screen);
+      // Store hit-test data in CSS pixels.
+      this.placed = placed.map((p) => ({
+        ...p,
+        sx: p.sx / dpr,
+        sy: p.sy / dpr,
+        r: p.r / dpr,
+        label: p.label && { x0: p.label.x0 / dpr, y0: p.label.y0 / dpr, x1: p.label.x1 / dpr, y1: p.label.y1 / dpr },
+      }));
+    }
+    this.blit(() => this.ctx.drawImage(layer, 0, 0));
   }
 
   /**

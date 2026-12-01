@@ -113,6 +113,7 @@ src/
   io/        project file (validate / migrate), codec, 16-bit PNG writer, autosave, download
   render/    terrain raster, contours, rivers, borders, symbols, labels, decorations, styles, renderer
   ui/        camera (pan/zoom), toolbar & tools, inspector
+  worker/    Web Worker: world generation / re-derivation and render data off the page
   main.ts    wires panel, tools, document and renderer together
 tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools, history, project files, PNG)
 ```
@@ -185,6 +186,26 @@ Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebui
 - Symbols are drawn after rivers and the coastline (nearer peaks hide them), under borders and labels.
 
 **Rivers and the coast.** The hydrology traces a river to the centre of the first water cell, and meander plus smoothing move points further, so a raw river line pokes into the sea. Rivers are therefore cut at the shoreline contour (the same field the coast is drawn from), split where they skim an inlet, given a slightly wider last stretch as an estuary, and finally clipped to land when drawn so stroke width and round caps can never spill into the sea at any zoom. This also applies to rivers drawn with the River tool.
+
+## Performance
+
+Measured with `scratch`-style Playwright scripts in headless Chromium **without a GPU** (all canvas work on the CPU, so these are pessimistic), seed `winter-crown-1228`, Medium map (576 × 384). "Mobile" = 390 × 844 screen at DPR 3 with the CPU slowed down 4×. Figures are frames per second while the action runs, and the longest main-thread task.
+
+| Action | Desktop before → after | Mobile before → after |
+|---|---|---|
+| Pan (whole map) | 17 → 59 fps | 4 → 57 fps |
+| Zoom (wheel) | 38 → 60 fps (worst frame 167 → 50 ms) | 5 → 58 fps |
+| Pan zoomed in (6×) | 18 → 59 fps | 2 → 60 fps |
+| Brush drag | 29 → 60 fps | 9 → 42 fps |
+| Brush release (rivers recomputed) | page frozen 1.1 s → longest task 92 ms | 0.5 s → 0.3 s |
+| Generate | page frozen 1.3 s → longest task 97 ms | 5.4 s → 0.5 s |
+
+How:
+- **Pan and zoom draw nothing.** After a sharp frame the map is kept as a snapshot. During a gesture the map canvas is cleared to transparent, and only the CSS transforms of two cached layers change, which the browser composites on the GPU: the last sharp frame, and a low-resolution image of the whole map (built when the page is idle) that fills the areas a gesture uncovers. A sharp frame is drawn 140 ms after the gesture stops.
+- **Overlay-only redraws.** Moving the brush cursor or drawing a stroke preview reuses the snapshot instead of redrawing the map. The renderer distinguishes *content* changes (`requestDraw`), *camera* changes (`requestView`) and *overlay* changes (`requestOverlay`).
+- **Brush strokes are regional.** Each dab recomputes the terrain fields only in a window around it (`updateTerrainFields`, exact: a test compares it with a full recompute), repaints those raster pixels, and redraws only that part of the screen, with a coastline contoured locally. Rivers, climate and borders are recomputed once, when the stroke ends.
+- **Heavy work in a Web Worker** (`src/worker/`). World generation, re-derivation after edits and undo, and everything the renderer derives from a world (terrain raster, contours, river geometry, symbol placement) run in a worker, which returns plain typed arrays (transferred, not copied). The page only adopts the result. Slow steps run through a queue, and editing pauses until they finish, while panning keeps working.
+- **Visible-only drawing.** Glyph sprites are culled to the view (sorted by row, binary-searched), labels are culled by the label layout, and the canvas resolution is capped at 2× device pixels.
 
 ## Deployment
 

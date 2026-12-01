@@ -342,3 +342,18 @@ export function instanceBox(list: Instances, i: number): { x0: number; y0: numbe
   const y0 = list.y[i] - d.ay * s;
   return { x0, y0, x1: x0 + d.w * s, y1: y0 + d.h * s };
 }
+
+/** All levels of detail as plain typed arrays (built in a Web Worker, sent to the page). */
+export interface SymbolData {
+  lods: [Instances, Instances, Instances];
+  stats: Symbols['stats'];
+}
+
+export function buildSymbolData(world: World): SymbolData {
+  const s = buildSymbols(world);
+  return { lods: [s.lod(0), s.lod(1), s.lod(2)], stats: s.stats };
+}
+
+export function symbolsFromData(d: SymbolData): Symbols {
+  return { lod: (level) => d.lods[level], stats: d.stats };
+}

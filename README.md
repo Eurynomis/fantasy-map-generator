@@ -47,11 +47,12 @@ npm run preview    # serve the production build
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Select & move | <kbd>V</kbd> | Click a settlement, realm or the title to edit it; drag a settlement to move it; <kbd>Delete</kbd> removes the selected settlement |
-| Raise land | <kbd>R</kbd> | Brush that lifts terrain (works out of the sea too). Size and strength are adjustable; <kbd>[</kbd> <kbd>]</kbd> resize |
+| Raise land | <kbd>R</kbd> | Brush that lifts terrain (works out of the sea too). Size and strength are adjustable; <kbd>[</kbd> <kbd>]</kbd> resize. Within one drag a spot is never lifted twice (the stroke keeps the highest value), so overlapping dabs make a smooth ridge, not bumps; painting over a lake fills it |
 | Lower land | <kbd>L</kbd> | Brush that sinks terrain, e.g. to cut bays and straits |
 | Smooth | <kbd>S</kbd> | Softens bumps and sharp edges |
 | Mountain range | <kbd>M</kbd> | Drag a line; a ridge with individual peaks rises along it |
 | River | <kbd>I</kbd> | Drag from a source towards the sea. Terrain along the line is forced downhill: where the line goes up, a gorge is carved |
+| Lake | <kbd>K</kbd> | Click a lake to drain it (its basin is filled level). Click or drag on land to dig a lake there; hand-made lakes always hold water |
 | Paint biome | <kbd>B</kbd> | Paint forest, desert, tundra, … over the climate's choice; ⌫ swatch restores the natural biome |
 | Add settlement | <kbd>C</kbd> | Click on land to add a town or village, named in the local culture |
 
@@ -131,7 +132,8 @@ tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools,
 **Rivers and lakes.**
 1. *Priority-Flood* (Barnes et al. 2014) fills every closed depression up to its spill point, so every cell can drain to the sea.
 2. Each cell drains to its steepest neighbour on the filled surface.
-3. Deep, large filled basins become lakes.
+3. Lakes: a basin holds water only if it is at least `LAKE_MIN_DEPTH` deep (≈ 190 m) and `lakeMinArea` cells large, or if it was dug with the Lake tool. Every other depression is drained on a working copy of the terrain: a shallow one gets a shallow outlet dug from its lowest point through the rim along the way out (*depression breaching*); a small deep one is filled. A second Priority-Flood then routes water over that surface. The saved heightmap is never changed by this, so undo stays exact.
+   With **Auto lakes** off (World panel; `lakes=0` in the URL), only hand-made lakes exist.
 4. Flow accumulation follows rainfall; cells above a flux threshold are rivers.
 5. Rivers are traced so the larger branch is always the main stem, then smoothed (Chaikin) and given a slight meander.
 

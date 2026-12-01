@@ -36,6 +36,187 @@ export function unionRect(a: Rect | null, b: Rect | null): Rect | null {
   return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
 }
 
+/** Peak change of one raise / lower stroke at strength 1, in height units (≈ 1500 m). */
+export const STROKE_AMPLITUDE = 0.35;
+
+/** Soft brush profile: flat-topped, no rim, zero slope at the edge. `d` is distance / radius. */
+export function brushFalloff(d: number): number {
+  if (d >= 1) return 0;
+  const t = 1 - d * d;
+  return t * t;
+}
+
+/**
+ * A raise / lower stroke (one press-drag-release). Every cell remembers its
+ * height when the stroke began, and a dab only moves it further if it would
+ * go higher (raise) or lower (lower) than any earlier dab of the same stroke
+ * did — so overlapping dabs make a smooth ridge or trough instead of a row of
+ * bumps with pits in between. Separate strokes still add up.
+ *
+ * Raising over a lake first fills it up to its water level, so the lake goes
+ * away where you paint.
+ */
+export class BrushStroke {
+  private readonly base: Float32Array;
+  private readonly delta: Float32Array;
+
+  constructor(
+    private readonly heights: Float32Array,
+    private readonly W: number,
+    private readonly H: number,
+    private readonly mode: 'raise' | 'lower',
+    private readonly radius: number,
+    private readonly strength: number,
+    water?: Uint8Array,
+    lakeLevel?: ArrayLike<number>,
+  ) {
+    this.base = heights.slice();
+    this.delta = new Float32Array(heights.length);
+    if (mode === 'raise' && water && lakeLevel) {
+      for (let c = 0; c < heights.length; c++) if (water[c] === LAKE && lakeLevel[c] > this.base[c]) this.base[c] = lakeLevel[c];
+    }
+  }
+
+  /** Spacing between dabs along the drag, in cells: dense, so the stroke is continuous. */
+  get spacing(): number {
+    return Math.max(0.25, this.radius * 0.1);
+  }
+
+  dab(cx: number, cy: number): Rect {
+    const { W, H, heights, base, delta } = this;
+    const r = Math.max(0.5, this.radius);
+    const rect = clampRect(cx - r, cy - r, cx + r, cy + r, W, H);
+    const amp = this.strength * STROKE_AMPLITUDE;
+    for (let y = rect.y0; y <= rect.y1; y++) {
+      for (let x = rect.x0; x <= rect.x1; x++) {
+        const f = brushFalloff(Math.hypot(x - cx, y - cy) / r);
+        if (f <= 0) continue;
+        const c = y * W + x;
+        const b = base[c];
+        let d: number;
+        if (this.mode === 'raise') {
+          // Out of the sea the floor is deep: lift faster, but never above a normal raise.
+          d = b < 0 ? Math.min(amp * f * 4, Math.max(amp * f - b, 0)) : amp * f;
+          if (d > delta[c]) delta[c] = d;
+        } else {
+          d = -(b <= 0.02 ? amp * f * 2 : amp * f);
+          if (d < delta[c]) delta[c] = d;
+        }
+        heights[c] = Math.max(-1, Math.min(1, b + delta[c]));
+      }
+    }
+    return rect;
+  }
+}
+
+/**
+ * Drain the lake that covers `cell`: its basin is filled up to the water
+ * level (the spill point), so the ground is level there and water flows out.
+ * Returns the cells changed, or null if `cell` is not in a lake.
+ */
+export function drainLake(heights: Float32Array, W: number, lakeId: Int32Array, filled: ArrayLike<number>, cell: number): { rect: Rect; cells: number[] } | null {
+  const id = lakeId[cell];
+  if (id < 0) return null;
+  const cells: number[] = [];
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let c = 0; c < lakeId.length; c++) {
+    if (lakeId[c] !== id) continue;
+    cells.push(c);
+    // A hair above the water level so the basin can't hold water any more.
+    heights[c] = Math.max(heights[c], filled[c] + 1e-5);
+    const x = c % W;
+    const y = (c - x) / W;
+    if (x < x0) x0 = x;
+    if (y < y0) y0 = y;
+    if (x > x1) x1 = x;
+    if (y > y1) y1 = y;
+  }
+  return { rect: { x0, y0, x1, y1 }, cells };
+}
+
+/**
+ * Dig a lake basin along a click or a short drag: every cell within `radius`
+ * of the path is lowered below the lowest point of the surrounding rim (a
+ * bowl, deepest in the middle), so the basin is closed and holds water.
+ * Returns a seed cell (the deepest point) that marks the lake as hand-drawn.
+ */
+/** Lowest rim height around a hand-dug lake (≈ 25 m above sea level). */
+const LEVEE = 0.006;
+
+export function digLake(heights: Float32Array, W: number, H: number, water: Uint8Array, path: Point[], radius: number): { rect: Rect; seed: number } | null {
+  const r = Math.max(1.5, radius);
+  const pts: Point[] = [];
+  // Resample the path so the footprint has no gaps.
+  for (let i = 0; i < path.length; i++) {
+    const a = path[i];
+    const b = path[Math.min(path.length - 1, i + 1)];
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5));
+    for (let k = 0; k < n; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  pts.push(path[path.length - 1]);
+  let box: Rect | null = null;
+  for (const [x, y] of pts) box = unionRect(box, clampRect(x - r - 1, y - r - 1, x + r + 1, y + r + 1, W, H));
+  const rect = box!;
+  const dist = new Map<number, number>();
+  for (let y = rect.y0; y <= rect.y1; y++) {
+    for (let x = rect.x0; x <= rect.x1; x++) {
+      let d = Infinity;
+      for (const p of pts) d = Math.min(d, Math.hypot(x - p[0], y - p[1]));
+      if (d < r) dist.set(y * W + x, d / r);
+    }
+  }
+  // Only on land, and not right at the shore: a basin open to the sea would just extend the sea.
+  const nearSea = (c: number) => {
+    const x = c % W;
+    const y = (c - x) / W;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k];
+      const ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || water[ny * W + nx] === OCEAN) return true;
+    }
+    return water[c] === OCEAN;
+  };
+  for (const c of [...dist.keys()]) if (nearSea(c)) dist.delete(c);
+  if (dist.size === 0) return null;
+  // Rim: the cells around the footprint. Low ones (near sea level) are built up
+  // into a small levee so the basin is always closed.
+  const ring: number[] = [];
+  for (const c of dist.keys()) {
+    const x = c % W;
+    const y = (c - x) / W;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k];
+      const ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const n = ny * W + nx;
+      if (!dist.has(n)) ring.push(n);
+    }
+  }
+  if (ring.length === 0) return null;
+  let rim = Infinity;
+  for (const n of ring) {
+    if (heights[n] < LEVEE) heights[n] = LEVEE;
+    rim = Math.min(rim, heights[n]);
+  }
+  const depth = 0.06;
+  let seed = -1;
+  for (const [c, d] of dist) {
+    // Deepest in the middle; the floor stays above sea level and below the rim.
+    const floor = Math.max(0.0015, Math.min(rim - 0.002, rim - depth * brushFalloff(d) - 0.002 * (1 - d)));
+    if (heights[c] > floor) heights[c] = floor;
+    if (seed < 0 || heights[c] < heights[seed]) seed = c;
+  }
+  for (const n of ring) {
+    const x = n % W;
+    const y = (n - x) / W;
+    rect.x0 = Math.min(rect.x0, x);
+    rect.y0 = Math.min(rect.y0, y);
+    rect.x1 = Math.max(rect.x1, x);
+    rect.y1 = Math.max(rect.y1, y);
+  }
+  return { rect, seed };
+}
+
 /**
  * One dab of a raise / lower / smooth brush with a soft (cosine) falloff.
  * `strength` 0…1 is the per-dab amount; raising out of the sea is boosted so

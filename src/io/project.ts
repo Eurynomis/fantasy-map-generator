@@ -22,6 +22,8 @@ export interface ProjectFile {
   /** Painted biomes (255 = none), same encoding as bytes. */
   biomeOverride: string;
   springs: number[];
+  /** Cells inside hand-drawn lakes (optional; older files have none). */
+  lakeSeeds?: number[];
   settlements: Settlement[];
   kingdoms: Kingdom[];
 }
@@ -50,6 +52,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     heights: await encodeFloat32(world.heights),
     biomeOverride: await encodeUint8(world.biomeOverride),
     springs: [...world.springs],
+    lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
     kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
   };
@@ -82,9 +85,10 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   for (let i = 0; i < N; i++) if (override[i] !== NO_OVERRIDE && override[i] >= BIOMES.length) override[i] = NO_OVERRIDE;
 
   const springs = arr(o.springs, 'springs').map((v) => int(v, 'spring', 0, N - 1));
+  const lakeSeeds = o.lakeSeeds === undefined ? [] : arr(o.lakeSeeds, 'lakeSeeds').map((v) => int(v, 'lake', 0, N - 1));
   const { settlements, kingdoms } = readPolitical(o, params);
 
-  const natural = deriveNatural(params, heights, override, springs);
+  const natural = deriveNatural(params, heights, override, springs, lakeSeeds);
   const political = retarget(natural, { settlements, kingdoms });
   // Settlements on water were dropped by retarget; reconcile capitals again.
   repairCapitals(political.settlements, political.kingdoms);
@@ -134,6 +138,8 @@ function readParams(v: unknown): MapParams {
     riverDensity: num('riverDensity', 0.1, 5, 1),
     kingdoms: Math.round(num('kingdoms', 1, 16, 7)),
     settlementDensity: num('settlementDensity', 0.1, 3, 1),
+    // Stored only when off (the default is on), so older files round-trip unchanged.
+    ...(p.autoLakes === false ? { autoLakes: false } : {}),
   };
 }
 

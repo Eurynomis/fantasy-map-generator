@@ -15,6 +15,8 @@ export interface MapParams {
   kingdoms: number;
   /** Settlement density multiplier, 0.2–2.5. */
   settlementDensity: number;
+  /** Depressions deep and large enough fill with water on their own (default true). */
+  autoLakes?: boolean;
 }
 
 export interface SizePreset {

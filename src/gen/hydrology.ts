@@ -66,6 +66,7 @@ export function computeHydrology(
   riverDensity: number,
   /** Cells that receive extra flow so a user-drawn river starts there. */
   springs: readonly number[] = [],
+  lakeOpts: LakeOptions = {},
 ): Hydrology {
   const N = W * H;
   const water = new Uint8Array(N);
@@ -93,38 +94,61 @@ export function computeHydrology(
     }
   }
 
-  // --- 2. Priority-Flood ---
-  const filled = Float64Array.from(heights);
-  const closed = new Uint8Array(N);
-  const downstream = new Int32Array(N).fill(-1);
-  const heap = new MinHeap(N >> 2);
-  for (let c = 0; c < N; c++) {
-    const x = c % W;
-    const y = (c - x) / W;
-    const border = x === 0 || y === 0 || x === W - 1 || y === H - 1;
-    if (water[c] === OCEAN || border) {
-      closed[c] = 1;
-      heap.push(c, filled[c]);
+  // --- 2. Depressions and lakes ---
+  // A first Priority-Flood finds every closed depression. Those that qualify
+  // become lakes; the rest are drained on a working copy of the terrain: shallow
+  // ones get a shallow outlet dug through their rim (breaching), small deep ones
+  // are filled. The saved heightmap is never changed, so undo stays exact.
+  const filled1 = priorityFlood(heights, water, W, H);
+  const minArea = lakeMinArea(N);
+  const auto = lakeOpts.autoLakes !== false;
+  const seeds = new Set(lakeOpts.seeds ?? []);
+  const work = Float32Array.from(heights);
+  const lakeComps: { cells: number[]; level: number }[] = [];
+  const visited = new Uint8Array(N);
+  const isCandidate = (c: number) => water[c] === LAND && (filled1[c] - heights[c] > 2e-4 || heights[c] < 0);
+  for (let s = 0; s < N; s++) {
+    if (visited[s] || !isCandidate(s)) continue;
+    const cells: number[] = [];
+    let level = -Infinity;
+    let pit = s;
+    let seeded = false;
+    stack.length = 0;
+    stack.push(s);
+    visited[s] = 1;
+    while (stack.length) {
+      const c = stack.pop()!;
+      cells.push(c);
+      level = Math.max(level, filled1[c]);
+      if (heights[c] < heights[pit]) pit = c;
+      if (seeds.has(c)) seeded = true;
+      const x = c % W;
+      const y = (c - x) / W;
+      for (let k = 0; k < 8; k++) {
+        const nx = x + DX8[k];
+        const ny = y + DY8[k];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const n = ny * W + nx;
+        if (!visited[n] && isCandidate(n)) {
+          visited[n] = 1;
+          stack.push(n);
+        }
+      }
     }
-  }
-  while (heap.size) {
-    const c = heap.pop();
-    const x = c % W;
-    const y = (c - x) / W;
-    const fc = filled[c];
-    for (let k = 0; k < 8; k++) {
-      const nx = x + DX8[k];
-      const ny = y + DY8[k];
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-      const n = ny * W + nx;
-      if (closed[n]) continue;
-      closed[n] = 1;
-      if (filled[n] <= fc + EPS) filled[n] = fc + EPS;
-      heap.push(n, filled[n]);
+    const depth = level - heights[pit];
+    if (seeded || (auto && cells.length >= minArea && depth >= LAKE_MIN_DEPTH)) {
+      lakeComps.push({ cells, level });
+    } else if (depth < LAKE_MIN_DEPTH && heights[pit] >= 0) {
+      breach(work, filled1, water, W, H, pit, cells.length);
+    } else {
+      // Small but deep, or below sea level: fill it.
+      for (const c of cells) work[c] = Math.max(work[c], filled1[c]);
     }
   }
 
-  // --- 3. Steepest descent on the filled surface ---
+  // --- 3. Priority-Flood on the drained terrain, steepest descent on it ---
+  const filled = priorityFlood(work, water, W, H);
+  const downstream = new Int32Array(N).fill(-1);
   for (let c = 0; c < N; c++) {
     if (water[c] === OCEAN) continue;
     const x = c % W;
@@ -146,45 +170,12 @@ export function computeHydrology(
   // --- 4. Lakes ---
   const lakeId = new Int32Array(N).fill(-1);
   const lakes: Lake[] = [];
-  const minLakeSize = Math.max(4, Math.round(N / 30000));
-  const isCandidate = (c: number) => water[c] === LAND && (filled[c] - heights[c] > 2e-4 || heights[c] < 0);
-  const visited = new Uint8Array(N);
-  const comp: number[] = [];
-  for (let s = 0; s < N; s++) {
-    if (visited[s] || !isCandidate(s)) continue;
-    comp.length = 0;
-    let maxDepth = 0;
-    let belowSea = false;
-    let level = -Infinity;
-    stack.length = 0;
-    stack.push(s);
-    visited[s] = 1;
-    while (stack.length) {
-      const c = stack.pop()!;
-      comp.push(c);
-      maxDepth = Math.max(maxDepth, filled[c] - heights[c]);
-      level = Math.max(level, filled[c]);
-      if (heights[c] < 0) belowSea = true;
-      const x = c % W;
-      const y = (c - x) / W;
-      for (let k = 0; k < 8; k++) {
-        const nx = x + DX8[k];
-        const ny = y + DY8[k];
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        const n = ny * W + nx;
-        if (!visited[n] && isCandidate(n)) {
-          visited[n] = 1;
-          stack.push(n);
-        }
-      }
-    }
-    if (belowSea || (comp.length >= minLakeSize && maxDepth >= 0.03)) {
-      const id = lakes.length;
-      lakes.push({ id, size: comp.length, level });
-      for (const c of comp) {
-        water[c] = LAKE;
-        lakeId[c] = id;
-      }
+  for (const comp of lakeComps) {
+    const id = lakes.length;
+    lakes.push({ id, size: comp.cells.length, level: comp.level });
+    for (const c of comp.cells) {
+      water[c] = LAKE;
+      lakeId[c] = id;
     }
   }
 
@@ -262,4 +253,82 @@ export function computeHydrology(
   }
 
   return { water, filled, downstream, flux, lakeId, lakes, riverId, rivers, riverThreshold };
+}
+
+/** Lakes shallower than this (in height units, ≈ 190 m) drain unless drawn by hand. */
+export const LAKE_MIN_DEPTH = 0.045;
+
+/** Smallest lake area in cells (scales with the map so it is resolution independent). */
+export function lakeMinArea(cells: number): number {
+  return Math.max(6, Math.round(cells / 20000));
+}
+
+export interface LakeOptions {
+  /** false: only hand-drawn lakes (seeds) hold water. Default true. */
+  autoLakes?: boolean;
+  /** Cells inside hand-drawn lakes: their depression is always a lake. */
+  seeds?: readonly number[];
+}
+
+/** Priority-Flood: the lowest surface ≥ `heights` from which every cell drains to the sea or the map edge. */
+function priorityFlood(heights: ArrayLike<number>, water: Uint8Array, W: number, H: number): Float64Array {
+  const N = W * H;
+  const filled = Float64Array.from(heights as ArrayLike<number>);
+  const closed = new Uint8Array(N);
+  const heap = new MinHeap(N >> 2);
+  for (let c = 0; c < N; c++) {
+    const x = c % W;
+    const y = (c - x) / W;
+    if (water[c] === OCEAN || x === 0 || y === 0 || x === W - 1 || y === H - 1) {
+      closed[c] = 1;
+      heap.push(c, filled[c]);
+    }
+  }
+  while (heap.size) {
+    const c = heap.pop();
+    const x = c % W;
+    const y = (c - x) / W;
+    const fc = filled[c];
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX8[k];
+      const ny = y + DY8[k];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const n = ny * W + nx;
+      if (closed[n]) continue;
+      closed[n] = 1;
+      if (filled[n] <= fc + EPS) filled[n] = fc + EPS;
+      heap.push(n, filled[n]);
+    }
+  }
+  return filled;
+}
+
+/**
+ * Depression breaching: from the pit, follow the way out across the filled
+ * surface (it slopes gently towards the spill point) and dig every cell on
+ * that path just below the previous one, until the ground beyond the rim is
+ * lower than the pit. The channel is never deeper than the depression.
+ */
+function breach(work: Float32Array, filled: Float64Array, water: Uint8Array, W: number, H: number, pit: number, size: number): void {
+  let cur = pit;
+  let z = work[pit];
+  for (let step = 0; step < size + 64; step++) {
+    const x = cur % W;
+    const y = (cur - x) / W;
+    if (x === 0 || y === 0 || x === W - 1 || y === H - 1) return;
+    let next = -1;
+    let best = filled[cur];
+    for (let k = 0; k < 8; k++) {
+      const n = (y + DY8[k]) * W + x + DX8[k];
+      if (filled[n] < best) {
+        best = filled[n];
+        next = n;
+      }
+    }
+    if (next < 0) return;
+    if (water[next] === OCEAN || work[next] < z - 1e-5) return;
+    z -= 1e-5;
+    if (work[next] > z) work[next] = z;
+    cur = next;
+  }
 }

@@ -11,7 +11,7 @@ import { computeTerritory, generatePolitical, type Political } from './political
  * A world.
  *
  * Source data (what edits change, what undo restores and what a save file stores):
- *   params, title, heights, biomeOverride, springs,
+ *   params, title, heights, biomeOverride, springs, lakeSeeds,
  *   political.settlements and political.kingdoms.
  * Derived layers (always recomputable from the source):
  *   climate, hydro, biome, political.territory.
@@ -24,6 +24,8 @@ export interface World {
   biomeOverride: Uint8Array;
   /** Source cells of user-drawn rivers. */
   springs: number[];
+  /** Cells inside hand-drawn lakes (their basin always holds water). */
+  lakeSeeds: number[];
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
@@ -36,7 +38,7 @@ export type NaturalWorld = Omit<World, 'political' | 'title'>;
 export function generateWorld(params: MapParams): World {
   const heights = generateHeightmap(params);
   const biomeOverride = new Uint8Array(heights.length).fill(NO_OVERRIDE);
-  const natural = deriveNatural(params, heights, biomeOverride, []);
+  const natural = deriveNatural(params, heights, biomeOverride, [], []);
   return { ...natural, title: generateTitle(params.seed), political: generatePolitical(natural) };
 }
 
@@ -52,7 +54,7 @@ export function blankWorld(params: MapParams): World {
     }
   }
   const biomeOverride = new Uint8Array(W * H).fill(NO_OVERRIDE);
-  const natural = deriveNatural(params, heights, biomeOverride, []);
+  const natural = deriveNatural(params, heights, biomeOverride, [], []);
   return {
     ...natural,
     title: 'Uncharted Realms',
@@ -61,12 +63,18 @@ export function blankWorld(params: MapParams): World {
 }
 
 /** Climate → hydrology → biomes, all from the heightmap and the user's overrides. */
-export function deriveNatural(params: MapParams, heights: Float32Array, biomeOverride: Uint8Array, springs: number[]): NaturalWorld {
+export function deriveNatural(
+  params: MapParams,
+  heights: Float32Array,
+  biomeOverride: Uint8Array,
+  springs: number[],
+  lakeSeeds: number[] = [],
+): NaturalWorld {
   const { width: W, height: H } = params;
   const climate = computeClimate(params, heights);
-  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity, springs);
+  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity, springs, { autoLakes: params.autoLakes, seeds: lakeSeeds });
   const biome = classifyBiomes(params, heights, climate, hydro, biomeOverride);
-  return { params, heights, biomeOverride, springs, climate, hydro, biome };
+  return { params, heights, biomeOverride, springs, lakeSeeds, climate, hydro, biome };
 }
 
 /**
@@ -74,7 +82,7 @@ export function deriveNatural(params: MapParams, heights: Float32Array, biomeOve
  * settlements and kingdoms (settlements that ended up underwater are dropped).
  */
 export function rederiveWorld(world: World): World {
-  const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs);
+  const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
   return { ...natural, title: world.title, political: retarget(natural, world.political) };
 }
 

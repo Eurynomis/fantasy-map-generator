@@ -28,6 +28,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const app = $('app');
 const canvas = $<HTMLCanvasElement>('map');
+const inAutoLakes = $<HTMLInputElement>('in-autolakes');
 const inSeed = $<HTMLInputElement>('in-seed');
 const inSize = $<HTMLSelectElement>('in-size');
 const inWater = $<HTMLInputElement>('in-water');
@@ -197,6 +198,7 @@ function syncControls(): void {
   inRivers.value = String(params.riverDensity);
   inKingdoms.value = String(params.kingdoms);
   inSettlements.value = String(params.settlementDensity);
+  inAutoLakes.checked = params.autoLakes !== false;
   if (document.activeElement !== inTitle) inTitle.value = doc.world.title;
   syncOutputs();
   writeParamsToHash(params);
@@ -221,6 +223,7 @@ function readControls(): MapParams {
     riverDensity: Number(inRivers.value),
     kingdoms: Number(inKingdoms.value),
     settlementDensity: Number(inSettlements.value),
+    autoLakes: inAutoLakes.checked,
   };
 }
 
@@ -251,6 +254,15 @@ for (const el of [inWater, inContinents, inRivers, inKingdoms, inSettlements]) {
   });
 }
 inSize.addEventListener('change', () => regenerate(readControls(), 'Change map size'));
+// Auto lakes re-derives this map (keeping every edit) rather than generating a new one.
+inAutoLakes.addEventListener('change', () => {
+  const on = inAutoLakes.checked;
+  busy(on ? 'Filling basins…' : 'Draining natural lakes…', async () => {
+    doc.begin();
+    doc.world.params = { ...doc.world.params, autoLakes: on };
+    await doc.commitAsync(on ? 'Auto lakes on' : 'Auto lakes off', deriveInWorker);
+  });
+});
 
 $('btn-blank').addEventListener('click', () => {
   inspector.close();
@@ -689,6 +701,7 @@ function writeParamsToHash(p: MapParams): void {
     rivers: String(p.riverDensity),
     kingdoms: String(p.kingdoms),
     settlements: String(p.settlementDensity),
+    ...(p.autoLakes === false ? { lakes: '0' } : {}),
   });
   history.replaceState(null, '', `#${q}`);
 }
@@ -712,6 +725,7 @@ function readParamsFromHash(): MapParams | null {
     riverDensity: num('rivers', DEFAULT_PARAMS.riverDensity, 0.3, 3),
     kingdoms: Math.round(num('kingdoms', DEFAULT_PARAMS.kingdoms, 1, 16)),
     settlementDensity: num('settlements', DEFAULT_PARAMS.settlementDensity, 0.2, 2.5),
+    autoLakes: q.get('lakes') !== '0',
   };
 }
 

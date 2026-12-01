@@ -1,13 +1,13 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findSettlement, moveSettlement, refreshTerritory } from '../edit/political-edit';
-import { applyBrush, applyRidge, carveRiver, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
+import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { hitTitle } from '../render/decorations';
 import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 
-export type ToolId = 'select' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'biome' | 'city';
+export type ToolId = 'select' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -35,12 +35,13 @@ const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
   { id: 'smooth', key: 'S', label: 'Smooth terrain', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
   { id: 'ridge', key: 'M', label: 'Mountain range — drag a line', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
   { id: 'river', key: 'I', label: 'Draw a river — drag from source to sea', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
+  { id: 'lake', key: 'K', label: 'Lake — click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
   { id: 'biome', key: 'B', label: 'Paint biome', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
   { id: 'city', key: 'C', label: 'Add settlement', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
 ];
 
 const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'biome']);
-const STROKE_TOOLS = new Set<ToolId>(['ridge', 'river']);
+const STROKE_TOOLS = new Set<ToolId>(['ridge', 'river', 'lake']);
 
 const PAINTABLE = [
   B.GRASSLAND, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TAIGA, B.STEPPE, B.SAVANNA,
@@ -64,6 +65,8 @@ export class Tools {
   private stroke: Point[] = [];
   private lastDab: Point | null = null;
   private dirty: Rect | null = null;
+  /** The raise / lower stroke in progress (max-of-stroke, see BrushStroke). */
+  private brushStroke: BrushStroke | null = null;
   private previewQueued = false;
   private drag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private active = false;
@@ -195,6 +198,7 @@ export class Tools {
       smooth: 'Drag to soften terrain',
       ridge: 'Drag a line to raise a mountain range',
       river: 'Drag from the source towards the sea — a channel is carved if needed',
+      lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
       city: 'Click on land to found a settlement',
       select: '',
@@ -273,6 +277,11 @@ export class Tools {
       doc.begin();
       this.lastDab = null;
       this.dirty = null;
+      const w = doc.world;
+      this.brushStroke =
+        this.tool === 'raise' || this.tool === 'lower'
+          ? new BrushStroke(w.heights, w.params.width, w.params.height, this.tool, this.size, this.strength, w.hydro.water, w.hydro.filled)
+          : null;
       this.dab(wx, wy);
       return true;
     }
@@ -340,6 +349,7 @@ export class Tools {
     this.active = false;
     const tool = this.tool;
     if (BRUSH_TOOLS.has(tool)) {
+      this.brushStroke = null;
       const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', biome: 'Paint biome' }[tool as 'raise'];
       if (tool === 'biome' && this.biome !== NO_OVERRIDE) {
         // Painting doesn't move water: no need to recompute rivers.
@@ -352,6 +362,10 @@ export class Tools {
     const stroke = this.stroke;
     this.stroke = [];
     renderer.requestOverlay();
+    if (tool === 'lake') {
+      this.lake(stroke);
+      return;
+    }
     if (stroke.length < 2) return;
     const w = doc.world;
     const { width: W, height: H } = w.params;
@@ -426,11 +440,44 @@ export class Tools {
 
   // ------------------------------------------------------------------ brushing
 
+  /** Lake tool: a click on a lake drains it; a click or drag on land digs one. */
+  private lake(stroke: Point[]): void {
+    const { doc } = this.host;
+    if (stroke.length === 0) return;
+    const w = doc.world;
+    const { width: W, height: H } = w.params;
+    const [sx, sy] = stroke[0];
+    const cell = Math.round(sy) * W + Math.round(sx);
+    const dragged = stroke.some(([x, y]) => Math.hypot(x - sx, y - sy) > 1.5);
+    if (!dragged && cell >= 0 && cell < W * H && w.hydro.lakeId[cell] >= 0) {
+      doc.begin();
+      const drained = drainLake(w.heights, W, w.hydro.lakeId, w.hydro.filled, cell);
+      if (!drained) {
+        doc.cancel();
+        return;
+      }
+      const gone = new Set(drained.cells);
+      w.lakeSeeds = w.lakeSeeds.filter((c) => !gone.has(c));
+      this.host.commitTerrain('Drain lake', 'Draining the lake…');
+      return;
+    }
+    doc.begin();
+    const dug = digLake(w.heights, W, H, w.hydro.water, stroke, Math.max(2, this.size));
+    if (!dug) {
+      doc.cancel();
+      this.host.toast('Lakes go on land: click or drag on dry ground (click a lake to drain it).');
+      return;
+    }
+    w.lakeSeeds = [...w.lakeSeeds, dug.seed];
+    this.host.commitTerrain('Make lake', 'Filling the lake…');
+  }
+
   private dab(wx: number, wy: number): void {
     const { doc } = this.host;
     const w = doc.world;
     const { width: W, height: H } = w.params;
-    const spacing = Math.max(0.4, this.size * 0.25);
+    // Dense dabs: the stroke reads as one smooth shape, not a row of stamps.
+    const spacing = this.brushStroke ? this.brushStroke.spacing : Math.max(0.4, this.size * 0.25);
     const from = this.lastDab ?? [wx, wy];
     const dist = Math.hypot(wx - from[0], wy - from[1]);
     const steps = this.lastDab ? Math.floor(dist / spacing) : 1;
@@ -441,8 +488,10 @@ export class Tools {
       let rect: Rect;
       if (this.tool === 'biome') {
         rect = paintBiome(w.biomeOverride, w.biome, w.hydro.water, W, H, x, y, this.size, this.biome);
+      } else if (this.brushStroke) {
+        rect = this.brushStroke.dab(x, y);
       } else {
-        rect = applyBrush(w.heights, W, H, x, y, this.size, this.strength, this.tool as 'raise');
+        rect = applyBrush(w.heights, W, H, x, y, this.size, this.strength, 'smooth');
       }
       this.dirty = unionRect(this.dirty, rect);
       this.lastDab = [x, y];
@@ -480,6 +529,10 @@ export class Tools {
         ctx.lineWidth = 2;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
+      } else if (this.tool === 'lake') {
+        ctx.strokeStyle = 'rgba(60, 140, 210, 0.45)';
+        ctx.lineWidth = Math.max(4, this.size * 2 * zoom);
+        ctx.stroke();
       } else {
         ctx.strokeStyle = 'rgba(40, 110, 180, 0.9)';
         ctx.lineWidth = 3;
@@ -487,7 +540,7 @@ export class Tools {
       }
       ctx.restore();
     }
-    if (!this.mouse || !BRUSH_TOOLS.has(this.tool)) return;
+    if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake')) return;
     const rad = Math.max(2, this.size * zoom);
     ctx.save();
     ctx.beginPath();
@@ -496,7 +549,7 @@ export class Tools {
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.stroke();
     ctx.lineWidth = 1.2;
-    ctx.strokeStyle = this.tool === 'lower' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : '#fff2cc';
+    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : '#fff2cc';
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(this.mouse.x, this.mouse.y, 1.5, 0, Math.PI * 2);

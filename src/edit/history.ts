@@ -18,6 +18,7 @@ interface Meta {
   params: MapParams;
   title: string;
   springs: number[];
+  lakeSeeds: number[];
   political: string;
 }
 
@@ -44,6 +45,7 @@ function meta(world: World): Meta {
     params: { ...world.params },
     title: world.title,
     springs: [...world.springs],
+    lakeSeeds: [...(world.lakeSeeds ?? [])],
     political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms }),
   };
 }
@@ -277,7 +279,7 @@ export class MapDoc {
     const heights = e.heights ? apply(w.heights, e.heights, which) : w.heights;
     const biomeOverride = e.biome ? apply(w.biomeOverride, e.biome, which) : w.biomeOverride;
     const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
-    const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join();
+    const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join() || m.lakeSeeds.join() !== (w.lakeSeeds ?? []).join();
     const next: World = {
       ...w,
       params: { ...m.params },
@@ -285,6 +287,7 @@ export class MapDoc {
       heights,
       biomeOverride,
       springs: [...m.springs],
+      lakeSeeds: [...m.lakeSeeds],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
     };
     return { next, terrain: !!sizeOrTerrain };

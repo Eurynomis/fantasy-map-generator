@@ -13,7 +13,11 @@ import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
 import { blankWorld, generateTitle, generateWorld } from './gen/world';
 import { Renderer, type LayerVisibility } from './render/renderer';
-import { STYLES, styleById } from './render/style';
+import { STYLES, styleById, type MapStyle } from './render/style';
+import { autosave } from './io/autosave';
+import { downloadBlob, slug } from './io/download';
+import { encodeGray16Png, heightmapToUint16, type HeightRange } from './io/png16';
+import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from './io/project';
 import { attachCamera } from './ui/camera';
 import { Inspector } from './ui/inspector';
 import { Tools } from './ui/tools';
@@ -60,15 +64,18 @@ let realmRolls = 0;
 
 // ---------- busy indicator ----------
 let busyDepth = 0;
-function busy(text: string, fn: () => void): void {
+function busy(text: string, fn: () => void | Promise<void>): void {
   busyDepth++;
   busyText.textContent = text;
   busyEl.hidden = false;
-  // Let the browser paint the spinner before the synchronous work runs.
+  // Let the browser paint the spinner before the heavy work runs.
   requestAnimationFrame(() =>
-    setTimeout(() => {
+    setTimeout(async () => {
       try {
-        fn();
+        await fn();
+      } catch (e) {
+        console.error(e);
+        toast(e instanceof Error && e.message ? `Something went wrong: ${e.message}` : 'Something went wrong.', 6000);
       } finally {
         if (--busyDepth === 0) busyEl.hidden = true;
       }
@@ -77,12 +84,12 @@ function busy(text: string, fn: () => void): void {
 }
 
 let toastTimer = 0;
-function toast(msg: string): void {
+function toast(msg: string, ms = 3200): void {
   const t = $('toast');
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (t.hidden = true), 3200);
+  toastTimer = window.setTimeout(() => (t.hidden = true), ms);
 }
 
 // ---------- editing UI ----------
@@ -106,12 +113,12 @@ const tools = new Tools(
 
 function undo(): void {
   if (!doc.canUndo) return;
-  busy('Undoing…', () => doc.undo());
+  busy('Undoing…', () => void doc.undo());
 }
 
 function redo(): void {
   if (!doc.canRedo) return;
-  busy('Redoing…', () => doc.redo());
+  busy('Redoing…', () => void doc.redo());
 }
 
 doc.onChange((kind: ChangeKind) => {
@@ -130,6 +137,7 @@ doc.onChange((kind: ChangeKind) => {
   updateStatus();
   tools.refreshHistory();
   inspector.refresh();
+  scheduleAutosave();
 });
 
 // ---------- world controls ----------
@@ -180,10 +188,12 @@ function readControls(): MapParams {
 function regenerate(next: MapParams, label = 'Generate world'): void {
   inspector.close();
   busy('Shaping the world…', () => {
+    const hadWork = doc.modified;
     const t0 = performance.now();
     const world = generateWorld(next);
     lastGenMs = performance.now() - t0;
     doc.replace(world, label);
+    if (hadWork) toast('Your edited map was replaced — press Ctrl+Z (or Undo) to bring it back.', 6000);
   });
 }
 
@@ -206,9 +216,15 @@ inSize.addEventListener('change', () => regenerate(readControls(), 'Change map s
 $('btn-blank').addEventListener('click', () => {
   inspector.close();
   busy('Clearing the seas…', () => {
-    doc.replace(blankWorld({ ...readControls() }), 'Blank map');
+    const hadWork = doc.modified;
+    doc.replace(blankWorld({ ...readControls() }), 'Blank map', { edited: true });
     tools.setTool('raise');
-    toast('Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.');
+    toast(
+      hadWork
+        ? 'Blank map ready. Your previous map is one Undo away.'
+        : 'Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.',
+      hadWork ? 6000 : 5000,
+    );
   });
 });
 
@@ -225,6 +241,10 @@ $('btn-reroll').addEventListener('click', () => {
 
 // ---------- style & title ----------
 const styleSwitch = $('style-switch');
+const styleButtons = new Map<string, HTMLButtonElement>();
+function markStyleButtons(id: string): void {
+  for (const [sid, b] of styleButtons) b.setAttribute('aria-checked', String(sid === id));
+}
 for (const s of STYLES) {
   const b = document.createElement('button');
   b.textContent = s.name;
@@ -232,7 +252,7 @@ for (const s of STYLES) {
   b.setAttribute('aria-checked', String(renderer.style.id === s.id));
   b.addEventListener('click', () => {
     if (renderer.style.id === s.id) return;
-    for (const x of styleSwitch.querySelectorAll('button')) x.setAttribute('aria-checked', String(x === b));
+    markStyleButtons(s.id);
     store.set('fmg.style', s.id);
     busy('Repainting…', () => {
       renderer.setStyle(s);
@@ -240,6 +260,13 @@ for (const s of STYLES) {
     });
   });
   styleSwitch.append(b);
+  styleButtons.set(s.id, b);
+}
+/** Switch style without repainting (the caller is about to load a world, which repaints). */
+function adoptStyle(style: MapStyle): void {
+  renderer.style = style;
+  markStyleButtons(style.id);
+  store.set('fmg.style', style.id);
 }
 
 function setTitle(v: string): void {
@@ -332,8 +359,196 @@ function renderKingdomList(): void {
 function updateStatus(): void {
   const w = doc.world;
   const time = lastGenMs ? ` · ${(lastGenMs / 1000).toFixed(2)} s` : '';
-  statusInfo.textContent = `${w.params.width}×${w.params.height} · ${w.political.settlements.length} settlements${time}`;
+  statusInfo.replaceChildren(`${w.params.width}×${w.params.height} · ${w.political.settlements.length} settlements${time}`);
+  if (doc.modified) {
+    const u = document.createElement('span');
+    u.className = 'unsaved';
+    u.textContent = ' · ● unsaved changes';
+    statusInfo.append(u);
+  }
+  document.title = `${doc.modified ? '● ' : ''}${w.title} — Fantasy Map Generator`;
+  updateAutosaveNote();
 }
+
+// ---------- autosave, unsaved-work guard ----------
+const autosaveNote = $('autosave-note');
+let autosaveTimer = 0;
+let lastAutosave: Date | null = null;
+let autosaveError = '';
+/** While the restore banner is showing, autosave must not overwrite the copy it offers. */
+let autosavePaused = false;
+
+const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function updateAutosaveNote(): void {
+  autosaveNote.classList.toggle('warn', !!autosaveError || (doc.modified && autosavePaused));
+  if (!doc.modified) {
+    autosaveNote.textContent = 'No unsaved changes.';
+  } else if (autosavePaused) {
+    autosaveNote.textContent = 'Unsaved changes. Autosave is paused until you restore or discard the earlier session.';
+  } else if (autosaveError) {
+    autosaveNote.textContent = `Unsaved changes — autosave failed: ${autosaveError}.`;
+  } else if (lastAutosave) {
+    autosaveNote.textContent = `Unsaved to file. Recovery copy kept in this browser at ${clock(lastAutosave)}.`;
+  } else {
+    autosaveNote.textContent = 'Unsaved changes. A recovery copy will be kept in this browser.';
+  }
+}
+
+function scheduleAutosave(): void {
+  clearTimeout(autosaveTimer);
+  if (!doc.modified || autosavePaused) return;
+  autosaveTimer = window.setTimeout(async () => {
+    const r = await autosave.save(doc.world, renderer.style.id);
+    if (r.ok) {
+      lastAutosave = r.at;
+      autosaveError = '';
+    } else {
+      autosaveError = r.reason;
+    }
+    updateAutosaveNote();
+  }, 1500);
+}
+
+// The browser shows its own generic prompt; the text itself cannot be customised.
+window.addEventListener('beforeunload', (e) => {
+  if (!doc.modified) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
+// ---------- save / open project ----------
+async function saveProject(): Promise<void> {
+  const file = await serializeProject(doc.world, renderer.style.id);
+  const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
+  const name = `${slug(doc.world.title)}.fmg.json`;
+  downloadBlob(blob, name);
+  clearTimeout(autosaveTimer);
+  autosave.clear();
+  lastAutosave = null;
+  autosaveError = '';
+  doc.markSaved();
+  toast(`Saved ${name}`);
+}
+
+async function openProjectText(text: string, label: string): Promise<void> {
+  try {
+    const { world, style } = await parseProject(text);
+    inspector.close();
+    const hadWork = doc.modified;
+    if (style) adoptStyle(styleById(style));
+    doc.replace(world, `Open ${label}`);
+    renderer.fit();
+    toast(hadWork ? `Opened “${world.title}”. Your previous map is one Undo away.` : `Opened “${world.title}”.`, hadWork ? 6000 : 3200);
+  } catch (e) {
+    toast(e instanceof ProjectError ? `Couldn’t open the file: ${e.message}` : 'Couldn’t open the file.', 7000);
+  }
+}
+
+async function openProjectFile(file: File): Promise<void> {
+  if (file.size > MAX_PROJECT_BYTES) {
+    toast('That file is too large to be a map project.', 6000);
+    return;
+  }
+  busy('Opening project…', async () => openProjectText(await file.text(), file.name));
+}
+
+$('btn-save').addEventListener('click', () => busy('Saving project…', saveProject));
+const fileInput = $<HTMLInputElement>('file-open');
+$('btn-open').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files?.[0];
+  fileInput.value = ''; // allow re-opening the same file
+  if (f) void openProjectFile(f);
+});
+// Drop a project file anywhere on the page.
+window.addEventListener('dragover', (e) => {
+  if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+});
+window.addEventListener('drop', (e) => {
+  const f = e.dataTransfer?.files?.[0];
+  if (!f) return;
+  e.preventDefault();
+  if (/\.json$/i.test(f.name) || f.type === 'application/json') void openProjectFile(f);
+  else toast('Drop a project file (.json) saved from this app.', 5000);
+});
+
+// ---------- image & heightmap export ----------
+const inPngSize = $<HTMLSelectElement>('in-png-size');
+const inPngVillages = $<HTMLInputElement>('in-png-villages');
+
+$('btn-png').addEventListener('click', () =>
+  busy('Rendering PNG… 0%', async () => {
+    await document.fonts?.ready;
+    const want = Number(inPngSize.value);
+    const canvas = await renderer.renderExport(want, {
+      villages: inPngVillages.checked,
+      onProgress: (f) => (busyText.textContent = `Rendering PNG… ${Math.round(f * 100)}%`),
+    });
+    busyText.textContent = 'Encoding PNG…';
+    const { width, height } = canvas;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    canvas.width = canvas.height = 0; // release the pixels right away
+    if (!blob) throw new Error('your browser could not create an image this large — choose a smaller size');
+    downloadBlob(blob, `${slug(doc.world.title)}-${width}x${height}.png`);
+    toast(width < want - 2 ? `PNG saved at ${width} × ${height} (limited from ${want} px for memory).` : `PNG saved — ${width} × ${height} px.`, 5000);
+  }),
+);
+
+$('btn-height').addEventListener('click', () =>
+  busy('Encoding heightmap…', async () => {
+    const w = doc.world;
+    const range = $<HTMLSelectElement>('in-hm-range').value as HeightRange;
+    const scale = Number($<HTMLSelectElement>('in-hm-scale').value);
+    const hm = heightmapToUint16(w.heights, w.params.width, w.params.height, range, scale);
+    const png = await encodeGray16Png(hm.width, hm.height, hm.data, {
+      Title: `${w.title} heightmap`,
+      Software: 'Fantasy Map Generator',
+      Description: hm.description,
+      Seed: w.params.seed,
+    });
+    downloadBlob(new Blob([png as BlobPart], { type: 'image/png' }), `${slug(w.title)}-heightmap-16bit-${hm.width}x${hm.height}.png`);
+    toast(`16-bit heightmap saved — ${hm.width} × ${hm.height}, sea level = ${hm.seaLevel}.`, 5000);
+  }),
+);
+
+// ---------- restore previous session ----------
+const restoreBanner = $('restore');
+function offerRestore(): void {
+  const info = autosave.peek();
+  if (!info) return;
+  const when = info.savedAt ? new Date(info.savedAt).toLocaleString() : 'earlier';
+  $('restore-text').textContent = `Unsaved work found from ${when}: “${info.title}”.`;
+  restoreBanner.hidden = false;
+  autosavePaused = true;
+  updateAutosaveNote();
+}
+function closeRestore(): void {
+  restoreBanner.hidden = true;
+  autosavePaused = false;
+  scheduleAutosave();
+  updateAutosaveNote();
+}
+$('btn-restore').addEventListener('click', () =>
+  busy('Restoring session…', async () => {
+    const saved = await autosave.load();
+    if (!saved) {
+      toast('The saved session could not be read.', 6000);
+      autosave.clear();
+      closeRestore();
+      return;
+    }
+    if (saved.style) adoptStyle(styleById(saved.style));
+    doc.replace(saved.world, 'Restore session', { edited: true });
+    renderer.fit();
+    closeRestore();
+    toast(`Restored “${saved.world.title}”.`);
+  }),
+);
+$('btn-discard').addEventListener('click', () => {
+  autosave.clear();
+  closeRestore();
+});
 
 // ---------- panel ----------
 const panelBtn = $('btn-panel');
@@ -351,6 +566,11 @@ window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
   const typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA';
   const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === 's' || e.key === 'S')) {
+    e.preventDefault();
+    busy('Saving project…', saveProject);
+    return;
+  }
   if (mod && (e.key === 'z' || e.key === 'Z') && !typing) {
     e.preventDefault();
     if (e.shiftKey) redo();
@@ -452,6 +672,7 @@ renderer.fit();
 syncControls();
 renderKingdomList();
 updateStatus();
+offerRestore();
 // Web fonts change text metrics: lay out again once they're ready.
 document.fonts?.ready.then(() => {
   renderer.relayout();
@@ -460,3 +681,6 @@ document.fonts?.ready.then(() => {
 Promise.all(['600 20px Cinzel', '20px "IM Fell English"', 'italic 20px "IM Fell English"'].map((f) => document.fonts?.load(f))).then(() =>
   renderer.relayout(),
 );
+
+// Test hook: only exists in `vite dev`, stripped from production builds.
+if (import.meta.env.DEV) (window as unknown as { __fmg: unknown }).__fmg = { renderer, doc, tools, inspector };

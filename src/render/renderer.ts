@@ -42,6 +42,9 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   title: true,
 };
 
+/** Keeps exports inside what browsers can allocate (and well under desktop limits). */
+export const MAX_EXPORT_PIXELS = 64_000_000;
+
 export interface CellRect {
   x0: number;
   y0: number;
@@ -241,6 +244,7 @@ export class Renderer {
       height: this.canvas.height,
       ui: dpr,
       zoomRatio: zoom / this.fitZoom(),
+      bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
     });
     // Store hit-test data in CSS pixels.
     this.placed = placed.map((p) => ({
@@ -261,7 +265,7 @@ export class Renderer {
    * already set. `pxPerUnit` is device pixels per cell (keeps hairlines
    * visible); `view` is the visible world rectangle, used to cull symbols.
    */
-  drawMap(ctx: CanvasRenderingContext2D, pxPerUnit: number, view: CellRect): void {
+  drawMap(ctx: CanvasRenderingContext2D, pxPerUnit: number, view: CellRect, terrain?: HTMLCanvasElement | null): void {
     const world = this.world!;
     const { width: W, height: H } = world.params;
     const vec = this.vectors!;
@@ -272,7 +276,9 @@ export class Renderer {
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.terrain!, -0.5, -0.5, W, H);
+    // `terrain === null` means the caller already painted the ground (high-res export).
+    const ground = terrain === undefined ? this.terrain : terrain;
+    if (ground) ctx.drawImage(ground, -0.5, -0.5, W, H);
 
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -370,6 +376,72 @@ export class Renderer {
         ctx.stroke(g.ink);
       }
     }
+  }
+
+  /**
+   * Render the whole map to a new canvas about `targetWidth` px wide, using
+   * the current style and layer visibility. The terrain is painted in bands
+   * straight into the output (no second full-size canvas), vectors are drawn
+   * at the output resolution so lines and text stay sharp, and the event loop
+   * is released between bands so the page keeps responding.
+   */
+  async renderExport(
+    targetWidth: number,
+    opts: { villages: boolean; onProgress?: (fraction: number) => void },
+  ): Promise<HTMLCanvasElement> {
+    const w = this.world;
+    if (!w || !this.vectors) throw new Error('No map to export');
+    const { width: W, height: H } = w.params;
+    let scale = targetWidth / W;
+    const maxPixels = MAX_EXPORT_PIXELS;
+    if (W * H * scale * scale > maxPixels) scale = Math.sqrt(maxPixels / (W * H));
+    const PW = Math.round(W * scale);
+    const PH = Math.round(H * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = PW;
+    canvas.height = PH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('The browser could not create an image this large');
+
+    const fields = prepareTerrain(w, this.style, this.terrainMode ?? 'biome');
+    const bandRows = Math.max(4, Math.floor(3_000_000 / (PW * scale)));
+    for (let y = 0; y < H; y += bandRows) {
+      paintTerrain(canvas, w, this.style, fields, scale, { x0: 0, y0: y, x1: W - 1, y1: Math.min(H - 1, y + bandRows - 1) });
+      opts.onProgress?.(Math.min(0.9, (y / H) * 0.9));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    const wasPreviewing = this.previewing;
+    this.previewing = false;
+    try {
+      ctx.setTransform(scale, 0, 0, scale, 0.5 * scale, 0.5 * scale);
+      this.drawMap(ctx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 }, null);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // Label sizes are designed in screen pixels; scale them as if the map were
+      // shown at a typical "fit to window" zoom, so exports look like the screen.
+      const nominalFit = Math.min(1100 / (W + 8), 700 / (H + 8)) * 0.96;
+      this.drawOverlay(ctx, {
+        scale,
+        ox: 0.5 * scale,
+        oy: 0.5 * scale,
+        width: PW,
+        height: PH,
+        ui: scale / nominalFit,
+        zoomRatio: opts.villages ? 2 : 1,
+        bounds: this.mapBounds(scale, 0.5 * scale, 0.5 * scale),
+      });
+    } finally {
+      this.previewing = wasPreviewing;
+    }
+    opts.onProgress?.(1);
+    return canvas;
+  }
+
+  /** Map rectangle in pixels, inset a little so labels never touch the frame. */
+  private mapBounds(scale: number, ox: number, oy: number): { x0: number; y0: number; x1: number; y1: number } {
+    const { width: W, height: H } = this.world!.params;
+    const inset = 2.5 * scale;
+    return { x0: -0.5 * scale + ox + inset, y0: -0.5 * scale + oy + inset, x1: (W - 0.5) * scale + ox - inset, y1: (H - 0.5) * scale + oy - inset };
   }
 
   /** Screen-space overlay: kingdom names, settlement icons and labels. */

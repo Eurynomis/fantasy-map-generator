@@ -86,8 +86,20 @@ export class MapDoc {
   private redoStack: Entry[] = [];
   private snapshot: Snapshot | null = null;
   private listeners: ((kind: ChangeKind) => void)[] = [];
+  /**
+   * True when the map holds work that a freshly generated map would not:
+   * any edit, undo or redo since the last generate / file save / load.
+   * Drives the "unsaved changes" warning and autosave.
+   */
+  modified = false;
 
   constructor(public world: World) {}
+
+  /** Call after the project was written to a file. */
+  markSaved(): void {
+    this.modified = false;
+    this.emit('meta');
+  }
 
   onChange(fn: (kind: ChangeKind) => void): void {
     this.listeners.push(fn);
@@ -145,13 +157,18 @@ export class MapDoc {
     this.undoStack.push({ label, heights, biome, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
+    this.modified = true;
     if (opts.rederive) this.world = rederiveWorld(this.world);
     this.emit(opts.kind ?? (heights || biome ? 'all' : 'political'));
     return true;
   }
 
-  /** Replace the whole world (generate / blank / load) as one undoable step. */
-  replace(world: World, label: string): void {
+  /**
+   * Replace the whole world (generate / blank / load) as one undoable step.
+   * `edited` says whether the new world counts as user work (a blank canvas or
+   * a loaded file does not need a warning on close; a hand-drawn one does).
+   */
+  replace(world: World, label: string, opts: { edited?: boolean } = {}): void {
     this.begin();
     const snap = this.snapshot!;
     this.snapshot = null;
@@ -163,6 +180,7 @@ export class MapDoc {
     this.redoStack = [];
     this.trim();
     this.world = world;
+    this.modified = opts.edited ?? false;
     this.emit('all');
   }
 
@@ -172,12 +190,14 @@ export class MapDoc {
     this.redoStack = [];
     this.snapshot = null;
     this.world = world;
+    this.modified = false;
     this.emit('all');
   }
 
   undo(): boolean {
     const e = this.undoStack.pop();
     if (!e) return false;
+    this.modified = true;
     this.restore(e, 'before');
     this.redoStack.push(e);
     return true;
@@ -186,6 +206,7 @@ export class MapDoc {
   redo(): boolean {
     const e = this.redoStack.pop();
     if (!e) return false;
+    this.modified = true;
     this.restore(e, 'after');
     this.undoStack.push(e);
     return true;

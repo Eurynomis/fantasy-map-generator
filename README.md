@@ -11,7 +11,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | 1 — Terrain | ✅ | Seeded heightmap (same seed → same map), map size, water ratio, continent count, elevation bands (deep sea → peaks), rivers that always flow downhill to the sea, lakes |
 | 2 — Biomes & details | ✅ | Temperature/rainfall climate model, 13 biomes, capitals / towns / villages placed by rivers and coasts, fantasy names from 8 cultures, kingdoms with borders and colours |
 | 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
-| 4 — Export | ⏳ | High-res PNG, 16-bit heightmap PNG, save / load project JSON |
+| 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, save / open project `.json`, autosave + restore, unsaved-changes warning |
 
 ## Getting started
 
@@ -65,6 +65,42 @@ Every action is a single undo step. **Re-roll realms** keeps your terrain and re
 
 The current seed and settings are kept in the URL hash, so you can bookmark or share a map link.
 
+## Saving and exporting (panel → *Project & export*)
+
+| Action | Result |
+| --- | --- |
+| **Save project** (<kbd>Ctrl</kbd>+<kbd>S</kbd>) | Downloads `<title>.fmg.json` with everything: settings, title, terrain, painted biomes, drawn rivers, settlements, kingdoms and the chosen style. About 1 MB for a medium map |
+| **Open…** (or drop a `.json` on the page) | Loads a project. The file is validated first, and a damaged or newer-version file is refused with a message, leaving your map untouched. Opening is undoable |
+| **Download PNG** | Renders the map again at 2400 / 4800 / 9600 px wide with the current style and layers. Vectors and text are drawn at the target resolution, so they stay sharp. Large sizes take a few seconds (9600 px ≈ 100 MB file, ≈ 13 s) |
+| **Download 16-bit heightmap** | Grayscale PNG with 65 536 height levels (a normal canvas export has only 256) |
+
+**Heightmap options.**
+- *Full range* maps the sea floor to the peaks, with **sea level at exactly 32768**. This is the "zero" game engines expect (e.g. Unreal landscapes).
+- *Land only* sets sea level to 0 and the highest possible peak to 65535.
+- The scale is written into the PNG's text metadata (`Description`).
+- *2× / 4× smoothed* resample the grid bilinearly to `(W−1)·s+1` pixels, which matches engine-friendly sizes. They add no new detail.
+
+**Not losing work.**
+- A ● marks unsaved changes in the status bar and tab title. Closing or refreshing then triggers the browser's "leave site?" prompt. Browsers do not allow custom wording, and some mobile browsers skip the prompt.
+- While you have unsaved changes, a recovery copy is autosaved to `localStorage`. After a refresh or crash, a banner offers to restore it.
+- Saving to a file clears the recovery copy. If the browser storage is full (very large maps), the panel says so and you should use *Save project*.
+
+**Project file format (version 1).** It is JSON with `format`, `version`, `savedAt`, `style`, `params`, `title`, `springs`, `settlements`, `kingdoms` and two compressed arrays:
+- `heights`: Float32, deflated, base64. It is lossless, so carved river channels survive.
+- `biomeOverride`: the same encoding, as bytes.
+
+Derived layers (climate, rivers, biomes, borders) are recomputed on load, so they are always consistent with the terrain. A newer file version is refused, and older ones will go through a `migrate` step.
+
+## Touch screens
+
+The main tools respond to touch (one-finger pan, pinch zoom, tools via the toolbar, inspector, undo/redo). It was **not** designed for phones yet, and some things don't work well. Known gaps found in an audit with emulated touch, none fixed yet:
+- On a phone, the side panel opens covering ~77 % of the screen, and the toolbar is squeezed to half width.
+- The **Add settlement** tool does nothing when tapped (placement relies on a mouse hover position).
+- Starting a pinch with a brush tool selected paints one stray dab, and a one-finger drag paints instead of panning (pan with two fingers).
+- Settlement touch targets are 19–22 px, so dragging a town or capital with a finger often misses it.
+- There is no on-screen "fit map" or zoom button (they are keyboard shortcuts), and some hints still say "click".
+- Very large PNG sizes can fail on iOS Safari (canvas size limit); choose Standard there.
+
 ## How it works
 
 The project is Vite + TypeScript with no UI framework. All generation code in `src/gen/` is pure (no DOM) and unit-tested.
@@ -74,10 +110,11 @@ src/
   core/      random (seeded PRNG), grid helpers, priority queue
   gen/       heightmap, hydrology, climate, biomes, names, political, world pipeline (pure functions)
   edit/      terrain tools, settlement/kingdom edits, undo/redo history (pure, DOM-free)
+  io/        project file (validate / migrate), codec, 16-bit PNG writer, autosave, download
   render/    terrain raster, contours, rivers, borders, symbols, labels, decorations, styles, renderer
   ui/        camera (pan/zoom), toolbar & tools, inspector
   main.ts    wires panel, tools, document and renderer together
-tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools, history)
+tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools, history, project files, PNG)
 ```
 
 **Why Canvas and not SVG?** The terrain is coloured and hill-shaded per pixel, which SVG can't do efficiently. A full map would also need tens of thousands of SVG nodes, which makes panning, zooming and brush edits slow. Canvas also makes high-resolution PNG export trivial. Rivers, coastlines and (later) borders and labels are still vector paths, drawn on top every frame, so they stay sharp when you zoom.
@@ -132,6 +169,10 @@ Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebui
 - Undo/redo stores sparse diffs of the heightmap and the painted biomes, plus small JSON snapshots of everything else, so long editing sessions stay light on memory.
 
 **Drawn rivers.** The stroke is rasterised into an 8-connected cell path. Each cell is then set strictly lower than the previous one *and* lower than all its off-path neighbours, so steepest descent has to follow the line. Where the line runs uphill, this carves a gorge. A "spring" at the start adds enough flow for the channel to show as a river, and the normal hydrology carries it on to the sea.
+
+**High-resolution PNG.** The terrain is painted in horizontal bands straight into the output canvas (so a 9600 px export does not hold two full-size images in memory) and the event loop is released between bands so the page stays responsive. Coastlines, rivers, borders, symbols and text are then drawn as vectors at the output scale. Label sizes are scaled as if the map were shown at a typical fit-to-window zoom, so an export looks like the screen, just sharper. Labels are kept inside the frame.
+
+**16-bit heightmap.** Canvas can only write 8-bit PNGs, so the encoder is hand-written: PNG signature, `IHDR` (16-bit, grayscale), a `tEXt` chunk, `IDAT` (Sub-filtered, which suits smooth terrain, then zlib-compressed with the built-in `CompressionStream`) and `IEND`. Tests decode the file independently with Node's `zlib` and compare every sample.
 
 **Styles.** *Vintage* bakes a paper texture into the raster and draws hand-inked mountain, hill, tree and marsh glyphs, coastal ripple lines, an ornate frame, a compass rose and a scale bar. *Vivid* uses saturated biome colours with hillshading. The title, compass and scale bar are placed in the corners with the most open sea.
 

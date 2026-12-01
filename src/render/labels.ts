@@ -16,6 +16,8 @@ export interface ScreenView {
   ui: number;
   /** Zoom relative to "whole map fits"; controls which labels appear. */
   zoomRatio: number;
+  /** Pixel rectangle of the map itself; labels are kept inside it. */
+  bounds?: { x0: number; y0: number; x1: number; y1: number };
 }
 
 interface Box {
@@ -157,6 +159,7 @@ export function drawSettlements(
       for (const [lx, ly, align] of candidates) {
         const x0 = align === 'left' ? lx : align === 'right' ? lx - tw : lx - tw / 2;
         const box = { x0: x0 - 2 * u, y0: ly - size * 0.6, x1: x0 + tw + 2 * u, y1: ly + size * 0.6 };
+        if (view.bounds && (box.x0 < view.bounds.x0 || box.x1 > view.bounds.x1 || box.y0 < view.bounds.y0 || box.y1 > view.bounds.y1)) continue;
         if (boxes.some((b) => overlaps(b, box))) continue;
         ctx.textAlign = align;
         ctx.textBaseline = 'middle';

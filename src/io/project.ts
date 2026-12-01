@@ -1,0 +1,229 @@
+import { BIOMES, NO_OVERRIDE } from '../gen/biomes';
+import { CULTURES } from '../gen/names';
+import type { MapParams } from '../gen/params';
+import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
+import { deriveNatural, retarget, type World } from '../gen/world';
+import { decodeFloat32, decodeUint8, encodeFloat32, encodeUint8 } from './codec';
+
+export const PROJECT_FORMAT = 'fantasy-map-generator';
+/** Bump when the layout changes and add a step to `migrate`. */
+export const PROJECT_VERSION = 1;
+
+export interface ProjectFile {
+  format: typeof PROJECT_FORMAT;
+  version: number;
+  savedAt: string;
+  /** Style id the map was saved with (a UI preference, optional). */
+  style?: string;
+  params: MapParams;
+  title: string;
+  /** Float32 heightmap, deflated and base64-encoded: lossless, so carved rivers survive. */
+  heights: string;
+  /** Painted biomes (255 = none), same encoding as bytes. */
+  biomeOverride: string;
+  springs: number[];
+  settlements: Settlement[];
+  kingdoms: Kingdom[];
+}
+
+export class ProjectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectError';
+  }
+}
+
+export const MAX_PROJECT_BYTES = 80 * 1024 * 1024;
+const MIN_SIDE = 64;
+const MAX_SIDE = 2048;
+const PALETTE = 10;
+const KINDS: readonly SettlementKind[] = ['capital', 'town', 'village'];
+
+export async function serializeProject(world: World, style?: string): Promise<ProjectFile> {
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    savedAt: new Date().toISOString(),
+    style,
+    params: { ...world.params },
+    title: world.title,
+    heights: await encodeFloat32(world.heights),
+    biomeOverride: await encodeUint8(world.biomeOverride),
+    springs: [...world.springs],
+    settlements: world.political.settlements.map((s) => ({ ...s })),
+    kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
+  };
+}
+
+/** Parse + validate a project; throws ProjectError with a human-readable reason. */
+export async function parseProject(text: string): Promise<{ world: World; style?: string; savedAt?: string }> {
+  if (text.length > MAX_PROJECT_BYTES) throw new ProjectError('The file is too large to be a map project.');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new ProjectError('This file is not valid JSON.');
+  }
+  return deserializeProject(raw);
+}
+
+export async function deserializeProject(input: unknown): Promise<{ world: World; style?: string; savedAt?: string }> {
+  const o = migrate(input);
+  const params = readParams(o.params);
+  const N = params.width * params.height;
+
+  const heights = await decode(() => decodeFloat32(str(o.heights, 'heights'), N), 'heights');
+  for (let i = 0; i < N; i++) {
+    const h = heights[i];
+    if (!Number.isFinite(h)) throw new ProjectError('The heightmap contains invalid values.');
+    heights[i] = h < -1 ? -1 : h > 1 ? 1 : h;
+  }
+  const override = await decode(() => decodeUint8(str(o.biomeOverride, 'biomeOverride'), N), 'painted biomes');
+  for (let i = 0; i < N; i++) if (override[i] !== NO_OVERRIDE && override[i] >= BIOMES.length) override[i] = NO_OVERRIDE;
+
+  const springs = arr(o.springs, 'springs').map((v) => int(v, 'spring', 0, N - 1));
+  const { settlements, kingdoms } = readPolitical(o, params);
+
+  const natural = deriveNatural(params, heights, override, springs);
+  const political = retarget(natural, { settlements, kingdoms });
+  // Settlements on water were dropped by retarget; reconcile capitals again.
+  repairCapitals(political.settlements, political.kingdoms);
+  const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
+  return {
+    world: { ...natural, title, political },
+    style: typeof o.style === 'string' ? o.style : undefined,
+    savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
+  };
+}
+
+// ------------------------------------------------------------------ validation
+
+type Obj = Record<string, unknown>;
+
+/** Upgrade older files step by step. There is only version 1 so far. */
+function migrate(input: unknown): Obj {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new ProjectError('This is not a map project file.');
+  const o = input as Obj;
+  if (o.format !== PROJECT_FORMAT) throw new ProjectError('This is not a Fantasy Map Generator project (wrong format).');
+  if (typeof o.version !== 'number' || !Number.isInteger(o.version) || o.version < 1) throw new ProjectError('The project has no valid version number.');
+  if (o.version > PROJECT_VERSION) {
+    throw new ProjectError(`This project was saved by a newer version of the app (file version ${o.version}, supported ${PROJECT_VERSION}).`);
+  }
+  // Future: if (o.version === 1) { …convert to 2…; o.version = 2; }
+  return o;
+}
+
+function readParams(v: unknown): MapParams {
+  if (!v || typeof v !== 'object') throw new ProjectError('The project has no map settings.');
+  const p = v as Obj;
+  const num = (k: string, lo: number, hi: number, fallback?: number): number => {
+    const x = p[k];
+    if (x === undefined && fallback !== undefined) return fallback;
+    if (typeof x !== 'number' || !Number.isFinite(x)) throw new ProjectError(`Invalid setting “${k}”.`);
+    return Math.min(hi, Math.max(lo, x));
+  };
+  const width = Math.round(num('width', MIN_SIDE, MAX_SIDE));
+  const height = Math.round(num('height', MIN_SIDE, MAX_SIDE));
+  if (width * height > 1400 * 1000) throw new ProjectError('The map is larger than this app supports.');
+  return {
+    seed: typeof p.seed === 'string' ? p.seed.slice(0, 80) : 'imported',
+    width,
+    height,
+    waterRatio: num('waterRatio', 0.05, 0.95, 0.6),
+    continents: Math.round(num('continents', 1, 12, 3)),
+    riverDensity: num('riverDensity', 0.1, 5, 1),
+    kingdoms: Math.round(num('kingdoms', 1, 16, 7)),
+    settlementDensity: num('settlementDensity', 0.1, 3, 1),
+  };
+}
+
+function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; kingdoms: Kingdom[] } {
+  const { width: W, height: H } = params;
+  const rawSettlements = arr(o.settlements, 'settlements');
+  const rawKingdoms = arr(o.kingdoms, 'kingdoms');
+  if (rawSettlements.length > 20000 || rawKingdoms.length > 64) throw new ProjectError('The project has too many settlements or kingdoms.');
+  const cultureIds = new Set(CULTURES.map((c) => c.id));
+
+  const kingdoms: Kingdom[] = rawKingdoms.map((k, i) => {
+    const e = obj(k, `kingdom ${i + 1}`);
+    if (e.id !== i) throw new ProjectError(`Kingdom ${i + 1} has an inconsistent id.`);
+    return {
+      id: i,
+      name: text(e.name, `kingdom ${i + 1} name`),
+      culture: typeof e.culture === 'string' && cultureIds.has(e.culture) ? e.culture : CULTURES[0].id,
+      capital: int(e.capital, 'kingdom capital', -1, 1e9),
+      color: ((int(e.color, 'kingdom colour', 0, 1e6) % PALETTE) + PALETTE) % PALETTE,
+      expansion: typeof e.expansion === 'number' && Number.isFinite(e.expansion) ? Math.min(3, Math.max(0.3, e.expansion)) : 1,
+    };
+  });
+
+  const ids = new Set<number>();
+  const settlements: Settlement[] = rawSettlements.map((s, i) => {
+    const e = obj(s, `settlement ${i + 1}`);
+    const id = int(e.id, 'settlement id', 0, 1e9);
+    if (ids.has(id)) throw new ProjectError(`Two settlements share the id ${id}.`);
+    ids.add(id);
+    const kind = e.kind as SettlementKind;
+    if (!KINDS.includes(kind)) throw new ProjectError(`Settlement “${String(e.name)}” has an unknown type.`);
+    return {
+      id,
+      name: text(e.name, 'settlement name'),
+      kind,
+      x: int(e.x, 'settlement x', 0, W - 1),
+      y: int(e.y, 'settlement y', 0, H - 1),
+      kingdom: -1, // recomputed from territory
+      port: e.port === true,
+      population: typeof e.population === 'number' && Number.isFinite(e.population) ? Math.max(0, Math.round(e.population)) : 0,
+    };
+  });
+  repairCapitals(settlements, kingdoms);
+  return { settlements, kingdoms };
+}
+
+/** Every kingdom needs a capital settlement; every capital belongs to exactly one kingdom. */
+function repairCapitals(settlements: Settlement[], kingdoms: Kingdom[]): void {
+  const byId = new Map(settlements.map((s) => [s.id, s]));
+  for (let i = kingdoms.length - 1; i >= 0; i--) {
+    if (!byId.has(kingdoms[i].capital)) throw new ProjectError(`The kingdom “${kingdoms[i].name}” has no capital settlement.`);
+  }
+  const owned = new Set(kingdoms.map((k) => k.capital));
+  for (const s of settlements) {
+    if (s.kind === 'capital' && !owned.has(s.id)) s.kind = 'town';
+  }
+  for (const k of kingdoms) byId.get(k.capital)!.kind = 'capital';
+}
+
+function obj(v: unknown, what: string): Obj {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProjectError(`Invalid ${what}.`);
+  return v as Obj;
+}
+
+function arr(v: unknown, what: string): unknown[] {
+  if (!Array.isArray(v)) throw new ProjectError(`Missing or invalid “${what}”.`);
+  return v;
+}
+
+function str(v: unknown, what: string): string {
+  if (typeof v !== 'string' || v.length === 0) throw new ProjectError(`Missing or invalid “${what}”.`);
+  return v;
+}
+
+function text(v: unknown, what: string): string {
+  if (typeof v !== 'string') throw new ProjectError(`Invalid ${what}.`);
+  return v.trim().slice(0, 80) || '?';
+}
+
+function int(v: unknown, what: string, lo: number, hi: number): number {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < lo || v > hi) throw new ProjectError(`Invalid ${what}.`);
+  return v;
+}
+
+async function decode<T>(fn: () => Promise<T>, what: string): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    // Browser error text ("Failed to fetch", …) means nothing to a user; only our own length check is useful.
+    const detail = e instanceof Error && /^expected \d+ bytes/.test(e.message) ? ' (the size does not match the map)' : '';
+    throw new ProjectError(`The ${what} data is damaged${detail}.`);
+  }
+}

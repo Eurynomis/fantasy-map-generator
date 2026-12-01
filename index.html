@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fantasy Map Generator</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗺️</text></svg>" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="panel" aria-label="Map controls">
+        <header class="panel-head">
+          <h1>Fantasy Map<br /><span>Generator</span></h1>
+        </header>
+
+        <div class="panel-body">
+          <button id="btn-generate" class="btn-primary" title="Generate a brand-new world (G)">
+            <span aria-hidden="true">✦</span> Generate
+          </button>
+
+          <section class="group" data-group="world">
+            <h2>World</h2>
+            <label class="field">
+              <span class="field-label">Seed</span>
+              <div class="seed-row">
+                <input id="in-seed" type="text" spellcheck="false" autocomplete="off" />
+                <button id="btn-seed-apply" class="btn-icon" title="Rebuild with this seed (Enter)">↻</button>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">Map size</span>
+              <select id="in-size"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">Water <output id="out-water"></output></span>
+              <input id="in-water" type="range" min="30" max="85" step="1" />
+            </label>
+            <label class="field">
+              <span class="field-label">Continents <output id="out-continents"></output></span>
+              <input id="in-continents" type="range" min="1" max="8" step="1" />
+            </label>
+            <label class="field">
+              <span class="field-label">Rivers <output id="out-rivers"></output></span>
+              <input id="in-rivers" type="range" min="0.3" max="3" step="0.1" />
+            </label>
+          </section>
+
+          <section class="group" data-group="layers">
+            <h2>Layers</h2>
+            <div class="checks" id="layer-checks"></div>
+          </section>
+        </div>
+
+        <footer class="panel-foot">
+          <p>Scroll to zoom · drag to pan · <kbd>0</kbd> fit · <kbd>G</kbd> generate</p>
+        </footer>
+      </aside>
+
+      <button id="btn-panel" class="panel-toggle" aria-controls="panel" aria-expanded="true" title="Hide panel">
+        <span aria-hidden="true">‹</span>
+      </button>
+
+      <main id="viewport">
+        <canvas id="map" aria-label="Fantasy map"></canvas>
+        <div id="busy" hidden><div class="spinner"></div><span>Shaping the world…</span></div>
+        <div id="status">
+          <span id="status-hover"></span>
+          <span id="status-info"></span>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

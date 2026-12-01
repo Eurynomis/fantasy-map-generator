@@ -191,9 +191,10 @@ function foliage(p: Pen, path: Path2D, cx: number, cy: number, rx: number, ry: n
     ctx.fill(path);
     ctx.restore();
   }
-  const grad = ctx.createLinearGradient(cx - rx * 0.5, cy - ry, cx + rx * 0.4, cy + ry);
+  // Light on top, dark underneath (and a little to the east).
+  const grad = ctx.createLinearGradient(cx - rx * 0.25, cy - ry, cx + rx * 0.2, cy + ry);
   grad.addColorStop(0, col[0]);
-  grad.addColorStop(0.5, col[1]);
+  grad.addColorStop(0.45, col[1]);
   grad.addColorStop(1, col[2]);
   ctx.fillStyle = grad;
   ctx.fill(path);
@@ -203,17 +204,18 @@ function foliage(p: Pen, path: Path2D, cx: number, cy: number, rx: number, ry: n
   ctx.strokeStyle = sym.edge;
   ctx.lineWidth = Math.min(rx, ry) * 0.32;
   ctx.stroke(path);
-  // Hatching only on the lower-right half.
+  // Hatching on the shaded underside, reaching up the east flank.
   ctx.beginPath();
-  ctx.moveTo(cx - rx * 1.5, cy + ry * 1.6);
-  ctx.lineTo(cx + rx * 1.6, cy - ry * 1.4);
+  ctx.moveTo(cx - rx * 1.6, cy + ry * 0.25);
+  ctx.lineTo(cx + rx * 1.6, cy - ry * 0.75);
   ctx.lineTo(cx + rx * 2, cy + ry * 2);
+  ctx.lineTo(cx - rx * 2, cy + ry * 2);
   ctx.closePath();
   ctx.clip();
   hatch(p, cx - rx * 1.2, cy - ry * 1.2, cx + rx * 1.2, cy + ry * 1.2, hatchSpacing, 0.028, sym.hatch, rng, 0.9);
   ctx.restore();
   ctx.strokeStyle = sym.treeInk;
-  ctx.lineWidth = lw(p, 0.045);
+  ctx.lineWidth = lw(p, 0.055, 0.8);
   ctx.stroke(path);
 }
 
@@ -318,23 +320,70 @@ function strokePts(ctx: CanvasRenderingContext2D, pts: P[], move = true): void {
   for (let i = move ? 1 : 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
 }
 
+/** Point at fraction `u` (0 = first point, 1 = last) along a polyline, by index. */
+function along(pts: P[], u: number): P {
+  const f = Math.min(pts.length - 1.0001, Math.max(0, u * (pts.length - 1)));
+  const i = Math.floor(f);
+  const t = f - i;
+  return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t];
+}
+
+/**
+ * Hatch a mountain face with pen strokes that run down the fall line, from
+ * the ridge towards the foot, fanning out between two edges (`a` and `b`, both
+ * apex → base). Strokes are broken and a little wobbly; those nearer the
+ * outer edge run further down, so the face darkens away from the light.
+ */
+function faceHatch(p: Pen, a: P[], b: P[], spacing: number, width: number, color: string, rng: Rng, minLen = 0.45): void {
+  const { ctx } = p;
+  const a1 = a[a.length - 1];
+  const b1 = b[b.length - 1];
+  const wBase = Math.hypot(b1[0] - a1[0], b1[1] - a1[1]);
+  const n = Math.max(3, Math.round(wBase / spacing));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw(p, width, 0.5);
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) {
+    const f = (k + rng.range(0.25, 0.75)) / n;
+    // Stagger the starts so the strokes don't all pile up at the apex.
+    let u = rng.range(0.03, 0.12) + (k % 3) * 0.09;
+    const end = Math.min(1, u + rng.range(minLen, 1) * (0.55 + 0.45 * f) + 0.1);
+    while (u < end) {
+      const seg = Math.min(end, u + rng.range(0.25, 0.6));
+      const steps = 4;
+      for (let i = 0; i <= steps; i++) {
+        const uu = u + ((seg - u) * i) / steps;
+        const pa = along(a, uu);
+        const pb = along(b, uu);
+        const ff = Math.min(0.97, Math.max(0.03, f + rng.range(-0.012, 0.012)));
+        const x = pa[0] + (pb[0] - pa[0]) * ff;
+        const y = pa[1] + (pb[1] - pa[1]) * ff;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      u = seg + rng.range(0.02, 0.07);
+    }
+  }
+  ctx.stroke();
+}
+
 function peak(p: Pen, rng: Rng, shape: Shape, cx: number, by: number, hw: number, h: number, snow: boolean): void {
   const { ctx, sym } = p;
   const pr = profile(rng, shape, cx, by, hw, h);
   const sil = new Path2D();
   const L = pr.left;
   const R = pr.right;
+  const C = pr.crease;
   sil.moveTo(L[L.length - 1][0], L[L.length - 1][1]);
   for (let i = L.length - 2; i >= 0; i--) sil.lineTo(L[i][0], L[i][1]);
   for (let i = 1; i < R.length; i++) sil.lineTo(R[i][0], R[i][1]);
   sil.closePath();
   const shade = new Path2D();
-  shade.moveTo(pr.crease[0][0], pr.crease[0][1]);
-  for (let i = 1; i < pr.crease.length; i++) shade.lineTo(pr.crease[i][0], pr.crease[i][1]);
+  shade.moveTo(C[0][0], C[0][1]);
+  for (let i = 1; i < C.length; i++) shade.lineTo(C[i][0], C[i][1]);
   shade.lineTo(R[R.length - 1][0], R[R.length - 1][1]);
   for (let i = R.length - 2; i >= 0; i--) shade.lineTo(R[i][0], R[i][1]);
-  // Close back along the top of the shaded face to the crease start.
-  shade.lineTo(pr.crease[0][0], pr.crease[0][1]);
+  shade.lineTo(C[0][0], C[0][1]);
   shade.closePath();
 
   const top = by - h;
@@ -345,41 +394,76 @@ function peak(p: Pen, rng: Rng, shape: Shape, cx: number, by: number, hw: number
   ctx.fillStyle = body;
   ctx.fill(sil);
 
-  // 2. Shaded east face: a wash plus parallel hatching.
+  // 2. Shaded east face: a wash, then dense pen hatching down the fall line.
   ctx.save();
   ctx.clip(sil);
   ctx.clip(shade);
   ctx.fillStyle = sym.rockShade;
   ctx.fillRect(cx - hw - 1, top - 1, hw * 2 + 2, h + 2);
-  hatch(p, cx - hw, top, cx + hw + 0.5, by, 0.15, 0.03, sym.hatch, rng);
+  faceHatch(p, C, R, 0.085, 0.026, sym.hatch, rng);
+  // A second, shorter pass along the ridge deepens the shadow right under it.
+  const mid: P[] = [];
+  for (let i = 0; i <= 8; i++) {
+    const a = along(C, i / 8);
+    const b = along(R, i / 8);
+    mid.push([a[0] + (b[0] - a[0]) * 0.45, a[1] + (b[1] - a[1]) * 0.45]);
+  }
+  faceHatch(p, C, mid, 0.1, 0.022, sym.hatch, rng, 0.2);
   ctx.restore();
 
-  // 3. Lit face details: a few spurs running down from the ridge, and short slope ticks.
+  // 3. Lit west face: spur ridges running down from the crease, each with a
+  //    narrow hatched shadow on its east side, and a few slope ticks.
   ctx.save();
   ctx.clip(sil);
-  ctx.strokeStyle = sym.hatch;
-  ctx.lineWidth = lw(p, 0.03, 0.5);
-  ctx.beginPath();
-  const spurs = shape === 'round' ? 1 : 2 + Math.floor(rng.next() * 2);
+  const spurs = shape === 'round' ? 1 + Math.floor(rng.next() * 2) : shape === 'mesa' ? 0 : 2 + Math.floor(rng.next() * 2);
   for (let k = 0; k < spurs; k++) {
-    const c = pr.crease[1 + Math.floor(rng.next() * (pr.crease.length - 2))];
-    const ex = c[0] - hw * rng.range(0.2, 0.5);
-    const ey = c[1] + h * rng.range(0.12, 0.25);
-    ctx.moveTo(c[0], c[1]);
-    ctx.quadraticCurveTo((c[0] + ex) / 2 + hw * 0.05, (c[1] + ey) / 2, ex, ey);
+    const u = 0.18 + ((k + rng.range(0.1, 0.9)) / Math.max(1, spurs)) * 0.5;
+    const s0 = along(C, u);
+    const lx = along(L, Math.min(1, u + 0.25))[0];
+    const ex = s0[0] + (lx - s0[0]) * rng.range(0.45, 0.8);
+    const ey = s0[1] + (by - s0[1]) * rng.range(0.6, 0.95);
+    const mx = (s0[0] + ex) / 2 + hw * 0.06;
+    const my = (s0[1] + ey) / 2;
+    // Shadow strip: short strokes parallel to the spur, on its downhill-east side.
+    ctx.strokeStyle = sym.hatch;
+    ctx.lineWidth = lw(p, 0.022, 0.45);
+    ctx.beginPath();
+    const strips = 5;
+    for (let j = 1; j <= strips; j++) {
+      const t1 = 0.1 + rng.range(0, 0.1);
+      const t2 = 0.95 - (j / strips) * 0.55;
+      const off = j * 0.075;
+      for (let i = 0; i <= 4; i++) {
+        const t = t1 + ((t2 - t1) * i) / 4;
+        const qx = (1 - t) * (1 - t) * s0[0] + 2 * (1 - t) * t * mx + t * t * ex + off;
+        const qy = (1 - t) * (1 - t) * s0[1] + 2 * (1 - t) * t * my + t * t * ey + off * 0.25;
+        if (i === 0) ctx.moveTo(qx, qy);
+        else ctx.lineTo(qx, qy);
+      }
+    }
+    ctx.stroke();
+    ctx.strokeStyle = sym.ink;
+    ctx.lineWidth = lw(p, 0.038, 0.55);
+    ctx.beginPath();
+    ctx.moveTo(s0[0], s0[1]);
+    ctx.quadraticCurveTo(mx, my, ex, ey);
+    ctx.stroke();
   }
+  ctx.strokeStyle = sym.hatch;
+  ctx.lineWidth = lw(p, 0.026, 0.45);
+  ctx.beginPath();
   // Short strokes down the lit slope, following its angle.
-  const ticks = 2 + Math.floor(rng.next() * 3);
+  const ticks = 3 + Math.floor(rng.next() * 3);
   for (let k = 0; k < ticks; k++) {
-    const i = 1 + Math.floor(rng.next() * (L.length - 2));
-    const q = L[i];
-    ctx.moveTo(q[0] + hw * 0.05, q[1] + h * 0.02);
-    ctx.lineTo(q[0] + hw * 0.18, q[1] + h * 0.12);
+    const q = along(L, rng.range(0.2, 0.85));
+    const len = rng.range(0.1, 0.2);
+    ctx.moveTo(q[0] + hw * 0.04, q[1] + h * 0.02);
+    ctx.lineTo(q[0] + hw * 0.04 + len * 0.7, q[1] + h * 0.02 + len);
   }
   if (shape === 'cliff' || shape === 'mesa') {
     // Rock strata across the walls.
-    for (let k = 1; k <= 4; k++) {
-      const y = top + h * (0.15 + k * 0.13);
+    for (let k = 1; k <= 5; k++) {
+      const y = top + h * (0.12 + k * 0.12);
       ctx.moveTo(cx - hw, y + rng.range(-0.03, 0.03));
       ctx.lineTo(cx + hw, y + rng.range(-0.03, 0.03));
     }
@@ -408,19 +492,18 @@ function peak(p: Pen, rng: Rng, shape: Shape, cx: number, by: number, hw: number
     ctx.clip(shade);
     ctx.fillStyle = sym.snowShade;
     ctx.fill(cap);
-    // A few light strokes in the shaded snow.
-    hatch(p, cx - hw, top, cx + hw, sy + h * 0.08, 0.24, 0.02, sym.snowHatch, rng);
+    faceHatch(p, C, R, 0.16, 0.02, sym.snowHatch, rng, 0.2);
     ctx.restore();
   }
 
-  // 5. Ridge line and outline.
+  // 5. Ridge line and a bold outline (the foot stays open).
   ctx.strokeStyle = sym.ink;
-  ctx.lineWidth = lw(p, 0.045, 0.6);
+  ctx.lineWidth = lw(p, 0.05, 0.65);
   ctx.beginPath();
-  const reach = Math.max(2, Math.round(pr.crease.length * (shape === 'round' ? 0.5 : 0.8)));
-  strokePts(ctx, pr.crease.slice(0, reach));
+  const reach = Math.max(2, Math.round(C.length * (shape === 'round' ? 0.55 : 0.85)));
+  strokePts(ctx, C.slice(0, reach));
   ctx.stroke();
-  ctx.lineWidth = lw(p, 0.075, 0.8);
+  ctx.lineWidth = lw(p, 0.095, 0.9);
   ctx.beginPath();
   ctx.moveTo(L[L.length - 1][0], L[L.length - 1][1]);
   for (let i = L.length - 2; i >= 0; i--) ctx.lineTo(L[i][0], L[i][1]);
@@ -428,10 +511,28 @@ function peak(p: Pen, rng: Rng, shape: Shape, cx: number, by: number, hw: number
   ctx.stroke();
 }
 
+/** Let the foot of a mountain glyph melt into the ground instead of ending on a hard edge. */
+function fadeFoot(p: Pen, g: GlyphDef, depth: number): void {
+  const { ctx } = p;
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  const grad = ctx.createLinearGradient(0, g.ay - depth, 0, g.ay + 0.05);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, 'rgba(0,0,0,0.92)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(-1, g.ay - depth, g.w + 2, g.h - g.ay + depth + 1);
+  ctx.restore();
+}
+
 function mountain(p: Pen, g: GlyphDef, rng: Rng, snow: boolean): void {
+  mountainPeaks(p, g, rng, snow);
+  fadeFoot(p, g, 0.6);
+}
+
+function mountainPeaks(p: Pen, g: GlyphDef, rng: Rng, snow: boolean): void {
   const cx = g.ax;
   const by = g.ay;
-  const back = by - 0.35; // peaks behind stand a little higher up the sheet
+  const back = by - 0.12; // peaks behind stand a little higher up the sheet
   switch (g.variant) {
     case 0: // tall sharp peak
       return peak(p, rng, 'sharp', cx, by, 2.8, 5.1, snow);
@@ -522,9 +623,9 @@ function broadleaf(p: Pen, g: GlyphDef, rng: Rng): void {
   const { ctx, sym } = p;
   const cx = g.ax + rng.range(-0.04, 0.04);
   const base = g.ay;
-  const rx = rng.range(0.56, 0.7);
+  const rx = rng.range(0.62, 0.76);
   const ry = rx * rng.range(0.86, 0.98);
-  const cy = base - 0.32 - ry;
+  const cy = base - 0.3 - ry;
   ellipse(ctx, cx + 0.2, base - 0.02, rx * 0.85, 0.13, sym.shadow);
   trunk(p, cx, base, cx + rng.range(-0.03, 0.03), cy + ry * 0.5);
   const crown = blob(cx, cy, rx, ry, 7 + Math.floor(rng.next() * 3), rng, 0.2);
@@ -552,8 +653,8 @@ function conifer(p: Pen, g: GlyphDef, rng: Rng): void {
   const { ctx, sym } = p;
   const cx = g.ax;
   const base = g.ay;
-  const H = rng.range(1.55, 1.95);
-  const hw0 = rng.range(0.42, 0.56) * (g.variant % 2 ? 0.88 : 1);
+  const H = rng.range(1.7, 2.05);
+  const hw0 = rng.range(0.5, 0.62) * (g.variant % 2 ? 0.88 : 1);
   const tiers = 3 + (g.variant % 3 === 0 ? 1 : 0);
   const top = base - 0.2 - H;
   ellipse(ctx, cx + 0.18, base - 0.02, hw0 * 0.9, 0.11, sym.shadow);
@@ -596,7 +697,7 @@ function conifer(p: Pen, g: GlyphDef, rng: Rng): void {
     hatch(p, cx, aY, cx + hw + 0.3, bY + 0.1, 0.075, 0.026, sym.hatch, rng, 0.35);
     ctx.restore();
     ctx.strokeStyle = sym.treeInk;
-    ctx.lineWidth = lw(p, 0.042);
+    ctx.lineWidth = lw(p, 0.05, 0.75);
     ctx.stroke(path);
   }
 }

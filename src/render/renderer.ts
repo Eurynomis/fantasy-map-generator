@@ -5,7 +5,7 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
-import { GLYPHS, MAX_RISE } from './glyphs';
+import { GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
 import { buildSymbols, lodFor, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
@@ -720,31 +720,36 @@ export class Renderer {
       else hi = mid;
     }
     let drawn = 0;
+    // Does a glyph's drawn body (not its padded box: a mountain's sides slope
+    // away, so only its middle counts) cover a settlement or a label?
+    const covers = (d: GlyphDef, x0: number, y0: number, w: number, h: number, base: number) => {
+      const m = d.big ? 0.22 : 0.13;
+      const cx0 = x0 + w * m;
+      const cx1 = x0 + w * (1 - m);
+      const cy0 = y0 + h * (d.big ? 0.3 : 0.12);
+      for (const k of keep) if (k.x0 < cx1 && k.x1 > cx0 && k.y0 < base && k.y1 > cy0) return true;
+      return false;
+    };
     for (let i = lo; i < list.n; i++) {
       const y = list.y[i];
       if (y > yMax) break;
       const d = GLYPHS[list.g[i]];
-      const s = list.s[i];
-      const x0 = list.x[i] - d.ax * s;
-      const y0 = y - d.ay * s;
-      const w = d.w * s;
-      const h = d.h * s;
+      let s = list.s[i];
+      let x0 = list.x[i] - d.ax * s;
+      let y0 = y - d.ay * s;
+      let w = d.w * s;
+      let h = d.h * s;
       if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1) continue;
-      if (keep.length) {
-        // Test the glyph's drawn body, not its padded box (a mountain's sides
-        // slope away, so only its middle counts).
-        const m = d.big ? 0.22 : 0.13;
-        const cx0 = x0 + w * m;
-        const cx1 = x0 + w * (1 - m);
-        const cy0 = y0 + h * (d.big ? 0.3 : 0.12);
-        let hit = false;
-        for (const k of keep) {
-          if (k.x0 < cx1 && k.x1 > cx0 && k.y0 < y && k.y1 > cy0) {
-            hit = true;
-            break;
-          }
-        }
-        if (hit) continue;
+      if (keep.length && covers(d, x0, y0, w, h, y)) {
+        // A big mountain next to a town shrinks to a small peak rather than
+        // leaving a hole in the range; anything else is left out.
+        if (!d.big) continue;
+        s *= 0.45;
+        x0 = list.x[i] - d.ax * s;
+        y0 = y - d.ay * s;
+        w = d.w * s;
+        h = d.h * s;
+        if (covers(d, x0, y0, w, h, y)) continue;
       }
       const a = atlasFor(d.big, pxPerUnit * s);
       const r = d.id * 4;

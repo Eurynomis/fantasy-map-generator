@@ -56,6 +56,55 @@ describe('symbol placement', () => {
     expect(big.y - Math.floor(top / W)).toBeLessThan(big.s * 2);
   });
 
+  it('draws big mountains: the tallest summit is over 20 cells wide', () => {
+    expect(mountainScale(1) * 6).toBeGreaterThan(20);
+    let widest = 0;
+    each(sym.lod(2), (_x, _y, s, g) => {
+      if (GLYPHS[g].big) widest = Math.max(widest, s * 6);
+    });
+    expect(widest).toBeGreaterThan(12);
+  });
+
+  it('covers a whole range with overlapping rows of peaks, no bare patches', () => {
+    // Every mountain cell lies under the upper body of some mountain glyph.
+    const H = params.height;
+    const covered = new Uint8Array(W * H);
+    each(sym.lod(2), (x, y, s, g) => {
+      const d = GLYPHS[g];
+      if (!d.big) return;
+      for (let cy = Math.floor(y - 0.9 * d.ay * s); cy <= Math.ceil(y); cy++)
+        for (let cx = Math.floor(x - 2.6 * s); cx <= Math.ceil(x + 2.6 * s); cx++) if (cx >= 0 && cy >= 0 && cx < W && cy < H) covered[cy * W + cx] = 1;
+    });
+    let high = 0;
+    let hit = 0;
+    for (let y = 8; y < H - 8; y++)
+      for (let x = 8; x < W - 8; x++) {
+        const c = y * W + x;
+        if (world.hydro.water[c] !== LAND || world.heights[c] < MOUNTAIN_LEVEL + 0.06) continue;
+        high++;
+        if (covered[c]) hit++;
+      }
+    expect(high).toBeGreaterThan(100);
+    expect(hit / high).toBeGreaterThan(0.95);
+  });
+
+  it('leaves the upper part of each row showing above the row in front', () => {
+    // Row-placed peaks (not summits) close together side by side must be at
+    // least a third of a peak apart front to back.
+    const m: { x: number; y: number; s: number }[] = [];
+    each(sym.lod(2), (x, y, s, g) => {
+      if (GLYPHS[g].big) m.push({ x, y, s });
+    });
+    let tooClose = 0;
+    for (let i = 0; i < m.length; i++)
+      for (let j = i + 1; j < m.length && m[j].y - m[i].y < 10; j++) {
+        const a = m[i];
+        const b = m[j];
+        if (Math.abs(a.x - b.x) < 0.3 * Math.min(a.s, b.s) && b.y - a.y < 0.25 * 4.6 * b.s) tooClose++;
+      }
+    expect(tooClose / m.length).toBeLessThan(0.05);
+  });
+
   it('only high peaks wear snow', () => {
     let snowy = 0;
     each(sym.lod(0), (_x, _y, s, g) => {
@@ -108,6 +157,30 @@ describe('symbol placement', () => {
     expect(checked).toBeGreaterThanOrEqual(2);
     // Acacias only grow on the savanna.
     for (const [b, m] of tally) if (m.get('acacia')) expect(b).toBe(B.SAVANNA);
+  });
+
+  it('closes the canopy deep inside a wood', () => {
+    // At full detail the crowns of a wood's interior overlap: their summed
+    // area is well over the area of the cells they stand on.
+    const forest = (c: number) => [B.TAIGA, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TROPICAL_FOREST, B.RAINFOREST].includes(world.biome[c] as never);
+    const H = params.height;
+    const deep = (c: number) => {
+      for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) if (!forest(c + j * W + i) || world.hydro.water[c + j * W + i] !== LAND) return false;
+      return true;
+    };
+    let cells = 0;
+    for (let y = 4; y < H - 4; y++) for (let x = 4; x < W - 4; x++) if (deep(y * W + x)) cells++;
+    let crown = 0;
+    each(sym.lod(2), (x, y, s, g) => {
+      const d = GLYPHS[g];
+      if (!['conifer', 'broadleaf', 'jungle'].includes(d.kind)) return;
+      const xi = Math.round(x);
+      const yi = Math.round(y);
+      if (xi < 4 || yi < 4 || xi >= W - 4 || yi >= H - 4 || !deep(yi * W + xi)) return;
+      crown += d.w * s * 0.7 * (d.w * s * 0.7); // roughly the drawn crown's footprint
+    });
+    expect(cells).toBeGreaterThan(50);
+    expect(crown / cells).toBeGreaterThan(1.85);
   });
 
   it('thins woods out towards their edge', () => {

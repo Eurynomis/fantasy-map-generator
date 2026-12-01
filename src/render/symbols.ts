@@ -53,11 +53,19 @@ export const MOUNTAIN_LEVEL = 0.34;
 const HILL_LEVEL = 0.2;
 const SNOW_LEVEL = 0.62;
 
-/** Mountain scale for a terrain height: full width grows from ~5 to ~18 cells. */
+/** Mountain scale for a terrain height: the main peak's width grows from ~6 to ~25 cells. */
 export function mountainScale(h: number): number {
   const t = Math.min(1, Math.max(0, (h - MOUNTAIN_LEVEL) / (1 - MOUNTAIN_LEVEL)));
-  return (5 + 13 * Math.pow(t, 0.8)) / MOUNTAIN_BASE;
+  return (6 + 19 * Math.pow(t, 0.8)) / MOUNTAIN_BASE;
 }
+
+/** Typical height of a mountain glyph's main peak at scale 1, in cells. */
+const PEAK_RISE = 4.6;
+/**
+ * Share of a mountain that must stay visible above the one in front of it:
+ * rows overlap like scales, each hiding the lower half of the row behind.
+ */
+const ROW_REVEAL = 0.36;
 
 /**
  * A mountain glyph rises far above its base, so the base is set a little below
@@ -81,9 +89,9 @@ const MOUNTAIN_WEIGHTS = [1.2, 1.3, 1.1, 0.9, 0.8, 1.2, 1.0, 0.9, 0.35, 0.08, 0.
 
 const LODS = [
   // `relief`: mountains and hills are drawn a bit bigger in the overview so ranges read at a glance.
-  { spacing: 2.3, size: 1.95, grass: 0, inland: 1.6, relief: 1.25 },
-  { spacing: 1.45, size: 1.38, grass: 0.55, inland: 1.2, relief: 1 },
-  { spacing: 0.92, size: 1.0, grass: 1, inland: 1.0, relief: 1 },
+  { spacing: 2.3, size: 2.1, grass: 0, inland: 1.6, relief: 1.1 },
+  { spacing: 1.45, size: 1.52, grass: 0.55, inland: 1.2, relief: 1 },
+  { spacing: 0.92, size: 1.1, grass: 1, inland: 1.0, relief: 1 },
 ];
 
 class Builder {
@@ -191,6 +199,12 @@ export function buildSymbols(world: World): Symbols {
     }
   }
   summits.sort((a, b) => b.h - a.h);
+  // Big peaks need room: drop a summit that would stand on a higher one's flank.
+  for (let i = 0; i < summits.length; i++) {
+    const p = summits[i];
+    const s = mountainScale(p.h);
+    if (summits.slice(0, i).some((q) => Math.abs(q.x - p.x) < 1.3 * mountainScale(q.h) + 0.6 * s && Math.abs(q.y - p.y) < 1.2 * mountainScale(q.h))) summits.splice(i--, 1);
+  }
   summits.length = Math.min(summits.length, 60);
   const highest = summits.length ? summits[0].h : 1;
   for (const p of summits) {
@@ -201,19 +215,32 @@ export function buildSymbols(world: World): Symbols {
     relief.push(p.x, p.y + BASE_DROP * s, s, GLYPH_IDS[p.h > SNOW_LEVEL ? 'mountainSnow' : 'mountain'][v]);
     nMountains++;
   }
+  /** A summit's peak must not be hidden: keep other mountains off its flanks and out of its way in front. */
   const nearSummit = (x: number, y: number) => {
     for (const p of summits) {
-      const d = mountainScale(p.h) * 1.6;
-      if (Math.abs(p.x - x) < d && Math.abs(p.y - y) < d * 0.5) return true;
+      const d = mountainScale(p.h);
+      if (Math.abs(p.x - x) < d * 1.1 && y - p.y > -d * 0.9 && y - p.y < d * 0.5) return true;
     }
     return false;
   };
 
-  const rowStep = 2.1;
+  // Base line (in cells) of the frontmost mountain placed so far in each column,
+  // so that every new row only covers the lower part of the one behind it.
+  const front = new Float32Array(W + 1).fill(-1e9);
+  /** Summit peaks were placed first; a mountain in front of one must leave its upper part showing. */
+  const hidesSummit = (x: number, by: number, s: number) => {
+    for (const p of summits) {
+      const ps = mountainScale(p.h);
+      const pby = p.y + BASE_DROP * ps;
+      if (Math.abs(p.x - x) < 0.8 * s + 1.2 * ps && by > pby && by - pby < ROW_REVEAL * PEAK_RISE * Math.max(s, ps * 0.8)) return true;
+    }
+    return false;
+  };
+  const rowStep = 1.1;
   for (let gy = 1.5, row = 0; gy < H - 1; gy += rowStep, row++) {
     let x = 1 + rng.next() * 2.5 + (row % 2) * 1.2;
     while (x < W - 1) {
-      const y = gy + rng.range(-0.45, 0.45);
+      const y = gy + rng.range(-0.3, 0.3);
       const c = at(x, y);
       if (c < 0 || hydro.water[c] !== LAND) {
         x += 1;
@@ -222,16 +249,26 @@ export function buildSymbols(world: World): Symbols {
       const h = heights[c];
       if (h > MOUNTAIN_LEVEL) {
         const s = mountainScale(h) * rng.range(0.9, 1.05);
-        if (!nearSummit(x, y) && rng.chance(0.9)) {
-          relief.push(x + rng.range(-0.3, 0.3), y + BASE_DROP * s, s, mountainGlyph(h));
+        const by = y + BASE_DROP * s;
+        // Is enough of the mountain behind still showing?
+        let behind = -1e9;
+        for (let i = Math.max(0, Math.floor(x - 0.8 * s)); i <= Math.min(W, Math.ceil(x + 0.8 * s)); i++) behind = Math.max(behind, front[i]);
+        if (by - behind < ROW_REVEAL * PEAK_RISE * s || hidesSummit(x, by, s)) {
+          x += 1 + rng.next();
+          continue;
+        }
+        if (!nearSummit(x, y)) {
+          const px = x + rng.range(-0.25, 0.25) * s;
+          relief.push(px, by, s, mountainGlyph(h));
           nMountains++;
+          for (let i = Math.max(0, Math.floor(px - 1.4 * s)); i <= Math.min(W, Math.ceil(px + 1.4 * s)); i++) front[i] = Math.max(front[i], by);
         }
         // Neighbouring peaks overlap by about half their width: a solid range, not a scatter.
         x += Math.max(1.6, 0.5 * MOUNTAIN_BASE * s) * rng.range(0.8, 1.2);
       } else if (h > HILL_LEVEL) {
         // Foothills: simple arcs, bigger and closer together near the mountains.
         const t = (h - HILL_LEVEL) / (MOUNTAIN_LEVEL - HILL_LEVEL);
-        if (row % 2 === 0 && rng.chance(0.25 + 0.45 * t) && inland(x, y, 1)) {
+        if (row % 4 === 0 && rng.chance(0.25 + 0.45 * t) && inland(x, y, 1)) {
           relief.push(x, y, 0.7 + 0.55 * t, pick(rng, 'hill'));
           nHills++;
         }
@@ -247,6 +284,9 @@ export function buildSymbols(world: World): Symbols {
   for (let c = 0; c < forest.length; c++) if (hydro.water[c] === LAND && FOREST.has(biome[c])) forest[c] = 1;
   let forestD: Float32Array = forest;
   for (let k = 0; k < 5; k++) forestD = blur3(forestD, W, H);
+  // Distance (in cells) from each forest cell to the nearest open ground or water:
+  // the wood is a closed canopy inside and thins out over its outer couple of cells.
+  const fdist = forestDistance(forest, W, H);
   /** Forest kind for a stray tree outside the wood: the nearest forest biome. */
   const nearForestBiome = (x: number, y: number): number => {
     for (const r of [2, 4, 6]) {
@@ -278,8 +318,8 @@ export function buildSymbols(world: World): Symbols {
     const area = L.spacing * L.spacing * 0.866;
     for (let gy = 0.5, row = 0; gy < H - 0.5; gy += L.spacing * 0.866, row++) {
       for (let gx = 0.5 + (row % 2) * L.spacing * 0.5; gx < W - 0.5; gx += L.spacing) {
-        const x = gx + r.range(-0.32, 0.32) * L.spacing;
-        const y = gy + r.range(-0.3, 0.3) * L.spacing;
+        const x = gx + r.range(-0.26, 0.26) * L.spacing;
+        const y = gy + r.range(-0.24, 0.24) * L.spacing;
         const roll = r.next();
         const roll2 = r.next();
         const jitter = r.range(0.86, 1.16);
@@ -287,12 +327,13 @@ export function buildSymbols(world: World): Symbols {
         if (c < 0 || hydro.water[c] !== LAND || heights[c] > 0.3) continue;
         const b = biome[c];
         if (FOREST.has(b)) {
-          const d = forestD[c];
-          // Thin out towards the edge of the wood.
-          if (roll > smooth(0.3, 0.88, d) * 0.97) continue;
+          // A closed canopy inside; thinner and smaller trees towards the edge.
+          const d = sampleDist(fdist, W, x, y);
+          const edge = smooth(0.9, 2.6, d);
+          if (roll > 0.22 + 0.78 * edge) continue;
           // The crown rises above the anchor: keep it off the shore to the north too.
           if (hydro.riverId[c] >= 0 || !inland(x, y, L.inland * 0.7) || !landAt(x, y - 1.5 * L.size)) continue;
-          veg.push(x, y, L.size * jitter * (0.68 + 0.32 * smooth(0.3, 0.85, d)), pick(r, treeKind(b, roll2)));
+          veg.push(x, y, L.size * jitter * (0.74 + 0.26 * edge), pick(r, treeKind(b, roll2)));
           nT++;
         } else if (b === B.WETLAND) {
           if (roll < Math.min(1, 0.22 * area) && inland(x, y, 0.8)) {
@@ -332,6 +373,53 @@ export function buildSymbols(world: World): Symbols {
     lod: (level) => (cache[level] ??= placeLod(level)),
     stats: { mountains: nMountains, hills: nHills, trees, grass: grassN, reeds: reedsN },
   };
+}
+
+/** Chamfer distance from every cell of `mask` (value 1) to the nearest cell outside it. */
+function forestDistance(mask: Float32Array, W: number, H: number): Float32Array {
+  const D = 1.4142;
+  const d = new Float32Array(W * H);
+  for (let c = 0; c < d.length; c++) d[c] = mask[c] ? 1e6 : 0;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const c = y * W + x;
+      if (!d[c]) continue;
+      let v = d[c];
+      if (x > 0) v = Math.min(v, d[c - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[c - W] + 1);
+        if (x > 0) v = Math.min(v, d[c - W - 1] + D);
+        if (x < W - 1) v = Math.min(v, d[c - W + 1] + D);
+      } else v = Math.min(v, 1);
+      if (x === 0 || x === W - 1) v = Math.min(v, 1);
+      d[c] = v;
+    }
+  for (let y = H - 1; y >= 0; y--)
+    for (let x = W - 1; x >= 0; x--) {
+      const c = y * W + x;
+      if (!d[c]) continue;
+      let v = d[c];
+      if (x < W - 1) v = Math.min(v, d[c + 1] + 1);
+      if (y < H - 1) {
+        v = Math.min(v, d[c + W] + 1);
+        if (x < W - 1) v = Math.min(v, d[c + W + 1] + D);
+        if (x > 0) v = Math.min(v, d[c + W - 1] + D);
+      } else v = Math.min(v, 1);
+      d[c] = v;
+    }
+  return d;
+}
+
+/** Bilinear sample of a cell field at a fractional position (cell centres at integers). */
+function sampleDist(f: Float32Array, W: number, x: number, y: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const tx = x - x0;
+  const ty = y - y0;
+  const c = y0 * W + x0;
+  const a = f[c] + (f[c + 1] - f[c]) * tx;
+  const b = f[c + W] + (f[c + W + 1] - f[c + W]) * tx;
+  return a + (b - a) * ty;
 }
 
 /** Glyph box of instance `i` in cells (for culling and hit tests). */

@@ -5,7 +5,7 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
-import { buildSymbols, type Symbols } from './symbols';
+import { buildSymbols, TREE_KINDS, type Symbols } from './symbols';
 import { paintTerrain, prepareTerrain, terrainScaleFor, type TerrainFields } from './terrain';
 import { buildCoast, buildVectors, type VectorLayers } from './vectors';
 
@@ -70,6 +70,7 @@ export class Renderer {
   toolOverlay: ((ctx: CanvasRenderingContext2D, dpr: number) => void) | null = null;
   /** Where settlements were drawn last frame, in CSS pixels (for hit-testing). */
   placed: PlacedSettlement[] = [];
+  private symbolKey = '';
   decor: DecorLayout | null = null;
   /** True while a terrain stroke is in progress: derived layers are stale and hidden. */
   previewing = false;
@@ -105,14 +106,20 @@ export class Renderer {
     this.previewing = false;
     this.rebuildTerrain();
     this.vectors = buildVectors(this.world, this.style);
-    this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
+    this.symbolKey = '';
     this.rebuildPolitical();
     this.relayout();
   }
 
-  /** Only borders / names changed. */
+  /** Borders / names / settlements changed (symbols keep clear of towns, so they follow). */
   rebuildPolitical(): void {
     if (!this.world) return;
+    // Symbols keep clear of towns, so they only need rebuilding when a town moves, appears or goes.
+    const key = this.world.political.settlements.map((t) => `${t.x},${t.y},${t.kind}`).join(';');
+    if (key !== this.symbolKey || (this.symbols === null) !== (this.style.symbols === null)) {
+      this.symbolKey = key;
+      this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
+    }
     this.kingdoms = buildKingdomShapes(this.world);
     this.requestDraw();
   }
@@ -319,11 +326,16 @@ export class Renderer {
     if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, minLine);
 
     if (L.rivers && !stale) {
+      // Rivers are cut to the shoreline in the geometry; clipping to land also
+      // guarantees that stroke width and round caps never spill into the sea.
+      ctx.save();
+      ctx.clip(vec.coast, 'evenodd');
       ctx.strokeStyle = style.river.color;
       for (const s of vec.rivers) {
         ctx.lineWidth = Math.max(s.width, minLine * 0.8);
         ctx.stroke(s.path);
       }
+      ctx.restore();
     }
 
     if (L.coastline) {
@@ -356,24 +368,75 @@ export class Renderer {
   private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, minLine: number): void {
     const sym = this.symbols!;
     const s = this.style.symbols!;
+    const px = 1 / minLine; // device pixels per cell
+    // Too small to see detail: fills only, no outlines or shadows.
+    const detail = px >= 4;
     if (s.trees) {
-      ctx.fillStyle = s.tree;
-      ctx.fill(sym.trees.body);
-      ctx.strokeStyle = s.ink;
-      ctx.lineWidth = Math.max(0.16, minLine * 0.6);
-      ctx.stroke(sym.trees.ink);
-      ctx.stroke(sym.marsh);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      for (const band of sym.treeBands) {
+        if (band.y1 < view.y0 - 3 || band.y0 > view.y1 + 3) continue;
+        for (const kind of TREE_KINDS) {
+          const L = band.layers[kind];
+          if (!L) continue;
+          const col = s.tree[kind];
+          if (detail) {
+            ctx.fillStyle = s.groundShadow;
+            ctx.fill(L.shadow);
+          }
+          if (detail) {
+            ctx.fillStyle = col.dark;
+            ctx.fill(L.under);
+            ctx.fillStyle = col.lit;
+            ctx.fill(L.lit);
+          } else {
+            // Overview: crowns are a couple of pixels wide, so one flat tone does.
+            ctx.fillStyle = col.lit;
+            ctx.fill(L.under);
+          }
+          if (detail) {
+            ctx.strokeStyle = s.treeInk;
+            ctx.lineWidth = Math.max(0.07, minLine * 0.75);
+            ctx.stroke(L.ink);
+            if (s.hatch && px >= 8) {
+              ctx.lineWidth = Math.max(0.045, minLine * 0.55);
+              ctx.stroke(L.hatch);
+            }
+          }
+        }
+      }
+      if (detail) {
+        ctx.strokeStyle = s.ink;
+        ctx.lineWidth = Math.max(0.14, minLine * 0.6);
+        ctx.stroke(sym.marsh);
+      }
     }
     if (s.mountains) {
-      ctx.lineWidth = Math.max(0.2, minLine * 0.7);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      const lw = Math.max(0.11, minLine * 0.75);
       for (const g of sym.mountains) {
-        if (g.x + g.r < view.x0 || g.x - g.r > view.x1 || g.y < view.y0 || g.y - g.r * 3 > view.y1) continue;
-        ctx.fillStyle = s.fill;
-        ctx.fill(g.body);
-        ctx.fillStyle = s.shade;
-        ctx.fill(g.shade);
-        ctx.strokeStyle = s.ink;
-        ctx.stroke(g.ink);
+        if (g.x + g.r < view.x0 || g.x - g.r > view.x1 || g.y < view.y0 || g.y - g.h > view.y1) continue;
+        for (const part of g.parts) {
+          ctx.fillStyle = g.hill ? s.hill.lit : s.peak.lit;
+          ctx.fill(part.body);
+          ctx.fillStyle = g.hill ? s.hill.shade : s.peak.shade;
+          ctx.fill(part.shade);
+          if (part.snowLit && part.snowShade) {
+            ctx.fillStyle = s.peak.snow;
+            ctx.fill(part.snowLit);
+            ctx.fillStyle = s.peak.snowShade;
+            ctx.fill(part.snowShade);
+          }
+          if (!detail) continue; // overview: tone only, no pen work
+          ctx.strokeStyle = s.ink;
+          ctx.lineWidth = lw;
+          ctx.stroke(part.ink);
+          if (s.hatch) {
+            ctx.lineWidth = lw * 0.6;
+            ctx.stroke(part.hatch);
+          }
+        }
       }
     }
   }

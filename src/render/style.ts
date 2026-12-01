@@ -5,6 +5,21 @@ import { gradient, hexToRgb, mix, type RGB } from './color';
 export type LandColoring = 'biome' | 'height';
 
 /** Everything that changes between map styles. */
+export interface SymbolStyle {
+  mountains: boolean;
+  trees: boolean;
+  /** Outline colour of mountains, hills and marsh tufts. */
+  ink: string;
+  /** Outline colour of trees. */
+  treeInk: string;
+  /** Pen-and-ink strokes on shaded faces. */
+  hatch: boolean;
+  peak: { lit: string; shade: string; snow: string; snowShade: string };
+  hill: { lit: string; shade: string };
+  tree: Record<'conifer' | 'broadleaf' | 'jungle' | 'acacia', { lit: string; dark: string }>;
+  groundShadow: string;
+}
+
 export interface MapStyle {
   id: string;
   name: string;
@@ -24,7 +39,7 @@ export interface MapStyle {
   ripples: { color: string; width: number; count: number };
   river: { color: string; minWidth: number; maxWidth: number };
   /** Hand-drawn mountain / tree / marsh glyphs. */
-  symbols: { mountains: boolean; trees: boolean; ink: string; fill: string; shade: string; tree: string } | null;
+  symbols: SymbolStyle | null;
   political: {
     palette: string[];
     fillAlpha: number;
@@ -120,7 +135,22 @@ export const VIVID: MapStyle = {
   coast: { color: 'rgba(20, 40, 60, 0.75)', width: 0.3 },
   ripples: { color: 'rgba(255, 255, 255, 0.22)', width: 0.22, count: 2 },
   river: { color: '#3d8fc4', minWidth: 0.35, maxWidth: 2.6 },
-  symbols: null,
+  symbols: {
+    mountains: true,
+    trees: true,
+    ink: 'rgba(45, 32, 30, 0.62)',
+    treeInk: 'rgba(12, 42, 24, 0.55)',
+    hatch: false,
+    peak: { lit: '#c3b296', shade: 'rgba(72, 54, 74, 0.5)', snow: '#ffffff', snowShade: '#b3c4de' },
+    hill: { lit: '#aebb74', shade: 'rgba(56, 78, 44, 0.42)' },
+    tree: {
+      conifer: { lit: '#3f8a50', dark: '#235e3a' },
+      broadleaf: { lit: '#63b258', dark: '#3b8240' },
+      jungle: { lit: '#2f9d55', dark: '#146a3c' },
+      acacia: { lit: '#bcb552', dark: '#807b32' },
+    },
+    groundShadow: 'rgba(20, 50, 30, 0.28)',
+  },
   political: {
     palette: ['#e6554a', '#3f7fd8', '#f2b233', '#8e5bd0', '#2fb39a', '#e57ab8', '#7cb342', '#ef7d32', '#4cc3e0', '#b08a5a'],
     fillAlpha: 0.22,
@@ -192,7 +222,22 @@ export const VINTAGE: MapStyle = {
   coast: { color: '#3a2a1c', width: 0.5 },
   ripples: { color: 'rgba(70, 55, 35, 0.32)', width: 0.22, count: 3 },
   river: { color: '#5e6f74', minWidth: 0.3, maxWidth: 1.9 },
-  symbols: { mountains: true, trees: true, ink: '#3a2a1c', fill: '#ece0bd', shade: 'rgba(90, 65, 40, 0.55)', tree: '#d9d2a6' },
+  symbols: {
+    mountains: true,
+    trees: true,
+    ink: '#3a2a1c',
+    treeInk: '#3a2a1c',
+    hatch: true,
+    peak: { lit: '#efe4c2', shade: 'rgba(104, 76, 46, 0.5)', snow: '#fbf5e4', snowShade: '#d3c6a6' },
+    hill: { lit: '#e9dcb4', shade: 'rgba(104, 76, 46, 0.42)' },
+    tree: {
+      conifer: { lit: '#d2cd98', dark: '#a39e6c' },
+      broadleaf: { lit: '#dcd6a2', dark: '#ada777' },
+      jungle: { lit: '#c6cb90', dark: '#939c64' },
+      acacia: { lit: '#dfd49a', dark: '#b4a56c' },
+    },
+    groundShadow: 'rgba(70, 52, 28, 0.3)',
+  },
   political: {
     palette: ['#b5523b', '#4f6f9a', '#c08f2e', '#7a5a8f', '#4b8b72', '#b56a8a', '#7d8f3c', '#b8743f', '#5a8fa6', '#8a6d4b'],
     fillAlpha: 0.1,

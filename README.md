@@ -174,7 +174,14 @@ Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebui
 
 **16-bit heightmap.** Canvas can only write 8-bit PNGs, so the encoder is hand-written: PNG signature, `IHDR` (16-bit, grayscale), a `tEXt` chunk, `IDAT` (Sub-filtered, which suits smooth terrain, then zlib-compressed with the built-in `CompressionStream`) and `IEND`. Tests decode the file independently with Node's `zlib` and compare every sample.
 
-**Styles.** *Vintage* bakes a paper texture into the raster and draws hand-inked mountain, hill, tree and marsh glyphs, coastal ripple lines, an ornate frame, a compass rose and a scale bar. *Vivid* uses saturated biome colours with hillshading. The title, compass and scale bar are placed in the corners with the most open sea.
+**Styles.** *Vintage* bakes a paper texture into the raster and draws pen-and-ink symbols, coastal ripple lines, an ornate frame, a compass rose and a scale bar. *Vivid* uses saturated biome colours with hillshading and draws the same symbols in colour. The title, compass and scale bar are placed in the corners with the most open sea.
+
+**Symbols** (`render/symbols.ts`). Light comes from the north-west, so every symbol has a lit west face and a shaded east face (hatched in Vintage, tinted in Vivid).
+- *Mountains*: sharp, rounded and twin-peaked, picked at random. Size follows the real height, so the highest summit is the biggest; tall peaks wear a ragged snow cap that is split along the ridge into a lit and a shaded half. They are drawn north to south so nearer peaks overlap farther ones into a range. Low rounded *hills* are scattered separately.
+- *Trees* depend on the biome: conifers in taiga, round broadleaf crowns in temperate forest, dense heavy clumps in rainforest, flat-topped acacias in sparse savanna. Each tree has its own size and shape, a ground shadow, and a lit and shaded side. Crowns are drawn in rows, back to front, so woods read as overlapping groups; forest edges thin out and get smaller.
+- Symbols stay off towns (so names stay readable) and off the shoreline and rivers. At overview zoom the pen work is skipped and only tone is drawn.
+
+**Rivers and the coast.** The hydrology traces a river to the centre of the first water cell, and meander plus smoothing move points further, so a raw river line pokes into the sea. Rivers are therefore cut at the shoreline contour (the same field the coast is drawn from), split where they skim an inlet, given a slightly wider last stretch as an estuary, and finally clipped to land when drawn so stroke width and round caps can never spill into the sea at any zoom. This also applies to rivers drawn with the River tool.
 
 ## Deployment
 

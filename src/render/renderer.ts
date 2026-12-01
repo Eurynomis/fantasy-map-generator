@@ -5,7 +5,9 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
-import { buildSymbols, TREE_KINDS, type Symbols } from './symbols';
+import { GLYPHS, MAX_RISE } from './glyphs';
+import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
+import { buildSymbols, lodFor, type Symbols } from './symbols';
 import { paintTerrain, prepareTerrain, terrainScaleFor, type TerrainFields } from './terrain';
 import { buildCoast, buildVectors, type VectorLayers } from './vectors';
 
@@ -70,7 +72,11 @@ export class Renderer {
   toolOverlay: ((ctx: CanvasRenderingContext2D, dpr: number) => void) | null = null;
   /** Where settlements were drawn last frame, in CSS pixels (for hit-testing). */
   placed: PlacedSettlement[] = [];
-  private symbolKey = '';
+  /** Cell rectangles that symbols must not cover (settlements and their labels). */
+  private symbolKeepOut: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  private scratch?: HTMLCanvasElement;
+  /** Sprites stamped in the last frame (for diagnostics). */
+  lastSymbolCount = 0;
   decor: DecorLayout | null = null;
   /** True while a terrain stroke is in progress: derived layers are stale and hidden. */
   previewing = false;
@@ -106,20 +112,14 @@ export class Renderer {
     this.previewing = false;
     this.rebuildTerrain();
     this.vectors = buildVectors(this.world, this.style);
-    this.symbolKey = '';
+    this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
     this.rebuildPolitical();
     this.relayout();
   }
 
-  /** Borders / names / settlements changed (symbols keep clear of towns, so they follow). */
+  /** Borders, names or settlements changed. */
   rebuildPolitical(): void {
     if (!this.world) return;
-    // Symbols keep clear of towns, so they only need rebuilding when a town moves, appears or goes.
-    const key = this.world.political.settlements.map((t) => `${t.x},${t.y},${t.kind}`).join(';');
-    if (key !== this.symbolKey || (this.symbols === null) !== (this.style.symbols === null)) {
-      this.symbolKey = key;
-      this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
-    }
     this.kingdoms = buildKingdomShapes(this.world);
     this.requestDraw();
   }
@@ -241,9 +241,7 @@ export class Renderer {
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
     const [vx0, vy0] = this.screenToWorld(0, 0);
     const [vx1, vy1] = this.screenToWorld(this.cssW, this.cssH);
-    this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    const placed = this.drawOverlay(ctx, {
+    const screen: ScreenView = {
       scale: zoom * dpr,
       ox: x * dpr,
       oy: y * dpr,
@@ -252,7 +250,11 @@ export class Renderer {
       ui: dpr,
       zoomRatio: zoom / this.fitZoom(),
       bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
-    });
+    };
+    if (this.layers.symbols) this.computeKeepOut(screen);
+    this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const placed = this.drawOverlay(ctx, screen);
     // Store hit-test data in CSS pixels.
     this.placed = placed.map((p) => ({
       ...p,
@@ -323,8 +325,6 @@ export class Renderer {
       ctx.restore();
     }
 
-    if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, minLine);
-
     if (L.rivers && !stale) {
       // Rivers are cut to the shoreline in the geometry; clipping to land also
       // guarantees that stroke width and round caps never spill into the sea.
@@ -343,6 +343,10 @@ export class Renderer {
       ctx.lineWidth = Math.max(style.coast.width, minLine);
       ctx.stroke(vec.coast);
     }
+
+    // Hand-drawn relief and woods sit on top of rivers and coast (nearer peaks hide
+    // what is behind them), under borders and labels.
+    if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, pxPerUnit);
 
     if (L.borders && !stale) {
       ctx.save();
@@ -365,79 +369,93 @@ export class Renderer {
     }
   }
 
-  private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, minLine: number): void {
+  /**
+   * Stamp glyph sprites, back to front. The level of detail and the atlas
+   * resolution follow the zoom; glyphs that would cover a settlement or its
+   * label (`symbolKeepOut`, in cells) are skipped.
+   */
+  private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
     const sym = this.symbols!;
-    const s = this.style.symbols!;
-    const px = 1 / minLine; // device pixels per cell
-    // Too small to see detail: fills only, no outlines or shadows.
-    const detail = px >= 4;
-    if (s.trees) {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      for (const band of sym.treeBands) {
-        if (band.y1 < view.y0 - 3 || band.y0 > view.y1 + 3) continue;
-        for (const kind of TREE_KINDS) {
-          const L = band.layers[kind];
-          if (!L) continue;
-          const col = s.tree[kind];
-          if (detail) {
-            ctx.fillStyle = s.groundShadow;
-            ctx.fill(L.shadow);
-          }
-          if (detail) {
-            ctx.fillStyle = col.dark;
-            ctx.fill(L.under);
-            ctx.fillStyle = col.lit;
-            ctx.fill(L.lit);
-          } else {
-            // Overview: crowns are a couple of pixels wide, so one flat tone does.
-            ctx.fillStyle = col.lit;
-            ctx.fill(L.under);
-          }
-          if (detail) {
-            ctx.strokeStyle = s.treeInk;
-            ctx.lineWidth = Math.max(0.07, minLine * 0.75);
-            ctx.stroke(L.ink);
-            if (s.hatch && px >= 8) {
-              ctx.lineWidth = Math.max(0.045, minLine * 0.55);
-              ctx.stroke(L.hatch);
-            }
-          }
-        }
-      }
-      if (detail) {
-        ctx.strokeStyle = s.ink;
-        ctx.lineWidth = Math.max(0.14, minLine * 0.6);
-        ctx.stroke(sym.marsh);
-      }
+    const style = this.style.symbols!;
+    const list = sym.lod(lodFor(pxPerUnit));
+    // Each sprite comes from the atlas whose resolution is just above what it needs
+    // on screen, so it is never shrunk by more than ~2× and plain bilinear sampling
+    // stays crisp (much cheaper than high-quality smoothing).
+    const atlases: (Atlas | undefined)[] = [];
+    const atlasFor = (big: boolean, need: number): Atlas => {
+      const ti = tierIndex(need);
+      const k = ti * 2 + (big ? 1 : 0);
+      return (atlases[k] ??= getAtlas(this.style.id, style, TIERS[ti], big));
+    };
+    ctx.save();
+    ctx.imageSmoothingQuality = 'low';
+    const keep = this.symbolKeepOut;
+    // Base y range that can reach the view (glyphs rise above their base).
+    const yMin = view.y0 - 0.5;
+    const yMax = view.y1 + MAX_RISE * list.maxScale;
+    let lo = 0;
+    let hi = list.n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list.y[mid] < yMin) lo = mid + 1;
+      else hi = mid;
     }
-    if (s.mountains) {
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      const lw = Math.max(0.11, minLine * 0.75);
-      for (const g of sym.mountains) {
-        if (g.x + g.r < view.x0 || g.x - g.r > view.x1 || g.y < view.y0 || g.y - g.h > view.y1) continue;
-        for (const part of g.parts) {
-          ctx.fillStyle = g.hill ? s.hill.lit : s.peak.lit;
-          ctx.fill(part.body);
-          ctx.fillStyle = g.hill ? s.hill.shade : s.peak.shade;
-          ctx.fill(part.shade);
-          if (part.snowLit && part.snowShade) {
-            ctx.fillStyle = s.peak.snow;
-            ctx.fill(part.snowLit);
-            ctx.fillStyle = s.peak.snowShade;
-            ctx.fill(part.snowShade);
-          }
-          if (!detail) continue; // overview: tone only, no pen work
-          ctx.strokeStyle = s.ink;
-          ctx.lineWidth = lw;
-          ctx.stroke(part.ink);
-          if (s.hatch) {
-            ctx.lineWidth = lw * 0.6;
-            ctx.stroke(part.hatch);
+    let drawn = 0;
+    for (let i = lo; i < list.n; i++) {
+      const y = list.y[i];
+      if (y > yMax) break;
+      const d = GLYPHS[list.g[i]];
+      const s = list.s[i];
+      const x0 = list.x[i] - d.ax * s;
+      const y0 = y - d.ay * s;
+      const w = d.w * s;
+      const h = d.h * s;
+      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1) continue;
+      if (keep.length) {
+        // Test the glyph's drawn body, not its padded box (a mountain's sides
+        // slope away, so only its middle counts).
+        const m = d.big ? 0.22 : 0.13;
+        const cx0 = x0 + w * m;
+        const cx1 = x0 + w * (1 - m);
+        const cy0 = y0 + h * (d.big ? 0.3 : 0.12);
+        let hit = false;
+        for (const k of keep) {
+          if (k.x0 < cx1 && k.x1 > cx0 && k.y0 < y && k.y1 > cy0) {
+            hit = true;
+            break;
           }
         }
+        if (hit) continue;
       }
+      const a = atlasFor(d.big, pxPerUnit * s);
+      const r = d.id * 4;
+      ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+      drawn++;
+    }
+    ctx.restore();
+    this.lastSymbolCount = drawn;
+  }
+
+  /**
+   * Lay the labels out without drawing them (on a scratch canvas), so the
+   * symbols drawn underneath can keep clear of every settlement and its name.
+   */
+  private computeKeepOut(view: ScreenView): void {
+    this.symbolKeepOut = [];
+    if (!this.world || !(this.layers.settlements || this.layers.labels)) return;
+    const scratch = (this.scratch ??= document.createElement('canvas'));
+    scratch.width = scratch.height = 1;
+    const placed = this.drawOverlay(scratch.getContext('2d')!, view);
+    const pad = 3 * view.ui; // px around each box
+    const toCells = (x0: number, y0: number, x1: number, y1: number) => ({
+      x0: (x0 - pad - view.ox) / view.scale,
+      y0: (y0 - pad - view.oy) / view.scale,
+      x1: (x1 + pad - view.ox) / view.scale,
+      y1: (y1 + pad - view.oy) / view.scale,
+    });
+    for (const p of placed) {
+      this.symbolKeepOut.push(toCells(p.sx - p.r, p.sy - p.r, p.sx + p.r, p.sy + p.r));
+      if (p.label) this.symbolKeepOut.push(toCells(p.label.x0, p.label.y0, p.label.x1, p.label.y1));
     }
   }
 
@@ -477,13 +495,10 @@ export class Renderer {
     const wasPreviewing = this.previewing;
     this.previewing = false;
     try {
-      ctx.setTransform(scale, 0, 0, scale, 0.5 * scale, 0.5 * scale);
-      this.drawMap(ctx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 }, null);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
       // Label sizes are designed in screen pixels; scale them as if the map were
       // shown at a typical "fit to window" zoom, so exports look like the screen.
       const nominalFit = Math.min(1100 / (W + 8), 700 / (H + 8)) * 0.96;
-      this.drawOverlay(ctx, {
+      const screen: ScreenView = {
         scale,
         ox: 0.5 * scale,
         oy: 0.5 * scale,
@@ -492,7 +507,12 @@ export class Renderer {
         ui: scale / nominalFit,
         zoomRatio: opts.villages ? 2 : 1,
         bounds: this.mapBounds(scale, 0.5 * scale, 0.5 * scale),
-      });
+      };
+      if (this.layers.symbols) this.computeKeepOut(screen);
+      ctx.setTransform(scale, 0, 0, scale, 0.5 * scale, 0.5 * scale);
+      this.drawMap(ctx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 }, null);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.drawOverlay(ctx, screen);
     } finally {
       this.previewing = wasPreviewing;
     }

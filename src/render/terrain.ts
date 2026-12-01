@@ -1,5 +1,7 @@
 import { LAKE, LAND, OCEAN } from '../gen/hydrology';
 import type { World } from '../gen/world';
+import { createRng } from '../core/random';
+import { makeNoise } from '../gen/noise';
 import type { LandColoring, MapStyle } from './style';
 
 /**
@@ -56,18 +58,19 @@ export function blur3(src: Float32Array, W: number, H: number): Float32Array {
   return out;
 }
 
-/**
- * Rasterise the terrain at `scale` pixels per cell: land colours are blended
- * bilinearly between neighbouring land cells (so biome edges are soft),
- * water is coloured by interpolated depth, and land gets NW-lit hillshading.
- */
-export function renderTerrain(world: World, style: MapStyle, scale: number, mode: LandColoring = 'biome'): HTMLCanvasElement {
+/** Per-cell inputs for the terrain raster; cheap to rebuild (a few O(N) passes). */
+export interface TerrainFields {
+  wet: Float32Array;
+  lakeMask: Float32Array;
+  isLand: Uint8Array;
+  col: Float32Array;
+  shade: Float32Array;
+}
+
+export function prepareTerrain(world: World, style: MapStyle, mode: LandColoring): TerrainFields {
   const { width: W, height: H } = world.params;
   const { heights, hydro } = world;
   const N = W * H;
-  const PW = Math.round(W * scale);
-  const PH = Math.round(H * scale);
-
   const wet = shorelineField(world);
   const isLand = new Uint8Array(N);
   const lakeMask = lakeField(world);
@@ -113,24 +116,69 @@ export function renderTerrain(world: World, style: MapStyle, scale: number, mode
       shade[c] = d - flat;
     }
   }
+  return { wet, lakeMask, isLand, col, shade };
+}
 
+const paperNoise = makeNoise(createRng('paper-texture'));
+
+/** Cheap per-pixel hash noise in [0, 1). */
+function hash2(x: number, y: number): number {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Rasterise the terrain at `scale` pixels per cell: land colours are blended
+ * bilinearly between neighbouring land cells (so biome edges are soft),
+ * water is coloured by interpolated depth, and land gets NW-lit hillshading.
+ * Parchment styles also get a baked-in paper texture.
+ */
+export function renderTerrain(world: World, style: MapStyle, scale: number, mode: LandColoring = 'biome'): HTMLCanvasElement {
+  const { width: W, height: H } = world.params;
   const canvas = document.createElement('canvas');
-  canvas.width = PW;
-  canvas.height = PH;
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
+  paintTerrain(canvas, world, style, prepareTerrain(world, style, mode), scale);
+  return canvas;
+}
+
+/** Repaint the whole raster, or only the pixels covering cells in `rect`. */
+export function paintTerrain(
+  canvas: HTMLCanvasElement,
+  world: World,
+  style: MapStyle,
+  f: TerrainFields,
+  scale: number,
+  rect?: { x0: number; y0: number; x1: number; y1: number },
+): void {
+  const { width: W, height: H } = world.params;
+  const { heights } = world;
+  const { wet, lakeMask, isLand, col, shade } = f;
+  const PW = canvas.width;
+  const PH = canvas.height;
+  const px0 = rect ? Math.max(0, Math.floor((rect.x0 - 1) * scale)) : 0;
+  const py0 = rect ? Math.max(0, Math.floor((rect.y0 - 1) * scale)) : 0;
+  const px1 = rect ? Math.min(PW, Math.ceil((rect.x1 + 2) * scale)) : PW;
+  const py1 = rect ? Math.min(PH, Math.ceil((rect.y1 + 2) * scale)) : PH;
+  const RW = px1 - px0;
+  const RH = py1 - py0;
+  if (RW <= 0 || RH <= 0) return;
   const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(PW, PH);
+  const img = ctx.createImageData(RW, RH);
   const data = img.data;
   const lake = style.lakeColor;
   const hs = style.hillshade;
+  const paper = style.paper ?? 0;
 
-  for (let py = 0; py < PH; py++) {
+  for (let py = py0; py < py1; py++) {
     let gy = (py + 0.5) / scale - 0.5;
     if (gy < 0) gy = 0;
     if (gy > H - 1) gy = H - 1;
     const y0 = Math.floor(gy);
     const y1 = Math.min(y0 + 1, H - 1);
     const ty = gy - y0;
-    for (let px = 0; px < PW; px++) {
+    for (let px = px0; px < px1; px++) {
       let gx = (px + 0.5) / scale - 0.5;
       if (gx < 0) gx = 0;
       if (gx > W - 1) gx = W - 1;
@@ -157,26 +205,34 @@ export function renderTerrain(world: World, style: MapStyle, scale: number, mode
           g = (col[c00 * 3 + 1] * a00 + col[c10 * 3 + 1] * a10 + col[c01 * 3 + 1] * a01 + col[c11 * 3 + 1] * a11) / sum;
           b = (col[c00 * 3 + 2] * a00 + col[c10 * 3 + 2] * a10 + col[c01 * 3 + 2] * a01 + col[c11 * 3 + 2] * a11) / sum;
         } else {
-          [r, g, b] = style.landColor(world, c00, mode);
+          [r, g, b] = style.landColor(world, c00, 'height');
         }
         if (hs > 0) {
           const s = shade[c00] * w00 + shade[c10] * w10 + shade[c01] * w01 + shade[c11] * w11;
           // Highlights are capped so sunlit slopes don't wash out to white.
-          const f = 1 + Math.min(s * hs, 0.14);
-          r *= f;
-          g *= f;
-          b *= f;
+          const k = 1 + Math.min(s * hs, 0.14);
+          r *= k;
+          g *= k;
+          b *= k;
         }
       }
-      const o = (py * PW + px) * 4;
+      if (paper > 0) {
+        // Stains (low frequency) + fibres (per pixel), in world space so it zooms with the map.
+        const stain = paperNoise(gx * 0.035, gy * 0.035) * 0.6 + paperNoise(gx * 0.12 + 50, gy * 0.12) * 0.4;
+        const grain = hash2(px, py) - 0.5;
+        const k = 1 + paper * (stain * 0.07 + grain * 0.06);
+        r *= k;
+        g *= k;
+        b *= k;
+      }
+      const o = ((py - py0) * RW + (px - px0)) * 4;
       data[o] = r;
       data[o + 1] = g;
       data[o + 2] = b;
       data[o + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-  return canvas;
+  ctx.putImageData(img, px0, py0);
 }
 
 /** Pick a cache resolution that stays sharp without becoming huge. */

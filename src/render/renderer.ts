@@ -1,10 +1,13 @@
+import { LAKE, LAND, OCEAN } from '../gen/hydrology';
 import type { World } from '../gen/world';
-import { rgbToCss, hexToRgb } from './color';
+import { hexToRgb, rgbToCss } from './color';
+import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
 import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
-import { renderTerrain, terrainScaleFor } from './terrain';
-import { buildVectors, type VectorLayers } from './vectors';
+import { buildSymbols, type Symbols } from './symbols';
+import { paintTerrain, prepareTerrain, terrainScaleFor, type TerrainFields } from './terrain';
+import { buildCoast, buildVectors, type VectorLayers } from './vectors';
 
 /** screen = world * zoom + (x, y), in CSS pixels. */
 export interface Camera {
@@ -15,28 +18,42 @@ export interface Camera {
 
 export interface LayerVisibility {
   biomes: boolean;
+  symbols: boolean;
   rivers: boolean;
   coastline: boolean;
   political: boolean;
   borders: boolean;
   settlements: boolean;
   labels: boolean;
+  decorations: boolean;
+  title: boolean;
 }
 
 export const DEFAULT_LAYERS: LayerVisibility = {
   biomes: true,
+  symbols: true,
   rivers: true,
   coastline: true,
   political: true,
   borders: true,
   settlements: true,
   labels: true,
+  decorations: true,
+  title: true,
 };
 
+export interface CellRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /**
- * Draws a World onto a canvas. Expensive things (the terrain raster and the
- * vector paths) are cached per world/style; a frame is just one drawImage plus
- * strokes and text, so panning and zooming stay smooth.
+ * Draws a World onto a canvas. Expensive things (the terrain raster, vector
+ * paths, symbols) are cached per world/style; a frame is one drawImage plus
+ * strokes and text, so panning and zooming stay smooth. During a brush stroke
+ * only the touched part of the raster is repainted.
  */
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
@@ -46,12 +63,20 @@ export class Renderer {
   style: MapStyle;
   /** Settlement id to highlight (selection). */
   highlight = -1;
+  /** Extra screen-space drawing (brush cursor, stroke preview). */
+  toolOverlay: ((ctx: CanvasRenderingContext2D, dpr: number) => void) | null = null;
   /** Where settlements were drawn last frame, in CSS pixels (for hit-testing). */
   placed: PlacedSettlement[] = [];
+  decor: DecorLayout | null = null;
+  /** True while a terrain stroke is in progress: derived layers are stale and hidden. */
+  previewing = false;
   private terrain: HTMLCanvasElement | null = null;
+  private terrainScale = 2;
+  private fields: TerrainFields | null = null;
   private terrainMode: LandColoring | null = null;
   private vectors: VectorLayers | null = null;
   private kingdoms: KingdomShape[] = [];
+  private symbols: Symbols | null = null;
   private frame = 0;
   private cssW = 1;
   private cssH = 1;
@@ -74,22 +99,68 @@ export class Renderer {
   /** Rebuild all cached layers (after generation, a terrain edit or a style change). */
   rebuild(): void {
     if (!this.world) return;
+    this.previewing = false;
     this.rebuildTerrain();
     this.vectors = buildVectors(this.world, this.style);
+    this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
     this.rebuildPolitical();
+    this.relayout();
   }
 
-  /** Only borders/fills changed (e.g. a capital was added or removed). */
+  /** Only borders / names changed. */
   rebuildPolitical(): void {
     if (!this.world) return;
     this.kingdoms = buildKingdomShapes(this.world);
     this.requestDraw();
   }
 
+  /** Title text changed (or fonts finished loading). */
+  relayout(): void {
+    if (!this.world) return;
+    this.decor = layoutDecorations(this.world, this.ctx, this.style);
+    this.requestDraw();
+  }
+
   private rebuildTerrain(): void {
+    const w = this.world!;
     const mode: LandColoring = this.layers.biomes ? 'biome' : 'height';
-    this.terrain = renderTerrain(this.world!, this.style, terrainScaleFor(this.world!.params.width), mode);
+    const scale = terrainScaleFor(w.params.width);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(w.params.width * scale);
+    canvas.height = Math.round(w.params.height * scale);
+    this.fields = prepareTerrain(w, this.style, mode);
+    paintTerrain(canvas, w, this.style, this.fields, scale);
+    this.terrain = canvas;
+    this.terrainScale = scale;
     this.terrainMode = mode;
+  }
+
+  /**
+   * Fast feedback while sculpting: reclassify land/sea in the touched rect,
+   * repaint that part of the raster and redraw the coastline. Rivers, biomes
+   * and borders are recomputed when the stroke ends.
+   */
+  previewTerrain(rect: CellRect, opts: { heights: boolean }): void {
+    const w = this.world;
+    if (!w || !this.terrain) return;
+    const { width: W } = w.params;
+    if (opts.heights) {
+      for (let y = rect.y0; y <= rect.y1; y++) {
+        for (let x = rect.x0; x <= rect.x1; x++) {
+          const c = y * W + x;
+          const h = w.heights[c];
+          const water = w.hydro.water[c];
+          if (h < 0 && water === LAND) w.hydro.water[c] = OCEAN;
+          else if (h >= 0 && water === OCEAN) w.hydro.water[c] = LAND;
+          else if (h >= 0.02 && water === LAKE) w.hydro.water[c] = LAND;
+        }
+      }
+      this.previewing = true;
+    }
+    this.fields = prepareTerrain(w, this.style, this.terrainMode ?? 'biome');
+    paintTerrain(this.terrain, w, this.style, this.fields, this.terrainScale, rect);
+    if (opts.heights && this.vectors) this.vectors = { ...this.vectors, coast: buildCoast(w), ripples: [] };
+    this.requestDraw();
   }
 
   /** Call after toggling layers. */
@@ -158,7 +229,9 @@ export class Renderer {
     if (!this.world || !this.terrain || !this.vectors) return;
     const { x, y, zoom } = this.camera;
     ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
-    this.drawMap(ctx, zoom * dpr);
+    const [vx0, vy0] = this.screenToWorld(0, 0);
+    const [vx1, vy1] = this.screenToWorld(this.cssW, this.cssH);
+    this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const placed = this.drawOverlay(ctx, {
       scale: zoom * dpr,
@@ -177,19 +250,25 @@ export class Renderer {
       r: p.r / dpr,
       label: p.label && { x0: p.label.x0 / dpr, y0: p.label.y0 / dpr, x1: p.label.x1 / dpr, y1: p.label.y1 / dpr },
     }));
+    if (this.toolOverlay) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.toolOverlay(ctx, dpr);
+    }
   }
 
   /**
    * Draw the map in world coordinates onto any context whose transform is
-   * already set. `pxPerUnit` is device pixels per cell, used to keep hairlines visible.
+   * already set. `pxPerUnit` is device pixels per cell (keeps hairlines
+   * visible); `view` is the visible world rectangle, used to cull symbols.
    */
-  drawMap(ctx: CanvasRenderingContext2D, pxPerUnit: number): void {
+  drawMap(ctx: CanvasRenderingContext2D, pxPerUnit: number, view: CellRect): void {
     const world = this.world!;
     const { width: W, height: H } = world.params;
     const vec = this.vectors!;
     const style = this.style;
     const L = this.layers;
     const minLine = 1 / pxPerUnit; // one device pixel in world units
+    const stale = this.previewing;
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -198,12 +277,23 @@ export class Renderer {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    if (L.political || L.borders) {
+    if (L.coastline && vec.ripples.length) {
+      ctx.strokeStyle = style.ripples.color;
+      vec.ripples.forEach((p, i) => {
+        ctx.globalAlpha = 1 - i * 0.25;
+        ctx.lineWidth = Math.max(style.ripples.width, minLine * 0.7);
+        ctx.stroke(p);
+      });
+      ctx.globalAlpha = 1;
+    }
+
+    if ((L.political || L.borders) && !stale) {
       ctx.save();
       ctx.clip(vec.coast, 'evenodd'); // land only
       const pol = style.political;
       for (const sh of this.kingdoms) {
         const k = world.political.kingdoms[sh.id];
+        if (!k) continue;
         const color = hexToRgb(pol.palette[k.color % pol.palette.length]);
         if (L.political) {
           ctx.fillStyle = rgbToCss(color, pol.fillAlpha);
@@ -217,17 +307,12 @@ export class Renderer {
           ctx.restore();
         }
       }
-      if (L.borders) {
-        ctx.strokeStyle = pol.border.color;
-        ctx.lineWidth = Math.max(pol.border.width, minLine);
-        ctx.setLineDash(pol.border.dash);
-        for (const sh of this.kingdoms) ctx.stroke(sh.path);
-        ctx.setLineDash([]);
-      }
       ctx.restore();
     }
 
-    if (L.rivers) {
+    if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, minLine);
+
+    if (L.rivers && !stale) {
       ctx.strokeStyle = style.river.color;
       for (const s of vec.rivers) {
         ctx.lineWidth = Math.max(s.width, minLine * 0.8);
@@ -240,13 +325,75 @@ export class Renderer {
       ctx.lineWidth = Math.max(style.coast.width, minLine);
       ctx.stroke(vec.coast);
     }
+
+    if (L.borders && !stale) {
+      ctx.save();
+      ctx.clip(vec.coast, 'evenodd');
+      ctx.strokeStyle = style.political.border.color;
+      ctx.lineWidth = Math.max(style.political.border.width, minLine);
+      ctx.setLineDash(style.political.border.dash);
+      for (const sh of this.kingdoms) ctx.stroke(sh.path);
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    if (this.decor && (L.decorations || L.title)) {
+      drawDecorations(ctx, world, style, this.decor, {
+        compass: L.decorations,
+        scale: L.decorations,
+        frame: L.decorations,
+        title: L.title,
+      });
+    }
+  }
+
+  private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, minLine: number): void {
+    const sym = this.symbols!;
+    const s = this.style.symbols!;
+    if (s.trees) {
+      ctx.fillStyle = s.tree;
+      ctx.fill(sym.trees.body);
+      ctx.strokeStyle = s.ink;
+      ctx.lineWidth = Math.max(0.16, minLine * 0.6);
+      ctx.stroke(sym.trees.ink);
+      ctx.stroke(sym.marsh);
+    }
+    if (s.mountains) {
+      ctx.lineWidth = Math.max(0.2, minLine * 0.7);
+      for (const g of sym.mountains) {
+        if (g.x + g.r < view.x0 || g.x - g.r > view.x1 || g.y < view.y0 || g.y - g.r * 3 > view.y1) continue;
+        ctx.fillStyle = s.fill;
+        ctx.fill(g.body);
+        ctx.fillStyle = s.shade;
+        ctx.fill(g.shade);
+        ctx.strokeStyle = s.ink;
+        ctx.stroke(g.ink);
+      }
+    }
   }
 
   /** Screen-space overlay: kingdom names, settlement icons and labels. */
   drawOverlay(ctx: CanvasRenderingContext2D, view: ScreenView): PlacedSettlement[] {
     const world = this.world!;
     const L = this.layers;
-    const avoid = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view) : [];
+    const avoid = [];
+    // Keep labels off the title, compass and scale bar.
+    if (this.decor) {
+      const toScreen = (x: number, y: number, w: number, h: number) => ({
+        x0: x * view.scale + view.ox,
+        y0: y * view.scale + view.oy,
+        x1: (x + w) * view.scale + view.ox,
+        y1: (y + h) * view.scale + view.oy,
+      });
+      const d = this.decor;
+      if (L.title) avoid.push(toScreen(d.title.x, d.title.y, d.title.w, d.title.h));
+      if (L.decorations) {
+        avoid.push(toScreen(d.compass.x - d.compass.r * 1.2, d.compass.y - d.compass.r * 1.3, d.compass.r * 2.4, d.compass.r * 2.5));
+        avoid.push(toScreen(d.scale.x - d.scale.h * 0.35, d.scale.y, d.scale.len + d.scale.h * 0.7, d.scale.h));
+      }
+    }
+    if (this.previewing) return [];
+    if (L.labels && L.political) avoid.push(...drawKingdomLabels(ctx, world, this.kingdoms, this.style, view));
     if (!L.settlements && !L.labels) return [];
     return drawSettlements(ctx, world, this.style, view, {
       icons: L.settlements,

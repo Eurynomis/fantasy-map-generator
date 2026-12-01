@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Fantasy Map Generator</title>
+    <meta name="description" content="Generate, edit and export fantasy world maps for novels and games." />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🗺️</text></svg>" />
   </head>
   <body>
@@ -17,6 +18,21 @@
           <button id="btn-generate" class="btn-primary" title="Generate a brand-new world (G)">
             <span aria-hidden="true">✦</span> Generate
           </button>
+          <button id="btn-blank" class="btn btn-wide" title="Start from an empty ocean and draw your own continents">
+            Blank map — draw your own
+          </button>
+
+          <section class="group" data-group="style">
+            <h2>Style</h2>
+            <div class="segmented" id="style-switch" role="radiogroup" aria-label="Map style"></div>
+            <label class="field">
+              <span class="field-label">Map title</span>
+              <div class="seed-row">
+                <input id="in-title" type="text" spellcheck="false" autocomplete="off" />
+                <button id="btn-title-random" class="btn-icon" title="Random title">🎲</button>
+              </div>
+            </label>
+          </section>
 
           <section class="group" data-group="world">
             <h2>World</h2>
@@ -55,6 +71,9 @@
               <span class="field-label">Settlements <output id="out-settlements"></output></span>
               <input id="in-settlements" type="range" min="0.2" max="2.5" step="0.1" />
             </label>
+            <button id="btn-reroll" class="btn btn-wide" title="Keep the terrain, generate new kingdoms and settlements">
+              Re-roll realms on this terrain
+            </button>
             <ul id="kingdom-list" class="kingdom-list"></ul>
           </section>
 
@@ -65,7 +84,7 @@
         </div>
 
         <footer class="panel-foot">
-          <p>Scroll to zoom · drag to pan · <kbd>0</kbd> fit · <kbd>G</kbd> generate</p>
+          <p>Scroll to zoom · drag to pan · <kbd>Space</kbd>+drag pans with any tool · <kbd>0</kbd> fit</p>
         </footer>
       </aside>
 
@@ -75,7 +94,15 @@
 
       <main id="viewport">
         <canvas id="map" aria-label="Fantasy map"></canvas>
-        <div id="busy" hidden><div class="spinner"></div><span>Shaping the world…</span></div>
+
+        <div class="toolbar-wrap">
+          <div id="toolbar" class="toolbar" role="toolbar" aria-label="Map tools"></div>
+          <div id="tool-options" class="tool-options" hidden></div>
+        </div>
+
+        <div id="inspector" class="inspector" hidden></div>
+        <div id="toast" class="toast" hidden></div>
+        <div id="busy" hidden><div class="spinner"></div><span id="busy-text">Shaping the world…</span></div>
         <div id="status">
           <span id="status-hover"></span>
           <span id="status-info"></span>

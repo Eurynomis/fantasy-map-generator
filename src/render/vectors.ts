@@ -13,22 +13,39 @@ export interface RiverStroke {
 
 export interface VectorLayers {
   coast: Path2D;
-  coastLines: { points: Point[]; closed: boolean }[];
+  /** Offshore contour lines, nearest first. */
+  ripples: Path2D[];
   rivers: RiverStroke[];
 }
 
 export function buildVectors(world: World, style: MapStyle): VectorLayers {
+  const field = shorelineField(world);
+  return { coast: buildCoast(world, field), ripples: buildRipples(world, field, style.ripples.count), rivers: buildRivers(world, style) };
+}
+
+/** Smooth vector outline of every shoreline (ocean and lakes). Fill it with 'evenodd' to get land. */
+export function buildCoast(world: World, field = shorelineField(world)): Path2D {
   const { width: W, height: H } = world.params;
-  const lines = marchingSquares(shorelineField(world), W, H, 0, -1);
   const coast = new Path2D();
-  const coastLines = [];
-  for (const l of lines) {
+  for (const l of marchingSquares(field, W, H, 0, -1)) {
     if (l.points.length < 4) continue;
-    const pts = chaikin(l.points, l.closed, 2);
-    coastLines.push({ points: pts, closed: l.closed });
-    polylineToPath(pts, l.closed, coast);
+    polylineToPath(chaikin(l.points, l.closed, 2), l.closed, coast);
   }
-  return { coast, coastLines, rivers: buildRivers(world, style) };
+  return coast;
+}
+
+/** Depth contours just offshore, drawn as the classic "ripple" lines around coasts. */
+function buildRipples(world: World, field: Float32Array, count: number): Path2D[] {
+  const { width: W, height: H } = world.params;
+  const levels = [-0.016, -0.042, -0.08].slice(0, count);
+  return levels.map((level) => {
+    const path = new Path2D();
+    for (const l of marchingSquares(field, W, H, level, -1)) {
+      if (l.points.length < 6) continue;
+      polylineToPath(chaikin(l.points, l.closed, 2), l.closed, path);
+    }
+    return path;
+  });
 }
 
 function buildRivers(world: World, style: MapStyle): RiverStroke[] {

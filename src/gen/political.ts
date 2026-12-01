@@ -141,7 +141,7 @@ class SpatialHash {
 }
 
 /** Pick a culture that fits a capital's surroundings. */
-function cultureFor(input: PoliticalInput, cell: number, rng: Rng): Culture {
+export function cultureFor(input: PoliticalInput, cell: number, rng: Rng): Culture {
   const t = input.climate.temperature[cell];
   const h = input.heights[cell];
   const b = input.biome[cell];
@@ -285,7 +285,7 @@ export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], set
   const cost = new Float64Array(N).fill(Infinity);
   const heap = new MinHeap(4096);
   const sz = sizeFactor(params);
-  const maxCost = 95 * sz;
+  const maxCost = 130 * sz;
   const T = hydro.riverThreshold;
 
   for (const k of kingdoms) {

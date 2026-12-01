@@ -55,7 +55,16 @@ export const BIOMES: BiomeInfo[] = [
  * altitude overrides (alpine rock, glaciers) and wetlands on flat, wet,
  * river-fed lowlands.
  */
-export function classifyBiomes(params: MapParams, heights: Float32Array, climate: Climate, hydro: Hydrology): Uint8Array {
+/** Value in a biome-override array meaning "no override". */
+export const NO_OVERRIDE = 255;
+
+export function classifyBiomes(
+  params: MapParams,
+  heights: Float32Array,
+  climate: Climate,
+  hydro: Hydrology,
+  override?: Uint8Array,
+): Uint8Array {
   const { width: W, height: H } = params;
   const N = W * H;
   const out = new Uint8Array(N);
@@ -109,7 +118,7 @@ export function classifyBiomes(params: MapParams, heights: Float32Array, climate
       const wet = m + (riverNear > 4 ? 0.25 : riverNear > 1.5 ? 0.12 : 0) + (lakeNear ? 0.2 : 0);
       if (wet > 0.72 && fbm(noise, x * s * 14 + 40, y * s * 14, 2) > -0.05) b = B.WETLAND;
     }
-    out[c] = b;
+    out[c] = override && override[c] !== NO_OVERRIDE ? override[c] : b;
   }
   return out;
 }

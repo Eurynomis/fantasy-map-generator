@@ -1,0 +1,225 @@
+import { DX4, DY4 } from '../core/grid';
+import { createRng, type Rng } from '../core/random';
+import { LAND } from '../gen/hydrology';
+import { cultureById, NameBook } from '../gen/names';
+import { cultureFor, generatePolitical, type Kingdom, type Settlement, type SettlementKind } from '../gen/political';
+import { retarget, type World } from '../gen/world';
+
+/**
+ * Edits to settlements and kingdoms. They mutate `world.political` in place
+ * and recompute territory where borders can change. Callers wrap them in an
+ * undoable history entry.
+ */
+
+let editCounter = 0;
+function editRng(world: World): Rng {
+  return createRng(`${world.params.seed}/edit/${Date.now()}/${editCounter++}`);
+}
+
+function nameBook(world: World): NameBook {
+  const book = new NameBook(editRng(world));
+  for (const s of world.political.settlements) book.reserve(s.name);
+  for (const k of world.political.kingdoms) book.reserve(k.name);
+  return book;
+}
+
+function nextSettlementId(world: World): number {
+  return world.political.settlements.reduce((m, s) => Math.max(m, s.id), -1) + 1;
+}
+
+export function findSettlement(world: World, id: number): Settlement | undefined {
+  return world.political.settlements.find((s) => s.id === id);
+}
+
+/** Generate a name that fits whoever owns `cell`. */
+export function suggestName(world: World, cell: number): string {
+  const k = world.political.territory[cell];
+  const culture = k >= 0 && world.political.kingdoms[k] ? cultureById(world.political.kingdoms[k].culture) : cultureFor(world, cell, editRng(world));
+  return nameBook(world).name(culture);
+}
+
+export function suggestKingdomName(world: World, kingdom: Kingdom): string {
+  const culture = cultureById(kingdom.culture);
+  const book = nameBook(world);
+  return book.stateName(culture, book.name(culture), 'medium');
+}
+
+/** Add a settlement on a land cell. Returns it, or null if the cell is water. */
+export function addSettlement(world: World, x: number, y: number, kind: Exclude<SettlementKind, 'capital'>): Settlement | null {
+  const { width: W } = world.params;
+  x = Math.round(x);
+  y = Math.round(y);
+  const c = y * W + x;
+  if (x < 0 || y < 0 || x >= W || y >= world.params.height || world.hydro.water[c] !== LAND) return null;
+  const s: Settlement = {
+    id: nextSettlementId(world),
+    name: suggestName(world, c),
+    kind,
+    x,
+    y,
+    kingdom: world.political.territory[c],
+    port: false,
+    population: kind === 'town' ? 6000 : 600,
+  };
+  world.political.settlements.push(s);
+  return s;
+}
+
+/** Move a settlement; returns false if the target is water. Capitals drag their borders along. */
+export function moveSettlement(world: World, id: number, x: number, y: number): boolean {
+  const s = findSettlement(world, id);
+  const { width: W, height: H } = world.params;
+  x = Math.round(x);
+  y = Math.round(y);
+  if (!s || x < 0 || y < 0 || x >= W || y >= H || world.hydro.water[y * W + x] !== LAND) return false;
+  s.x = x;
+  s.y = y;
+  return true;
+}
+
+/** Recompute territory and kingdom membership after structural changes. */
+export function refreshTerritory(world: World): void {
+  world.political = retarget(world, world.political);
+}
+
+/** Delete a settlement. Deleting a capital promotes the kingdom's largest town, or dissolves the kingdom. */
+export function deleteSettlement(world: World, id: number): void {
+  const pol = world.political;
+  const s = findSettlement(world, id);
+  if (!s) return;
+  pol.settlements = pol.settlements.filter((o) => o.id !== id);
+  if (s.kind === 'capital') {
+    const k = pol.kingdoms.find((kk) => kk.capital === id);
+    if (k) {
+      const heir = pol.settlements
+        .filter((o) => o.kingdom === k.id && o.kind !== 'capital')
+        .sort((a, b) => (a.kind === b.kind ? b.population - a.population : a.kind === 'town' ? -1 : 1))[0];
+      if (heir) {
+        heir.kind = 'capital';
+        k.capital = heir.id;
+      } else {
+        removeKingdom(world, k.id);
+      }
+    }
+  }
+  refreshTerritory(world);
+}
+
+/** Change a settlement's rank. Making a settlement a capital moves its kingdom's capital (or founds a kingdom). */
+export function setSettlementKind(world: World, id: number, kind: SettlementKind): void {
+  const s = findSettlement(world, id);
+  if (!s || s.kind === kind) return;
+  const pol = world.political;
+  if (kind === 'capital') {
+    const k = s.kingdom >= 0 ? pol.kingdoms[s.kingdom] : undefined;
+    if (k) {
+      const old = findSettlement(world, k.capital);
+      if (old) old.kind = 'town';
+      k.capital = s.id;
+      s.kind = 'capital';
+      refreshTerritory(world);
+    } else {
+      foundKingdom(world, id);
+    }
+    return;
+  }
+  if (s.kind === 'capital') {
+    // Demoting a capital: promote someone else or dissolve the kingdom.
+    const k = pol.kingdoms.find((kk) => kk.capital === s.id);
+    s.kind = kind;
+    if (k) {
+      const heir = pol.settlements.filter((o) => o.kingdom === k.id && o.id !== s.id).sort((a, b) => b.population - a.population)[0];
+      if (heir) {
+        heir.kind = 'capital';
+        k.capital = heir.id;
+      } else {
+        removeKingdom(world, k.id);
+      }
+    }
+    refreshTerritory(world);
+    return;
+  }
+  s.kind = kind;
+}
+
+/** Make a settlement the capital of a brand-new kingdom. */
+export function foundKingdom(world: World, settlementId: number): Kingdom | null {
+  const s = findSettlement(world, settlementId);
+  if (!s) return null;
+  const pol = world.political;
+  const { width: W } = world.params;
+  // If it was the capital of another kingdom, that kingdom needs a new capital first.
+  if (s.kind === 'capital') return pol.kingdoms.find((k) => k.capital === s.id) ?? null;
+  const rng = editRng(world);
+  const culture = cultureFor(world, s.y * W + s.x, rng);
+  const book = nameBook(world);
+  const k: Kingdom = {
+    id: pol.kingdoms.length,
+    name: book.stateName(culture, book.name(culture), 'medium'),
+    culture: culture.id,
+    capital: s.id,
+    color: 0,
+    expansion: rng.range(0.9, 1.2),
+  };
+  s.kind = 'capital';
+  s.population = Math.max(s.population, 25000);
+  pol.kingdoms.push(k);
+  refreshTerritory(world);
+  k.color = freeColor(world, k.id);
+  return k;
+}
+
+/** Dissolve a kingdom: its capital becomes a town and its land unclaimed (or absorbed by neighbours). */
+export function deleteKingdom(world: World, kingdomId: number): void {
+  const k = world.political.kingdoms[kingdomId];
+  if (!k) return;
+  const cap = findSettlement(world, k.capital);
+  if (cap) cap.kind = 'town';
+  removeKingdom(world, kingdomId);
+  refreshTerritory(world);
+}
+
+function removeKingdom(world: World, kingdomId: number): void {
+  const pol = world.political;
+  pol.kingdoms = pol.kingdoms.filter((k) => k.id !== kingdomId);
+  // Kingdom ids are array indices: renumber and fix references.
+  const remap = new Map<number, number>();
+  pol.kingdoms.forEach((k, i) => {
+    remap.set(k.id, i);
+    k.id = i;
+  });
+  for (const s of pol.settlements) s.kingdom = s.kingdom >= 0 ? (remap.get(s.kingdom) ?? -1) : -1;
+}
+
+/** Pick the least-used palette colour that no neighbour of this kingdom uses. */
+export function freeColor(world: World, kingdomId: number, paletteSize = 10): number {
+  const { width: W, height: H } = world.params;
+  const t = world.political.territory;
+  const banned = new Set<number>();
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (t[y * W + x] !== kingdomId) continue;
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DX4[d];
+        const ny = y + DY4[d];
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const o = t[ny * W + nx];
+        if (o >= 0 && o !== kingdomId) banned.add(world.political.kingdoms[o].color);
+      }
+    }
+  }
+  const used = new Array(paletteSize).fill(0);
+  for (const k of world.political.kingdoms) if (k.id !== kingdomId) used[k.color % paletteSize]++;
+  let best = 0;
+  for (let i = 0; i < paletteSize; i++) {
+    if (banned.has(i)) continue;
+    if (banned.has(best) || used[i] < used[best]) best = i;
+  }
+  return best;
+}
+
+/** Throw away all settlements and kingdoms and generate fresh ones on the current terrain. */
+export function rerollRealms(world: World, variant: number): void {
+  const params = { ...world.params, seed: `${world.params.seed}#realms${variant}` };
+  world.political = generatePolitical({ ...world, params });
+}

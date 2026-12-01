@@ -1,15 +1,22 @@
+import '@fontsource/im-fell-english/400.css';
+import '@fontsource/im-fell-english/400-italic.css';
+import '@fontsource/cinzel/600.css';
+import '@fontsource/cinzel/700.css';
 import './styles.css';
 import { randomSeed } from './core/random';
-import { BAND_LABEL, bandOf } from './gen/heightmap';
+import { MapDoc, type ChangeKind } from './edit/history';
+import { rerollRealms } from './edit/political-edit';
 import { BIOMES } from './gen/biomes';
+import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
-import { generateWorld, type World } from './gen/world';
+import { blankWorld, generateTitle, generateWorld } from './gen/world';
 import { Renderer, type LayerVisibility } from './render/renderer';
-import { VIVID } from './render/style';
-import type { MapStyle } from './render/style';
+import { STYLES, styleById } from './render/style';
 import { attachCamera } from './ui/camera';
+import { Inspector } from './ui/inspector';
+import { Tools } from './ui/tools';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -22,15 +29,110 @@ const inContinents = $<HTMLInputElement>('in-continents');
 const inRivers = $<HTMLInputElement>('in-rivers');
 const inKingdoms = $<HTMLInputElement>('in-kingdoms');
 const inSettlements = $<HTMLInputElement>('in-settlements');
-const busy = $('busy');
+const inTitle = $<HTMLInputElement>('in-title');
+const busyEl = $('busy');
+const busyText = $('busy-text');
 const statusHover = $('status-hover');
 const statusInfo = $('status-info');
 
-const renderer = new Renderer(canvas, VIVID);
-let world: World | null = null;
-let params: MapParams = readParamsFromHash() ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
+const store = {
+  get(key: string): string | null {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* storage unavailable */
+    }
+  },
+};
 
-// ---------- controls ----------
+const renderer = new Renderer(canvas, styleById(store.get('fmg.style') ?? 'vintage'));
+const initialParams: MapParams = readParamsFromHash() ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
+const doc = new MapDoc(generateWorld(initialParams));
+let lastGenMs = 0;
+let realmRolls = 0;
+
+// ---------- busy indicator ----------
+let busyDepth = 0;
+function busy(text: string, fn: () => void): void {
+  busyDepth++;
+  busyText.textContent = text;
+  busyEl.hidden = false;
+  // Let the browser paint the spinner before the synchronous work runs.
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      try {
+        fn();
+      } finally {
+        if (--busyDepth === 0) busyEl.hidden = true;
+      }
+    }, 16),
+  );
+}
+
+let toastTimer = 0;
+function toast(msg: string): void {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (t.hidden = true), 3200);
+}
+
+// ---------- editing UI ----------
+const inspector = new Inspector($('inspector'), doc, renderer);
+const tools = new Tools(
+  {
+    doc,
+    renderer,
+    busy,
+    toast,
+    inspectSettlement: (id, x, y) => inspector.settlement(id, x, y),
+    inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),
+    inspectTitle: (x, y) => inspector.title(x, y),
+    closeInspector: () => inspector.close(),
+  },
+  $('toolbar'),
+  $('tool-options'),
+  () => undo(),
+  () => redo(),
+);
+
+function undo(): void {
+  if (!doc.canUndo) return;
+  busy('Undoing…', () => doc.undo());
+}
+
+function redo(): void {
+  if (!doc.canRedo) return;
+  busy('Redoing…', () => doc.redo());
+}
+
+doc.onChange((kind: ChangeKind) => {
+  const world = doc.world;
+  const sizeChanged = renderer.world?.params.width !== world.params.width || renderer.world?.params.height !== world.params.height;
+  if (kind === 'all' || renderer.world !== world) {
+    renderer.setWorld(world);
+  } else if (kind === 'political') {
+    renderer.rebuildPolitical();
+  } else {
+    renderer.relayout();
+  }
+  if (sizeChanged) renderer.fit();
+  syncControls();
+  renderKingdomList();
+  updateStatus();
+  tools.refreshHistory();
+  inspector.refresh();
+});
+
+// ---------- world controls ----------
 for (const p of SIZE_PRESETS) {
   const opt = document.createElement('option');
   opt.value = p.id;
@@ -39,6 +141,7 @@ for (const p of SIZE_PRESETS) {
 }
 
 function syncControls(): void {
+  const params = doc.world.params;
   inSeed.value = params.seed;
   const preset = SIZE_PRESETS.find((p) => p.width === params.width && p.height === params.height);
   inSize.value = preset?.id ?? 'medium';
@@ -47,7 +150,9 @@ function syncControls(): void {
   inRivers.value = String(params.riverDensity);
   inKingdoms.value = String(params.kingdoms);
   inSettlements.value = String(params.settlementDensity);
+  if (document.activeElement !== inTitle) inTitle.value = doc.world.title;
   syncOutputs();
+  writeParamsToHash(params);
 }
 
 function syncOutputs(): void {
@@ -72,52 +177,14 @@ function readControls(): MapParams {
   };
 }
 
-const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
-  biomes: 'Biomes',
-  rivers: 'Rivers',
-  political: 'Realms',
-  borders: 'Borders',
-  settlements: 'Settlements',
-  labels: 'Labels',
-  coastline: 'Coastline',
-};
-const layerChecks = $('layer-checks');
-for (const key of Object.keys(LAYER_LABELS) as (keyof LayerVisibility)[]) {
-  const label = document.createElement('label');
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.checked = renderer.layers[key];
-  cb.addEventListener('change', () => {
-    renderer.layers[key] = cb.checked;
-    renderer.layersChanged();
+function regenerate(next: MapParams, label = 'Generate world'): void {
+  inspector.close();
+  busy('Shaping the world…', () => {
+    const t0 = performance.now();
+    const world = generateWorld(next);
+    lastGenMs = performance.now() - t0;
+    doc.replace(world, label);
   });
-  label.append(cb, LAYER_LABELS[key]);
-  layerChecks.append(label);
-}
-
-// ---------- generation ----------
-let pending = 0;
-function regenerate(next: MapParams): void {
-  const token = ++pending;
-  busy.hidden = false;
-  // Let the browser paint the spinner before the (synchronous) generation runs.
-  requestAnimationFrame(() =>
-    setTimeout(() => {
-      if (token !== pending) return;
-      const sizeChanged = !world || world.params.width !== next.width || world.params.height !== next.height;
-      const t0 = performance.now();
-      params = next;
-      world = generateWorld(params);
-      renderer.setWorld(world);
-      if (sizeChanged) renderer.fit();
-      const ms = performance.now() - t0;
-      busy.hidden = true;
-      writeParamsToHash(params);
-      syncControls();
-      statusInfo.textContent = `${params.width}×${params.height} · ${world.political.settlements.length} settlements · ${(ms / 1000).toFixed(2)} s`;
-      renderKingdomList();
-    }, 16),
-  );
 }
 
 $('btn-generate').addEventListener('click', () => regenerate({ ...readControls(), seed: randomSeed() }));
@@ -131,26 +198,110 @@ for (const el of [inWater, inContinents, inRivers, inKingdoms, inSettlements]) {
   el.addEventListener('input', () => {
     syncOutputs();
     clearTimeout(sliderTimer);
-    sliderTimer = window.setTimeout(() => regenerate(readControls()), 250);
+    sliderTimer = window.setTimeout(() => regenerate(readControls(), 'Change settings'), 300);
   });
 }
-inSize.addEventListener('change', () => regenerate(readControls()));
+inSize.addEventListener('change', () => regenerate(readControls(), 'Change map size'));
 
-// ---------- kingdom list ----------
-function currentStyle(): MapStyle {
-  return renderer.style;
+$('btn-blank').addEventListener('click', () => {
+  inspector.close();
+  busy('Clearing the seas…', () => {
+    doc.replace(blankWorld({ ...readControls() }), 'Blank map');
+    tools.setTool('raise');
+    toast('Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.');
+  });
+});
+
+$('btn-reroll').addEventListener('click', () => {
+  inspector.close();
+  busy('Founding kingdoms…', () => {
+    doc.begin();
+    doc.world.params = { ...doc.world.params, kingdoms: Number(inKingdoms.value), settlementDensity: Number(inSettlements.value) };
+    rerollRealms(doc.world, ++realmRolls);
+    doc.commit('Re-roll realms', { kind: 'political' });
+    if (doc.world.political.settlements.length === 0) toast('No habitable land yet — raise some land first.');
+  });
+});
+
+// ---------- style & title ----------
+const styleSwitch = $('style-switch');
+for (const s of STYLES) {
+  const b = document.createElement('button');
+  b.textContent = s.name;
+  b.setAttribute('role', 'radio');
+  b.setAttribute('aria-checked', String(renderer.style.id === s.id));
+  b.addEventListener('click', () => {
+    if (renderer.style.id === s.id) return;
+    for (const x of styleSwitch.querySelectorAll('button')) x.setAttribute('aria-checked', String(x === b));
+    store.set('fmg.style', s.id);
+    busy('Repainting…', () => {
+      renderer.setStyle(s);
+      renderKingdomList();
+    });
+  });
+  styleSwitch.append(b);
 }
 
+function setTitle(v: string): void {
+  const title = v.trim();
+  if (!title || title === doc.world.title) return;
+  doc.begin();
+  doc.world.title = title;
+  doc.commit('Rename map', { kind: 'meta' });
+}
+inTitle.addEventListener('change', () => setTitle(inTitle.value));
+inTitle.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') inTitle.blur();
+});
+$('btn-title-random').addEventListener('click', () => setTitle(generateTitle(`${doc.world.params.seed}/${Math.random()}`)));
+
+// ---------- layers ----------
+const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
+  biomes: 'Biomes',
+  symbols: 'Symbols',
+  rivers: 'Rivers',
+  coastline: 'Coastline',
+  political: 'Realms',
+  borders: 'Borders',
+  settlements: 'Settlements',
+  labels: 'Labels',
+  decorations: 'Compass & scale',
+  title: 'Title',
+};
+const savedLayers = (() => {
+  try {
+    return JSON.parse(store.get('fmg.layers') ?? '{}') as Partial<LayerVisibility>;
+  } catch {
+    return {};
+  }
+})();
+const layerChecks = $('layer-checks');
+for (const key of Object.keys(LAYER_LABELS) as (keyof LayerVisibility)[]) {
+  if (typeof savedLayers[key] === 'boolean') renderer.layers[key] = savedLayers[key]!;
+  const label = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = renderer.layers[key];
+  cb.addEventListener('change', () => {
+    renderer.layers[key] = cb.checked;
+    store.set('fmg.layers', JSON.stringify(renderer.layers));
+    renderer.layersChanged();
+  });
+  label.append(cb, LAYER_LABELS[key]);
+  layerChecks.append(label);
+}
+
+// ---------- kingdom list ----------
 function renderKingdomList(): void {
   const list = $('kingdom-list');
   list.replaceChildren();
-  if (!world) return;
+  const world = doc.world;
   const area = new Map<number, number>();
   for (let c = 0; c < world.political.territory.length; c++) {
     const k = world.political.territory[c];
     if (k >= 0 && world.hydro.water[c] === LAND) area.set(k, (area.get(k) ?? 0) + 1);
   }
-  const palette = currentStyle().political.palette;
+  const palette = renderer.style.political.palette;
   const sorted = [...world.political.kingdoms].sort((a, b) => (area.get(b.id) ?? 0) - (area.get(a.id) ?? 0));
   for (const k of sorted) {
     const li = document.createElement('li');
@@ -161,7 +312,7 @@ function renderKingdomList(): void {
     name.className = 'kname';
     name.textContent = k.name;
     const cap = world.political.settlements.find((s) => s.id === k.capital);
-    name.title = `${k.name}\nCapital: ${cap?.name ?? '—'}\nCulture: ${cultureById(k.culture).name}`;
+    name.title = `${k.name}\nCapital: ${cap?.name ?? '—'}\nCulture: ${cultureById(k.culture).name}\nClick to view and edit`;
     const meta = document.createElement('span');
     meta.className = 'kmeta';
     meta.textContent = `${Math.round(((area.get(k.id) ?? 0) * 16) / 1000)}k km²`;
@@ -172,9 +323,16 @@ function renderKingdomList(): void {
       const { width, height } = renderer.viewSize;
       renderer.camera = { zoom: z, x: width / 2 - cap.x * z, y: height / 2 - cap.y * z };
       renderer.requestDraw();
+      inspector.kingdom(k.id, width / 2, height / 2);
     });
     list.append(li);
   }
+}
+
+function updateStatus(): void {
+  const w = doc.world;
+  const time = lastGenMs ? ` · ${(lastGenMs / 1000).toFixed(2)} s` : '';
+  statusInfo.textContent = `${w.params.width}×${w.params.height} · ${w.political.settlements.length} settlements${time}`;
 }
 
 // ---------- panel ----------
@@ -183,29 +341,41 @@ function setPanel(open: boolean): void {
   app.classList.toggle('panel-collapsed', !open);
   panelBtn.setAttribute('aria-expanded', String(open));
   panelBtn.title = open ? 'Hide panel' : 'Show panel';
-  try {
-    localStorage.setItem('fmg.panel', open ? '1' : '0');
-  } catch {
-    /* storage unavailable */
-  }
+  store.set('fmg.panel', open ? '1' : '0');
 }
 panelBtn.addEventListener('click', () => setPanel(app.classList.contains('panel-collapsed')));
-try {
-  if (localStorage.getItem('fmg.panel') === '0') setPanel(false);
-} catch {
-  /* storage unavailable */
-}
+if (store.get('fmg.panel') === '0') setPanel(false);
 
+// ---------- keyboard ----------
 window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
+  const typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA';
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === 'z' || e.key === 'Z') && !typing) {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if (mod && (e.key === 'y' || e.key === 'Y') && !typing) {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (typing || mod) return;
   if (e.key === 'g' || e.key === 'G') $('btn-generate').click();
+  if ((e.key === 'Delete' || e.key === 'Backspace') && inspector.open) {
+    if (inspector.deleteSelected()) e.preventDefault();
+  }
 });
 
-// ---------- hover info ----------
+// ---------- camera, hover info ----------
+const toolHooks = tools.hooks();
 attachCamera(renderer, {
+  ...toolHooks,
   onHover(wx, wy) {
-    if (!world) return;
+    toolHooks.onHover?.(wx, wy);
+    const world = doc.world;
     const { width: W, height: H } = world.params;
     const x = Math.round(wx);
     const y = Math.round(wy);
@@ -219,19 +389,20 @@ attachCamera(renderer, {
     const water = world.hydro.water[c];
     if (water === LAKE) {
       parts.push('Lake');
-    } else if (water === OCEAN) {
+    } else if (water === OCEAN || h < 0) {
       parts.push(BAND_LABEL[bandOf(h)], `depth ${Math.round(-h * METERS_PER_UNIT_SEA)} m`);
     } else {
-      parts.push(BIOMES[world.biome[c]].name);
+      parts.push(BIOMES[world.biome[c]]?.name ?? 'Land');
       if (world.hydro.riverId[c] >= 0) parts.push('river');
       parts.push(BAND_LABEL[bandOf(h)].toLowerCase(), `${Math.round(h * METERS_PER_UNIT_LAND)} m`);
       parts.push(`${Math.round(world.climate.temperature[c])} °C`);
       const k = world.political.territory[c];
-      parts.push(k >= 0 ? world.political.kingdoms[k].name : 'Unclaimed');
+      parts.push(k >= 0 && world.political.kingdoms[k] ? world.political.kingdoms[k].name : 'Unclaimed');
     }
     statusHover.textContent = parts.join(' · ');
   },
   onLeave() {
+    toolHooks.onLeave?.();
     statusHover.textContent = '';
   },
 });
@@ -276,5 +447,16 @@ function readParamsFromHash(): MapParams | null {
 // ---------- boot ----------
 new ResizeObserver(() => renderer.resize()).observe(canvas);
 renderer.resize();
+renderer.setWorld(doc.world);
+renderer.fit();
 syncControls();
-regenerate(params);
+renderKingdomList();
+updateStatus();
+// Web fonts change text metrics: lay out again once they're ready.
+document.fonts?.ready.then(() => {
+  renderer.relayout();
+  renderer.rebuildPolitical();
+});
+Promise.all(['600 20px Cinzel', '20px "IM Fell English"', 'italic 20px "IM Fell English"'].map((f) => document.fonts?.load(f))).then(() =>
+  renderer.relayout(),
+);

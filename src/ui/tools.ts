@@ -1,0 +1,549 @@
+import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
+import type { MapDoc } from '../edit/history';
+import { addSettlement, findSettlement, moveSettlement, refreshTerritory } from '../edit/political-edit';
+import { applyBrush, applyRidge, carveRiver, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
+import { hitTitle } from '../render/decorations';
+import type { Renderer } from '../render/renderer';
+import { rgbToCss } from '../render/color';
+import type { CameraHooks } from './camera';
+
+export type ToolId = 'select' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'biome' | 'city';
+
+export interface ToolHost {
+  doc: MapDoc;
+  renderer: Renderer;
+  /** Run a slow step (rederive) behind the busy indicator. */
+  busy(text: string, fn: () => void): void;
+  toast(msg: string): void;
+  inspectSettlement(id: number, sx: number, sy: number): void;
+  inspectKingdom(id: number, sx: number, sy: number): void;
+  inspectTitle(sx: number, sy: number): void;
+  closeInspector(): void;
+}
+
+const svg = (body: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+
+const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
+  { id: 'select', key: 'V', label: 'Select & move — click a city, realm or the title to edit', icon: svg('<path d="M5 3l14 8-6 1.5L10 19z"/>') },
+  { id: 'raise', key: 'R', label: 'Raise land', icon: svg('<path d="M12 4v12M7 9l5-5 5 5"/><path d="M4 20h16"/>') },
+  { id: 'lower', key: 'L', label: 'Lower land / dig sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
+  { id: 'smooth', key: 'S', label: 'Smooth terrain', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
+  { id: 'ridge', key: 'M', label: 'Mountain range — drag a line', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
+  { id: 'river', key: 'I', label: 'Draw a river — drag from source to sea', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
+  { id: 'biome', key: 'B', label: 'Paint biome', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
+  { id: 'city', key: 'C', label: 'Add settlement', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
+];
+
+const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'biome']);
+const STROKE_TOOLS = new Set<ToolId>(['ridge', 'river']);
+
+const PAINTABLE = [
+  B.GRASSLAND, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TAIGA, B.STEPPE, B.SAVANNA,
+  B.DESERT, B.TROPICAL_FOREST, B.RAINFOREST, B.WETLAND, B.TUNDRA, B.ALPINE, B.GLACIER,
+];
+
+/**
+ * The editing toolbar: tool selection and options, plus the pointer logic for
+ * every tool. Brushes apply immediately with a fast preview; the expensive
+ * rederive (rivers, climate, borders) runs once when the stroke ends, and the
+ * whole stroke is one undo step.
+ */
+export class Tools {
+  tool: ToolId = 'select';
+  size = 8;
+  strength = 0.5;
+  biome: number = B.TEMPERATE_FOREST;
+  cityKind: 'town' | 'village' = 'town';
+  private spaceDown = false;
+  private mouse: { x: number; y: number } | null = null;
+  private stroke: Point[] = [];
+  private lastDab: Point | null = null;
+  private dirty: Rect | null = null;
+  private previewQueued = false;
+  private drag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
+  private active = false;
+  private buttons = new Map<ToolId, HTMLButtonElement>();
+  private undoBtn!: HTMLButtonElement;
+  private redoBtn!: HTMLButtonElement;
+
+  constructor(
+    private host: ToolHost,
+    private toolbar: HTMLElement,
+    private options: HTMLElement,
+    private onUndo: () => void,
+    private onRedo: () => void,
+  ) {
+    this.buildToolbar();
+    this.setTool('select');
+    host.renderer.toolOverlay = (ctx) => this.drawOverlay(ctx);
+    window.addEventListener('keydown', (e) => this.onKey(e));
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') this.spaceDown = false;
+    });
+  }
+
+  // ------------------------------------------------------------------ UI
+
+  private buildToolbar(): void {
+    for (const t of TOOLS) {
+      const b = document.createElement('button');
+      b.innerHTML = t.icon;
+      b.title = `${t.label} (${t.key})`;
+      b.setAttribute('aria-label', t.label);
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => this.setTool(t.id));
+      this.toolbar.append(b);
+      this.buttons.set(t.id, b);
+      if (t.id === 'select') this.toolbar.append(sep());
+    }
+    this.toolbar.append(sep());
+    this.undoBtn = iconButton(svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>'), 'Undo (Ctrl+Z)', this.onUndo);
+    this.redoBtn = iconButton(svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'), 'Redo (Ctrl+Shift+Z)', this.onRedo);
+    this.toolbar.append(this.undoBtn, this.redoBtn);
+    this.refreshHistory();
+  }
+
+  refreshHistory(): void {
+    const d = this.host.doc;
+    this.undoBtn.disabled = !d.canUndo;
+    this.redoBtn.disabled = !d.canRedo;
+    this.undoBtn.title = d.canUndo ? `Undo ${d.undoLabel} (Ctrl+Z)` : 'Nothing to undo';
+    this.redoBtn.title = d.canRedo ? `Redo ${d.redoLabel} (Ctrl+Shift+Z)` : 'Nothing to redo';
+  }
+
+  setTool(id: ToolId): void {
+    this.tool = id;
+    for (const [tid, b] of this.buttons) b.setAttribute('aria-pressed', String(tid === id));
+    const canvas = this.host.renderer.canvas;
+    canvas.classList.remove('tool-brush', 'tool-crosshair', 'tool-select');
+    canvas.classList.add(BRUSH_TOOLS.has(id) ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
+    if (id !== 'select') this.host.closeInspector();
+    this.buildOptions();
+    this.host.renderer.requestDraw();
+  }
+
+  private buildOptions(): void {
+    const o = this.options;
+    o.replaceChildren();
+    const t = this.tool;
+    if (t === 'select') {
+      o.hidden = true;
+      return;
+    }
+    o.hidden = false;
+    if (BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t)) {
+      o.append(
+        slider(t === 'river' ? 'Valley' : 'Size', 1, 40, 1, this.size, (v) => {
+          this.size = v;
+          this.host.renderer.requestDraw();
+        }),
+      );
+    }
+    if (t === 'raise' || t === 'lower' || t === 'smooth' || t === 'ridge') {
+      o.append(slider(t === 'ridge' ? 'Height' : 'Strength', 5, 100, 5, Math.round(this.strength * 100), (v) => (this.strength = v / 100), '%'));
+    }
+    if (t === 'biome') {
+      const sw = document.createElement('div');
+      sw.className = 'biome-swatches';
+      const style = this.host.renderer.style;
+      const fakeWorld = this.host.doc.world;
+      const swatch = (value: number, label: string, color: string, text = '') => {
+        const b = document.createElement('button');
+        b.style.background = color;
+        b.title = label;
+        b.textContent = text;
+        b.setAttribute('aria-pressed', String(this.biome === value));
+        b.addEventListener('click', () => {
+          this.biome = value;
+          for (const x of sw.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+        });
+        sw.append(b);
+      };
+      for (const id of PAINTABLE) {
+        // Colour of the biome in the current style, ignoring altitude tints.
+        const col = biomeSwatch(style, fakeWorld, id);
+        swatch(id, BIOMES[id].name, col);
+      }
+      swatch(NO_OVERRIDE, 'Eraser — back to the natural biome', '#2b333e', '⌫');
+      o.append(sw);
+    }
+    if (t === 'city') {
+      const g = document.createElement('div');
+      g.className = 'chip-group';
+      for (const k of ['town', 'village'] as const) {
+        const b = document.createElement('button');
+        b.textContent = k === 'town' ? 'Town' : 'Village';
+        b.setAttribute('aria-pressed', String(this.cityKind === k));
+        b.addEventListener('click', () => {
+          this.cityKind = k;
+          for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+        });
+        g.append(b);
+      }
+      o.append(g);
+    }
+    const hint = document.createElement('span');
+    hint.className = 'hint';
+    hint.textContent = {
+      raise: 'Drag to raise land · [ ] resize',
+      lower: 'Drag to lower land into sea · [ ] resize',
+      smooth: 'Drag to soften terrain',
+      ridge: 'Drag a line to raise a mountain range',
+      river: 'Drag from the source towards the sea — a channel is carved if needed',
+      biome: 'Drag to paint · ⌫ restores the climate biome',
+      city: 'Click on land to found a settlement',
+      select: '',
+    }[t];
+    o.append(hint);
+  }
+
+  // ------------------------------------------------------------------ keyboard
+
+  private onKey(e: KeyboardEvent): void {
+    const target = e.target as HTMLElement;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+    if (e.code === 'Space') {
+      this.spaceDown = true;
+      if (e.target === document.body) e.preventDefault();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toUpperCase();
+    const t = TOOLS.find((x) => x.key === k);
+    if (t) {
+      this.setTool(t.id);
+      return;
+    }
+    if (e.key === '[' || e.key === ']') {
+      this.size = Math.max(1, Math.min(40, this.size + (e.key === ']' ? 2 : -2)));
+      this.buildOptions();
+      this.host.renderer.requestDraw();
+    }
+    if (e.key === 'Escape') {
+      this.host.closeInspector();
+      this.setTool('select');
+    }
+  }
+
+  // ------------------------------------------------------------------ pointer
+
+  hooks(): CameraHooks {
+    return {
+      onHover: (wx, wy) => {
+        const r = this.host.renderer;
+        const { x, y, zoom } = r.camera;
+        this.mouse = { x: wx * zoom + x, y: wy * zoom + y };
+        if (this.tool !== 'select') r.requestDraw();
+      },
+      onLeave: () => {
+        this.mouse = null;
+        this.host.renderer.requestDraw();
+      },
+      onPointerDown: (wx, wy, e) => this.down(wx, wy, e),
+      onPointerDrag: (wx, wy) => this.move(wx, wy),
+      onPointerUp: () => this.up(),
+      onClick: (wx, wy, e) => this.click(wx, wy, e),
+    };
+  }
+
+  private local(e: PointerEvent): { x: number; y: number } {
+    const r = this.host.renderer.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private down(wx: number, wy: number, e: PointerEvent): boolean {
+    if (this.spaceDown) return false;
+    const { doc } = this.host;
+    if (this.tool === 'select') {
+      const p = this.local(e);
+      const id = this.hitSettlement(p.x, p.y);
+      if (id < 0) return false;
+      this.drag = { id, moved: false, sx: p.x, sy: p.y };
+      return true;
+    }
+    if (this.tool === 'city') return true;
+    this.active = true;
+    if (BRUSH_TOOLS.has(this.tool)) {
+      doc.begin();
+      this.lastDab = null;
+      this.dirty = null;
+      this.dab(wx, wy);
+      return true;
+    }
+    this.stroke = [[wx, wy]];
+    return true;
+  }
+
+  private move(wx: number, wy: number): void {
+    if (this.drag) {
+      const r = this.host.renderer;
+      const { x, y, zoom } = r.camera;
+      const sx = wx * zoom + x;
+      const sy = wy * zoom + y;
+      if (!this.drag.moved && Math.hypot(sx - this.drag.sx, sy - this.drag.sy) < 4) return;
+      if (!this.drag.moved) {
+        this.host.doc.begin();
+        this.drag.moved = true;
+        this.host.closeInspector();
+      }
+      if (moveSettlement(this.host.doc.world, this.drag.id, wx, wy)) {
+        r.highlight = this.drag.id;
+        r.requestDraw();
+      }
+      return;
+    }
+    if (!this.active) return;
+    if (BRUSH_TOOLS.has(this.tool)) {
+      this.dab(wx, wy);
+    } else if (STROKE_TOOLS.has(this.tool)) {
+      this.stroke.push([wx, wy]);
+      this.host.renderer.requestDraw();
+    }
+  }
+
+  private up(): void {
+    const { doc, renderer } = this.host;
+    if (this.drag) {
+      const d = this.drag;
+      this.drag = null;
+      if (!d.moved) {
+        this.host.inspectSettlement(d.id, d.sx, d.sy);
+        return;
+      }
+      const s = findSettlement(doc.world, d.id);
+      if (s?.kind === 'capital') refreshTerritory(doc.world);
+      doc.commit(`Move ${s?.name ?? 'settlement'}`, { kind: 'political' });
+      return;
+    }
+    if (this.tool === 'city') {
+      if (!this.mouse) return;
+      const [wx, wy] = renderer.screenToWorld(this.mouse.x, this.mouse.y);
+      doc.begin();
+      const s = addSettlement(doc.world, wx, wy, this.cityKind);
+      if (!s) {
+        doc.cancel();
+        this.host.toast('Settlements need dry land.');
+        return;
+      }
+      doc.commit(`Add ${s.name}`, { kind: 'political' });
+      renderer.highlight = s.id;
+      this.host.inspectSettlement(s.id, this.mouse.x, this.mouse.y);
+      return;
+    }
+    if (!this.active) return;
+    this.active = false;
+    const tool = this.tool;
+    if (BRUSH_TOOLS.has(tool)) {
+      const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', biome: 'Paint biome' }[tool as 'raise'];
+      if (tool === 'biome' && this.biome !== NO_OVERRIDE) {
+        // Painting doesn't move water: no need to recompute rivers.
+        doc.commit(label);
+      } else {
+        this.host.busy('Updating rivers and climate…', () => doc.commit(label, { rederive: true }));
+      }
+      return;
+    }
+    const stroke = this.stroke;
+    this.stroke = [];
+    renderer.requestDraw();
+    if (stroke.length < 2) return;
+    const w = doc.world;
+    const { width: W, height: H } = w.params;
+    if (tool === 'ridge') {
+      this.host.busy('Raising mountains…', () => {
+        doc.begin();
+        applyRidge(w.heights, W, H, stroke, Math.max(3, this.size), this.strength);
+        doc.commit('Mountain range', { rederive: true });
+      });
+    } else if (tool === 'river') {
+      doc.begin();
+      const carved = carveRiver(w.heights, W, H, w.hydro.water, stroke);
+      if (!carved) {
+        doc.cancel();
+        this.host.toast('Start the river on dry land and drag towards lower ground or the sea.');
+        return;
+      }
+      // Wider valley on request: soften the banks around the channel.
+      if (this.size > 2) {
+        for (let i = 0; i < carved.cells.length; i += 2) {
+          const c = carved.cells[i];
+          applyBrush(w.heights, W, H, c % W, Math.floor(c / W), Math.min(this.size, 12) * 0.5, 0.25, 'smooth');
+        }
+        // Smoothing must not break the channel: carve again on the same line.
+        carveRiver(w.heights, W, H, w.hydro.water, carved.cells.map((c) => [c % W, Math.floor(c / W)] as Point));
+      }
+      w.springs.push(carved.spring);
+      this.host.busy('Carving the river…', () => doc.commit('Draw river', { rederive: true }));
+    }
+  }
+
+  private click(wx: number, wy: number, e: PointerEvent): void {
+    if (this.tool !== 'select') return;
+    const { doc, renderer } = this.host;
+    const p = this.local(e);
+    const id = this.hitSettlement(p.x, p.y);
+    if (id >= 0) {
+      this.host.inspectSettlement(id, p.x, p.y);
+      return;
+    }
+    if (renderer.decor && renderer.layers.title && hitTitle(renderer.decor, wx, wy)) {
+      this.host.inspectTitle(p.x, p.y);
+      return;
+    }
+    const { width: W, height: H } = doc.world.params;
+    const x = Math.round(wx);
+    const y = Math.round(wy);
+    if (x >= 0 && y >= 0 && x < W && y < H) {
+      const k = doc.world.political.territory[y * W + x];
+      if (k >= 0 && doc.world.hydro.water[y * W + x] === 0) {
+        this.host.inspectKingdom(k, p.x, p.y);
+        return;
+      }
+    }
+    this.host.closeInspector();
+  }
+
+  /** Settlement under a screen point (icon or label), or -1. */
+  hitSettlement(sx: number, sy: number): number {
+    let best = -1;
+    let bestD = Infinity;
+    for (const p of this.host.renderer.placed) {
+      const d = Math.hypot(p.sx - sx, p.sy - sy);
+      if (d <= p.r + 6 && d < bestD) {
+        best = p.id;
+        bestD = d;
+      } else if (p.label && sx >= p.label.x0 && sx <= p.label.x1 && sy >= p.label.y0 && sy <= p.label.y1 && bestD > 1000) {
+        best = p.id;
+        bestD = 1000;
+      }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ brushing
+
+  private dab(wx: number, wy: number): void {
+    const { doc } = this.host;
+    const w = doc.world;
+    const { width: W, height: H } = w.params;
+    const spacing = Math.max(0.4, this.size * 0.25);
+    const from = this.lastDab ?? [wx, wy];
+    const dist = Math.hypot(wx - from[0], wy - from[1]);
+    const steps = this.lastDab ? Math.floor(dist / spacing) : 1;
+    for (let i = 1; i <= steps; i++) {
+      const t = this.lastDab ? (i * spacing) / dist : 1;
+      const x = from[0] + (wx - from[0]) * t;
+      const y = from[1] + (wy - from[1]) * t;
+      let rect: Rect;
+      if (this.tool === 'biome') {
+        rect = paintBiome(w.biomeOverride, w.biome, w.hydro.water, W, H, x, y, this.size, this.biome);
+      } else {
+        rect = applyBrush(w.heights, W, H, x, y, this.size, this.strength, this.tool as 'raise');
+      }
+      this.dirty = unionRect(this.dirty, rect);
+      this.lastDab = [x, y];
+    }
+    this.queuePreview();
+  }
+
+  private queuePreview(): void {
+    if (this.previewQueued) return;
+    this.previewQueued = true;
+    requestAnimationFrame(() => {
+      this.previewQueued = false;
+      if (!this.dirty) return;
+      this.host.renderer.previewTerrain(this.dirty, { heights: this.tool !== 'biome' });
+      this.dirty = null;
+    });
+  }
+
+  // ------------------------------------------------------------------ overlay
+
+  private drawOverlay(ctx: CanvasRenderingContext2D): void {
+    const r = this.host.renderer;
+    const { x, y, zoom } = r.camera;
+    if (this.stroke.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      this.stroke.forEach(([wx, wy], i) => (i ? ctx.lineTo(wx * zoom + x, wy * zoom + y) : ctx.moveTo(wx * zoom + x, wy * zoom + y)));
+      if (this.tool === 'ridge') {
+        ctx.strokeStyle = 'rgba(120, 85, 50, 0.35)';
+        ctx.lineWidth = Math.max(4, this.size * 2 * zoom * 0.6);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(60, 40, 20, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(40, 110, 180, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (!this.mouse || !BRUSH_TOOLS.has(this.tool)) return;
+    const rad = Math.max(2, this.size * zoom);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(this.mouse.x, this.mouse.y, rad, 0, Math.PI * 2);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.stroke();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = this.tool === 'lower' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : '#fff2cc';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(this.mouse.x, this.mouse.y, 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function sep(): HTMLElement {
+  const s = document.createElement('span');
+  s.className = 'sep';
+  return s;
+}
+
+function iconButton(icon: string, title: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.innerHTML = icon;
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function slider(label: string, min: number, max: number, step: number, value: number, onInput: (v: number) => void, unit = ''): HTMLElement {
+  const l = document.createElement('label');
+  const out = document.createElement('output');
+  out.textContent = `${value}${unit}`;
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  input.addEventListener('input', () => {
+    out.textContent = `${input.value}${unit}`;
+    onInput(Number(input.value));
+  });
+  l.append(label, input, out);
+  return l;
+}
+
+function biomeSwatch(style: Renderer['style'], world: MapDoc['world'], id: number): string {
+  // Evaluate the style's land colour on a fake mid-height cell of that biome.
+  const fake = {
+    ...world,
+    heights: Float32Array.of(0.15),
+    biome: Uint8Array.of(id),
+    biomeOverride: Uint8Array.of(id),
+    climate: { ...world.climate, coastDist: Int32Array.of(99), temperature: Float32Array.of(10) },
+  };
+  return rgbToCss(style.landColor(fake as MapDoc['world'], 0, 'biome'));
+}

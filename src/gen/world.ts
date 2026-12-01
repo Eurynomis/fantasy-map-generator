@@ -1,54 +1,107 @@
-import { classifyBiomes } from './biomes';
+import { createRng } from '../core/random';
+import { classifyBiomes, NO_OVERRIDE } from './biomes';
 import { computeClimate, type Climate } from './climate';
 import { generateHeightmap } from './heightmap';
-import { computeHydrology, type Hydrology } from './hydrology';
+import { computeHydrology, LAND, type Hydrology } from './hydrology';
+import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
 import { computeTerritory, generatePolitical, type Political } from './political';
 
 /**
- * A generated world.
+ * A world.
  *
- * Source data (what an edit changes and what a save file stores):
- *   params, heights, political settlements/kingdoms.
+ * Source data (what edits change, what undo restores and what a save file stores):
+ *   params, title, heights, biomeOverride, springs,
+ *   political.settlements and political.kingdoms.
  * Derived layers (always recomputable from the source):
  *   climate, hydro, biome, political.territory.
  */
 export interface World {
   params: MapParams;
+  title: string;
   heights: Float32Array;
+  /** Painted biome per cell, NO_OVERRIDE (255) where the climate decides. */
+  biomeOverride: Uint8Array;
+  /** Source cells of user-drawn rivers. */
+  springs: number[];
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
   political: Political;
 }
 
-export type NaturalWorld = Omit<World, 'political'>;
+/** Everything except the political layer. */
+export type NaturalWorld = Omit<World, 'political' | 'title'>;
 
 export function generateWorld(params: MapParams): World {
   const heights = generateHeightmap(params);
-  const natural = deriveNatural(params, heights);
-  return { ...natural, political: generatePolitical(natural) };
+  const biomeOverride = new Uint8Array(heights.length).fill(NO_OVERRIDE);
+  const natural = deriveNatural(params, heights, biomeOverride, []);
+  return { ...natural, title: generateTitle(params.seed), political: generatePolitical(natural) };
 }
 
-/** Climate → hydrology → biomes, all from the heightmap. */
-export function deriveNatural(params: MapParams, heights: Float32Array): NaturalWorld {
+/** An empty ocean to draw continents on by hand. */
+export function blankWorld(params: MapParams): World {
+  const { width: W, height: H } = params;
+  const heights = new Float32Array(W * H);
+  // A gently varying sea floor (deeper towards the edges) so the water isn't flat.
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const e = Math.min(x / W, 1 - x / W, y / H, 1 - y / H);
+      heights[y * W + x] = -0.1 - (0.5 - Math.min(0.5, e * 2.5)) * 0.8;
+    }
+  }
+  const biomeOverride = new Uint8Array(W * H).fill(NO_OVERRIDE);
+  const natural = deriveNatural(params, heights, biomeOverride, []);
+  return {
+    ...natural,
+    title: 'Uncharted Realms',
+    political: { settlements: [], kingdoms: [], territory: new Int16Array(W * H).fill(-1) },
+  };
+}
+
+/** Climate → hydrology → biomes, all from the heightmap and the user's overrides. */
+export function deriveNatural(params: MapParams, heights: Float32Array, biomeOverride: Uint8Array, springs: number[]): NaturalWorld {
   const { width: W, height: H } = params;
   const climate = computeClimate(params, heights);
-  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity);
-  const biome = classifyBiomes(params, heights, climate, hydro);
-  return { params, heights, climate, hydro, biome };
+  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity, springs);
+  const biome = classifyBiomes(params, heights, climate, hydro, biomeOverride);
+  return { params, heights, biomeOverride, springs, climate, hydro, biome };
 }
 
 /**
- * Rebuild derived layers after the heightmap changed, keeping the user's
+ * Rebuild derived layers after source data changed, keeping the user's
  * settlements and kingdoms (settlements that ended up underwater are dropped).
  */
 export function rederiveWorld(world: World): World {
-  const natural = deriveNatural(world.params, world.heights);
-  const { width: W } = world.params;
-  const settlements = world.political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === 0);
-  const kingdoms = world.political.kingdoms;
+  const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs);
+  return { ...natural, title: world.title, political: retarget(natural, world.political) };
+}
+
+/** Recompute territory for the current terrain. */
+export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>): Political {
+  const { width: W } = natural.params;
+  const settlements = political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === LAND);
+  const kingdoms = political.kingdoms;
   const territory = computeTerritory(natural, kingdoms, settlements);
   for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
-  return { ...natural, political: { settlements, kingdoms, territory } };
+  return { settlements, kingdoms, territory };
+}
+
+const TITLE_FORMS = [
+  'The Realms of {n}',
+  'The Known World of {n}',
+  'Lands of {n}',
+  'The {n} Chronicles',
+  'Map of {n}',
+  'The Continent of {n}',
+  'The Shores of {n}',
+];
+
+export function generateTitle(seed: string): string {
+  const rng = createRng(seed).fork('title');
+  const culture = rng.pick(CULTURES.filter((c) => c.id !== 'dark'));
+  let name = makeName(culture, rng);
+  for (let i = 0; i < 10 && (name.length > 10 || name.length < 4); i++) name = makeName(culture, rng);
+  return rng.pick(TITLE_FORMS).replace('{n}', name);
 }

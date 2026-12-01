@@ -1,0 +1,226 @@
+import type { Kingdom, Settlement } from '../gen/political';
+import type { MapParams } from '../gen/params';
+import { rederiveWorld, retarget, type World } from '../gen/world';
+
+/** How much of the world a change touched, so the UI can refresh only what's needed. */
+export type ChangeKind = 'all' | 'political' | 'meta';
+
+type NumArray = Float32Array | Uint8Array;
+
+/** Sparse diff of a typed array, or a full copy when the size changed / most cells changed. */
+interface ArrayDiff<T extends NumArray> {
+  idx: Int32Array | null;
+  before: T;
+  after: T;
+}
+
+interface Meta {
+  params: MapParams;
+  title: string;
+  springs: number[];
+  political: string;
+}
+
+interface Entry {
+  label: string;
+  heights: ArrayDiff<Float32Array> | null;
+  biome: ArrayDiff<Uint8Array> | null;
+  before: Meta;
+  after: Meta;
+  bytes: number;
+}
+
+interface Snapshot {
+  heights: Float32Array;
+  biome: Uint8Array;
+  meta: Meta;
+}
+
+const MAX_ENTRIES = 80;
+const MAX_BYTES = 160 * 1024 * 1024;
+
+function meta(world: World): Meta {
+  return {
+    params: { ...world.params },
+    title: world.title,
+    springs: [...world.springs],
+    political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms }),
+  };
+}
+
+function diff<T extends NumArray>(before: T, after: T): ArrayDiff<T> | null {
+  if (before.length !== after.length) return { idx: null, before, after: after.slice() as T };
+  const changed: number[] = [];
+  for (let i = 0; i < after.length; i++) if (before[i] !== after[i]) changed.push(i);
+  if (changed.length === 0) return null;
+  if (changed.length > after.length / 3) return { idx: null, before, after: after.slice() as T };
+  const idx = Int32Array.from(changed);
+  const Ctor = after.constructor as { new (n: number): T };
+  const b = new Ctor(idx.length);
+  const a = new Ctor(idx.length);
+  for (let i = 0; i < idx.length; i++) {
+    b[i] = before[idx[i]];
+    a[i] = after[idx[i]];
+  }
+  return { idx, before: b, after: a };
+}
+
+function apply<T extends NumArray>(target: T, d: ArrayDiff<T>, which: 'before' | 'after'): T {
+  const values = d[which];
+  if (!d.idx) return values.slice() as T;
+  for (let i = 0; i < d.idx.length; i++) target[d.idx[i]] = values[i];
+  return target;
+}
+
+const sizeOf = (d: ArrayDiff<NumArray> | null) =>
+  d ? (d.idx ? d.idx.byteLength : 0) + d.before.byteLength + d.after.byteLength : 0;
+
+/**
+ * Owns the current World and its undo/redo history. Every user action is
+ * `begin()` → mutate the world → `commit(label)`. History stores sparse diffs
+ * of the heightmap and biome paint plus small JSON snapshots of everything
+ * else, so long editing sessions stay cheap in memory.
+ */
+export class MapDoc {
+  private undoStack: Entry[] = [];
+  private redoStack: Entry[] = [];
+  private snapshot: Snapshot | null = null;
+  private listeners: ((kind: ChangeKind) => void)[] = [];
+
+  constructor(public world: World) {}
+
+  onChange(fn: (kind: ChangeKind) => void): void {
+    this.listeners.push(fn);
+  }
+
+  emit(kind: ChangeKind): void {
+    for (const fn of this.listeners) fn(kind);
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  get undoLabel(): string | undefined {
+    return this.undoStack[this.undoStack.length - 1]?.label;
+  }
+
+  get redoLabel(): string | undefined {
+    return this.redoStack[this.redoStack.length - 1]?.label;
+  }
+
+  get editing(): boolean {
+    return this.snapshot !== null;
+  }
+
+  /** Remember the current state; call before mutating the world. */
+  begin(): void {
+    if (this.snapshot) return;
+    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), meta: meta(this.world) };
+  }
+
+  /** Abandon the pending edit without recording it (the world keeps its changes). */
+  cancel(): void {
+    this.snapshot = null;
+  }
+
+  /**
+   * Record the edit since `begin()`. `rederive` rebuilds climate, rivers,
+   * biomes and borders (needed after terrain changes).
+   */
+  commit(label: string, opts: { rederive?: boolean; kind?: ChangeKind } = {}): boolean {
+    const snap = this.snapshot;
+    this.snapshot = null;
+    if (!snap) return false;
+    const after = meta(this.world);
+    const heights = diff(snap.heights, this.world.heights);
+    const biome = diff(snap.biome, this.world.biomeOverride);
+    const metaChanged = JSON.stringify(after) !== JSON.stringify(snap.meta);
+    if (!heights && !biome && !metaChanged) return false;
+    const bytes = sizeOf(heights) + sizeOf(biome) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, before: snap.meta, after, bytes });
+    this.redoStack = [];
+    this.trim();
+    if (opts.rederive) this.world = rederiveWorld(this.world);
+    this.emit(opts.kind ?? (heights || biome ? 'all' : 'political'));
+    return true;
+  }
+
+  /** Replace the whole world (generate / blank / load) as one undoable step. */
+  replace(world: World, label: string): void {
+    this.begin();
+    const snap = this.snapshot!;
+    this.snapshot = null;
+    const after = meta(world);
+    const heights = diff(snap.heights, world.heights);
+    const biome = diff(snap.biome, world.biomeOverride);
+    const bytes = sizeOf(heights) + sizeOf(biome) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, before: snap.meta, after, bytes });
+    this.redoStack = [];
+    this.trim();
+    this.world = world;
+    this.emit('all');
+  }
+
+  /** Forget all history (e.g. after loading a project). */
+  reset(world: World): void {
+    this.undoStack = [];
+    this.redoStack = [];
+    this.snapshot = null;
+    this.world = world;
+    this.emit('all');
+  }
+
+  undo(): boolean {
+    const e = this.undoStack.pop();
+    if (!e) return false;
+    this.restore(e, 'before');
+    this.redoStack.push(e);
+    return true;
+  }
+
+  redo(): boolean {
+    const e = this.redoStack.pop();
+    if (!e) return false;
+    this.restore(e, 'after');
+    this.undoStack.push(e);
+    return true;
+  }
+
+  private restore(e: Entry, which: 'before' | 'after'): void {
+    const m = e[which];
+    const w = this.world;
+    const heights = e.heights ? apply(w.heights, e.heights, which) : w.heights;
+    const biomeOverride = e.biome ? apply(w.biomeOverride, e.biome, which) : w.biomeOverride;
+    const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
+    const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join();
+    const next: World = {
+      ...w,
+      params: { ...m.params },
+      title: m.title,
+      heights,
+      biomeOverride,
+      springs: [...m.springs],
+      political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
+    };
+    if (sizeOrTerrain) {
+      this.world = rederiveWorld(next);
+      this.emit('all');
+    } else {
+      next.political = retarget(next, next.political);
+      this.world = next;
+      this.emit(e.before.political === e.after.political ? 'meta' : 'political');
+    }
+  }
+
+  private trim(): void {
+    let total = this.undoStack.reduce((a, e) => a + e.bytes, 0);
+    while (this.undoStack.length > MAX_ENTRIES || (total > MAX_BYTES && this.undoStack.length > 1)) {
+      total -= this.undoStack.shift()!.bytes;
+    }
+  }
+}

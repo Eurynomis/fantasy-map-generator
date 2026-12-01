@@ -10,7 +10,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | --- | --- | --- |
 | 1 — Terrain | ✅ | Seeded heightmap (same seed → same map), map size, water ratio, continent count, elevation bands (deep sea → peaks), rivers that always flow downhill to the sea, lakes |
 | 2 — Biomes & details | ✅ | Temperature/rainfall climate model, 13 biomes, capitals / towns / villages placed by rivers and coasts, fantasy names from 8 cultures, kingdoms with borders and colours |
-| 3 — Styles & editing | ⏳ | Parchment and vivid styles, rename / add / delete cities, terrain brush, compass, scale bar, title |
+| 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
 | 4 — Export | ⏳ | High-res PNG, 16-bit heightmap PNG, save / load project JSON |
 
 ## Getting started
@@ -35,11 +35,33 @@ npm run preview    # serve the production build
 | Action | Input |
 | --- | --- |
 | New world | **Generate** button or <kbd>G</kbd> |
+| Start from an empty ocean | **Blank map** |
 | Rebuild with a typed seed | type the seed, press <kbd>Enter</kbd> or ↻ |
 | Zoom | mouse wheel / pinch / <kbd>+</kbd> <kbd>−</kbd> |
-| Pan | drag / arrow keys |
+| Pan | drag (Select tool), right/middle-drag or <kbd>Space</kbd>+drag (any tool), arrow keys |
 | Fit map to screen | <kbd>0</kbd> |
-| Jump to a kingdom | click it in the Realms list |
+| Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> (or <kbd>Ctrl</kbd>+<kbd>Y</kbd>) |
+
+### Tools (toolbar above the map)
+
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Select & move | <kbd>V</kbd> | Click a settlement, realm or the title to edit it; drag a settlement to move it; <kbd>Delete</kbd> removes the selected settlement |
+| Raise land | <kbd>R</kbd> | Brush that lifts terrain (works out of the sea too). Size and strength are adjustable; <kbd>[</kbd> <kbd>]</kbd> resize |
+| Lower land | <kbd>L</kbd> | Brush that sinks terrain, e.g. to cut bays and straits |
+| Smooth | <kbd>S</kbd> | Softens bumps and sharp edges |
+| Mountain range | <kbd>M</kbd> | Drag a line; a ridge with individual peaks rises along it |
+| River | <kbd>I</kbd> | Drag from a source towards the sea. Terrain along the line is forced downhill: where the line goes up, a gorge is carved |
+| Paint biome | <kbd>B</kbd> | Paint forest, desert, tundra, … over the climate's choice; ⌫ swatch restores the natural biome |
+| Add settlement | <kbd>C</kbd> | Click on land to add a town or village, named in the local culture |
+
+The inspector that opens on click lets you:
+- rename anything (🎲 suggests a name),
+- change a settlement's rank (making a town a capital moves its realm's capital, or founds a new kingdom),
+- found or dissolve kingdoms,
+- recolour a realm.
+
+Every action is a single undo step. **Re-roll realms** keeps your terrain and regenerates the kingdoms and settlements on it, which is handy after drawing a world on a blank map.
 
 The current seed and settings are kept in the URL hash, so you can bookmark or share a map link.
 
@@ -51,10 +73,11 @@ The project is Vite + TypeScript with no UI framework. All generation code in `s
 src/
   core/      random (seeded PRNG), grid helpers, priority queue
   gen/       heightmap, hydrology, climate, biomes, names, political, world pipeline (pure functions)
-  render/    terrain raster, contour lines, rivers, borders, labels, renderer
-  ui/        pan / zoom / pointer handling
-  main.ts    wires the panel to the generator and renderer
-tests/       vitest specs (determinism, water ratio, river correctness)
+  edit/      terrain tools, settlement/kingdom edits, undo/redo history (pure, DOM-free)
+  render/    terrain raster, contours, rivers, borders, symbols, labels, decorations, styles, renderer
+  ui/        camera (pan/zoom), toolbar & tools, inspector
+  main.ts    wires panel, tools, document and renderer together
+tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools, history)
 ```
 
 **Why Canvas and not SVG?** The terrain is coloured and hill-shaded per pixel, which SVG can't do efficiently. A full map would also need tens of thousands of SVG nodes, which makes panning, zooming and brush edits slow. Canvas also makes high-resolution PNG export trivial. Rivers, coastlines and (later) borders and labels are still vector paths, drawn on top every frame, so they stay sharp when you zoom.
@@ -97,6 +120,20 @@ tests/       vitest specs (determinism, water ratio, river correctness)
 - Borders are smooth contours (marching squares) of each kingdom's territory, clipped to the coastline.
 
 **Names.** Each kingdom picks a culture that fits its capital's surroundings (Nordic in the cold, Desert in arid lands, Dwarven in highlands, …). Each culture has its own onsets, vowels, codas, endings and state titles, so every town in a realm sounds like the same language.
+
+**Editing model.** A world has *source data*:
+- params, title and heightmap,
+- painted biomes,
+- the sources of drawn rivers,
+- settlements and kingdoms.
+
+Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebuilt after an edit.
+- While a brush stroke is in progress, only the touched part of the terrain raster is repainted for instant feedback. The full rebuild runs once, when you release the mouse.
+- Undo/redo stores sparse diffs of the heightmap and the painted biomes, plus small JSON snapshots of everything else, so long editing sessions stay light on memory.
+
+**Drawn rivers.** The stroke is rasterised into an 8-connected cell path. Each cell is then set strictly lower than the previous one *and* lower than all its off-path neighbours, so steepest descent has to follow the line. Where the line runs uphill, this carves a gorge. A "spring" at the start adds enough flow for the channel to show as a river, and the normal hydrology carries it on to the sea.
+
+**Styles.** *Vintage* bakes a paper texture into the raster and draws hand-inked mountain, hill, tree and marsh glyphs, coastal ripple lines, an ornate frame, a compass rose and a scale bar. *Vivid* uses saturated biome colours with hillshading. The title, compass and scale bar are placed in the corners with the most open sea.
 
 ## Deployment
 

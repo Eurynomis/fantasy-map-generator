@@ -11,6 +11,8 @@ export interface CameraHooks {
   onPointerDown?(wx: number, wy: number, e: PointerEvent): boolean;
   onPointerDrag?(wx: number, wy: number, e: PointerEvent): void;
   onPointerUp?(e: PointerEvent): void;
+  /** A press-and-release without dragging that no tool claimed. */
+  onClick?(wx: number, wy: number, e: PointerEvent): void;
 }
 
 /**
@@ -23,6 +25,8 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
   let panning = false;
   let toolDrag = false;
   let lastPinch = 0;
+  let downAt: { x: number; y: number } | null = null;
+  let dragged = false;
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = canvas.getBoundingClientRect();
@@ -56,6 +60,8 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
     const p = local(e);
     pointers.set(e.pointerId, p);
     if (pointers.size === 1) {
+      downAt = p;
+      dragged = false;
       const [wx, wy] = renderer.screenToWorld(p.x, p.y);
       // Middle/right button always pans; left button may be claimed by a tool.
       toolDrag = e.button === 0 && !!hooks.onPointerDown?.(wx, wy, e);
@@ -94,6 +100,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
         return;
       }
       pointers.set(e.pointerId, p);
+      if (downAt && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) dragged = true;
       if (panning) {
         renderer.camera.x += p.x - prev.x;
         renderer.camera.y += p.y - prev.y;
@@ -111,11 +118,17 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (toolDrag && pointers.size === 0) hooks.onPointerUp?.(e);
+    else if (panning && pointers.size === 0 && !dragged && e.button === 0 && e.type === 'pointerup') {
+      const p = local(e);
+      const [wx, wy] = renderer.screenToWorld(p.x, p.y);
+      hooks.onClick?.(wx, wy, e);
+    }
     if (pointers.size === 0) {
       panning = false;
       toolDrag = false;
     }
     if (pointers.size < 2) lastPinch = 0;
+    if (pointers.size === 0) downAt = null;
     canvas.classList.remove('panning');
   };
   canvas.addEventListener('pointerup', end);

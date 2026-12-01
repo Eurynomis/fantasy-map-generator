@@ -64,6 +64,8 @@ export function computeHydrology(
   H: number,
   precip: Float32Array,
   riverDensity: number,
+  /** Cells that receive extra flow so a user-drawn river starts there. */
+  springs: readonly number[] = [],
 ): Hydrology {
   const N = W * H;
   const water = new Uint8Array(N);
@@ -192,15 +194,16 @@ export function computeHydrology(
   order.sort((a, b) => filled[b] - filled[a]);
   const flux = new Float32Array(N);
   let precipSum = 0;
-  for (const c of order) {
-    flux[c] += precip[c];
-    precipSum += precip[c];
-    const d = downstream[c];
-    if (d >= 0) flux[d] += flux[c];
-  }
+  for (const c of order) precipSum += precip[c];
   const meanPrecip = order.length ? precipSum / order.length : 1;
   // Scales with map area so river count is resolution independent.
   const riverThreshold = (0.0008 * N * meanPrecip) / Math.max(0.1, riverDensity);
+  for (const s of springs) if (s >= 0 && s < N && water[s] === LAND) flux[s] += riverThreshold * 1.25;
+  for (const c of order) {
+    flux[c] += precip[c];
+    const d = downstream[c];
+    if (d >= 0) flux[d] += flux[c];
+  }
 
   // --- 6. River tracing ---
   const isRiver = (c: number) => water[c] === LAND && flux[c] >= riverThreshold;

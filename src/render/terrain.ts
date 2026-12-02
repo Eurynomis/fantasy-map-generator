@@ -228,6 +228,11 @@ const smooth01 = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 const paperNoise = makeNoise(createRng('paper-texture'));
 
+/** Low-frequency paper stain at a cell (−1…1), in world space so it zooms with the map. */
+function paperStain(x: number, y: number): number {
+  return paperNoise(x * 0.035, y * 0.035) * 0.6 + paperNoise(x * 0.12 + 50, y * 0.12) * 0.4;
+}
+
 /** Cheap per-pixel hash noise in [0, 1). */
 function hash2(x: number, y: number): number {
   let h = (x * 374761393 + y * 668265263) | 0;
@@ -292,6 +297,17 @@ export function rasterTerrain(
   const hs = style.hillshade;
   const paper = style.paper ?? 0;
   const { vignette, coastShadow, shoreTint } = style;
+  // Paper stains vary slowly (periods of 8+ cells): sample the noise once per cell of the
+  // window and interpolate, instead of twice per pixel (most of the raster's cost before).
+  const sx0 = Math.max(0, Math.floor(px0 / scale) - 1);
+  const sy0 = Math.max(0, Math.floor(py0 / scale) - 1);
+  const sx1 = Math.min(W - 1, Math.ceil(px1 / scale) + 1);
+  const sy1 = Math.min(H - 1, Math.ceil(py1 / scale) + 1);
+  const SW = sx1 - sx0 + 1;
+  const stains = new Float32Array(paper > 0 ? SW * (sy1 - sy0 + 1) : 0);
+  if (paper > 0)
+    for (let y = sy0; y <= sy1; y++)
+      for (let x = sx0; x <= sx1; x++) stains[(y - sy0) * SW + (x - sx0)] = paperStain(x, y);
 
   for (let py = py0; py < py1; py++) {
     let gy = (py + 0.5) / scale - 0.5;
@@ -364,7 +380,9 @@ export function rasterTerrain(
       }
       if (paper > 0) {
         // Stains (low frequency) + fibres (per pixel), in world space so it zooms with the map.
-        const stain = paperNoise(gx * 0.035, gy * 0.035) * 0.6 + paperNoise(gx * 0.12 + 50, gy * 0.12) * 0.4;
+        const s00 = (y0 - sy0) * SW + (x0 - sx0);
+        const s01 = (y1 - sy0) * SW + (x0 - sx0);
+        const stain = stains[s00] * w00 + stains[s00 + (x1 - x0)] * w10 + stains[s01] * w01 + stains[s01 + (x1 - x0)] * w11;
         const grain = hash2(px, py) - 0.5;
         const k = 1 + paper * (stain * 0.07 + grain * 0.06);
         r *= k;

@@ -11,7 +11,7 @@ import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
-import { blankWorld, generateTitle, type World } from './gen/world';
+import { generateTitle, placeholderWorld, type World } from './gen/world';
 import type { RenderBuild } from './render/build';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
@@ -65,7 +65,8 @@ const renderer = new Renderer(canvas, styleById(fromHash.style ?? store.get('fmg
 renderer.roadsJob = runRoadsJob;
 const initialParams: MapParams = fromHash.params ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
 // A cheap empty world stands in until the first real one arrives from the worker.
-const doc = new MapDoc(blankWorld(initialParams));
+// A cheap stand-in until the first world arrives from the worker.
+const doc = new MapDoc(placeholderWorld(initialParams));
 let lastGenMs = 0;
 let realmRolls = 0;
 
@@ -762,7 +763,7 @@ document.fonts?.ready.then(() => {
   renderer.relayout();
   renderer.rebuildPolitical();
 });
-Promise.all(['600 20px Cinzel', '20px "IM Fell English"', 'italic 20px "IM Fell English"'].map((f) => document.fonts?.load(f))).then(() =>
+Promise.all(['600 20px Cinzel', '700 20px Cinzel', '20px "IM Fell English"', 'italic 20px "IM Fell English"'].map((f) => document.fonts?.load(f))).then(() =>
   renderer.relayout(),
 );
 

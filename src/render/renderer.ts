@@ -216,7 +216,25 @@ export class Renderer {
     this.vectors = vectorPaths(build.vectors);
     this.symbols = build.symbols ? symbolsFromData(build.symbols) : null;
     this.features = build.features;
-    this.setRoads(build.roads, settlementKey(build.world));
+    const key = settlementKey(build.world);
+    if (build.roads) this.setRoads(build.roads, key);
+    else {
+      // The roads come with the build's second half; don't lay them again meanwhile.
+      this.roads = null;
+      this.roadsKey = key;
+    }
+    if (build.extras) {
+      build.extras
+        .then((x) => {
+          if (this.world !== build.world || this.style !== style) return;
+          this.symbols = x.symbols ? symbolsFromData(x.symbols) : null;
+          this.features = x.features;
+          if (settlementKey(build.world) === key) this.setRoads(x.roads, key);
+          else this.refreshRoads();
+          this.requestDraw();
+        })
+        .catch(() => {});
+    }
     this.rebuildPolitical();
     this.relayout();
   }
@@ -455,6 +473,14 @@ export class Renderer {
   }
 
   /** The map's content changed: redraw everything sharply on the next frame. */
+  /**
+   * The very first frame of a session leaves out the hand-drawn glyphs (the
+   * slowest part: thousands of sprites plus building their atlas), so the map
+   * shows at once; the full frame follows a moment later.
+   */
+  private firstPaint = true;
+  private quickFrame = false;
+
   requestDraw(): void {
     this.dirty = true;
     this.worldCache = null;
@@ -650,8 +676,15 @@ export class Renderer {
         zoomRatio: zoom / this.fitZoom(),
         bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
       };
-      if (this.layers.symbols) this.computeKeepOut(screen);
+      this.quickFrame = this.firstPaint;
+      if (this.layers.symbols && !this.quickFrame) this.computeKeepOut(screen);
       this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
+      this.quickFrame = false;
+      if (this.firstPaint) {
+        this.firstPaint = false;
+        // Let the browser show this frame, then draw the full one.
+        window.setTimeout(() => this.requestDraw(), 30);
+      }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const placed = this.drawOverlay(ctx, screen);
       this.placedFeatures = this.overlayFeatures.map((f) => ({
@@ -748,16 +781,17 @@ export class Renderer {
       ctx.stroke(vec.coast);
     }
 
-    if (L.seaDecor && this.features && style.symbols && !stale) this.drawSeaDecor(ctx, view, pxPerUnit);
+    const sparse = this.quickFrame; // first frame of the session: glyphs follow in the next one
+    if (L.seaDecor && this.features && style.symbols && !stale && !sparse) this.drawSeaDecor(ctx, view, pxPerUnit);
 
     // Each wood is one mass of canopy under its trees, with a soft shadow on its south-east edge.
     if (L.symbols && this.symbols && style.symbols && !stale) this.drawCanopy(ctx, vec.coast, minLine);
 
     // Hand-drawn relief and woods sit on top of rivers and coast (nearer peaks hide
     // what is behind them), under borders and labels.
-    if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, pxPerUnit);
+    if (L.symbols && this.symbols && !stale && !sparse) this.drawSymbols(ctx, view, pxPerUnit);
 
-    if (L.symbols && this.roads && style.symbols && !stale && pxPerUnit >= LOD_PX[0]) this.drawLandmarks(ctx, view, pxPerUnit);
+    if (L.symbols && this.roads && style.symbols && !stale && !sparse && pxPerUnit >= LOD_PX[0]) this.drawLandmarks(ctx, view, pxPerUnit);
 
     if (L.roads && this.roads && !stale) this.drawRoads(ctx, pxPerUnit);
 

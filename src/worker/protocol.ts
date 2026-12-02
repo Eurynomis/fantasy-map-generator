@@ -1,7 +1,7 @@
 import type { MapParams } from '../gen/params';
 import type { Roads } from '../gen/roads';
 import type { World } from '../gen/world';
-import type { RenderBuild } from '../render/build';
+import type { RenderBuild, RenderExtras } from '../render/build';
 import type { LandColoring } from '../render/style';
 
 interface Base {
@@ -25,6 +25,8 @@ export interface RoadsRequest {
 
 export type WorkerResponse =
   | { id: number; ok: true; build: RenderBuild }
+  /** The second message of a two-step build (see RenderBuild.extras). */
+  | { id: number; ok: true; extras: RenderExtras }
   | { id: number; ok: true; roads: Roads }
   | { id: number; ok: false; error: string };
 

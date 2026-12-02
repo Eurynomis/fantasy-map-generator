@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { blankWorld, generateWorld, rederiveWorld } from '../gen/world';
-import { buildRender, buildTransferables } from '../render/build';
+import { buildRenderBase, buildRenderExtras, buildTransferables, extrasTransferables } from '../render/build';
 import { styleById } from '../render/style';
 import { buildRoads } from '../gen/roads';
 import type { RoadsRequest, WorkerRequest, WorkerResponse } from './protocol';
@@ -21,9 +21,16 @@ self.onmessage = (e: MessageEvent<WorkerRequest | RoadsRequest>) => {
     }
     const world =
       req.op === 'generate' ? generateWorld(req.params) : req.op === 'blank' ? blankWorld(req.params) : req.op === 'rederive' ? rederiveWorld(req.world) : req.world;
-    const build = buildRender(world, styleById(req.styleId), req.mode);
+    // Two steps: the ground first (the page shows the map), then what goes on top of it.
+    const style = styleById(req.styleId);
+    const build = buildRenderBase(world, style, req.mode);
     const res: WorkerResponse = { id: req.id, ok: true, build };
-    (self as unknown as DedicatedWorkerGlobalScope).postMessage(res, buildTransferables(build));
+    // (The world itself is copied, not transferred: the second step still needs it.)
+    const scope = self as unknown as DedicatedWorkerGlobalScope;
+    scope.postMessage(res, buildTransferables(build));
+    const extras = buildRenderExtras(world, style);
+    const more: WorkerResponse = { id: req.id, ok: true, extras };
+    scope.postMessage(more, extrasTransferables(extras));
   } catch (err) {
     const res: WorkerResponse = { id: req.id, ok: false, error: err instanceof Error ? err.message : String(err) };
     (self as unknown as DedicatedWorkerGlobalScope).postMessage(res);

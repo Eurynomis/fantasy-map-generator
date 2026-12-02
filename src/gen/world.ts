@@ -65,6 +65,17 @@ export function blankWorld(params: MapParams): World {
   };
 }
 
+/**
+ * A stand-in until the first real world arrives from the worker: it carries
+ * the real settings (so the panel and the URL show them) but only an 8×8 empty
+ * sea behind them, so making it costs nothing. Building a full-size blank world
+ * here ran climate and hydrology on the page and held up the first map by
+ * most of a second on a slow phone.
+ */
+export function placeholderWorld(params: MapParams): World {
+  return { ...blankWorld({ ...params, width: 8, height: 8 }), params: { ...params } };
+}
+
 /** Climate → hydrology → biomes, all from the heightmap and the user's overrides. */
 export function deriveNatural(
   params: MapParams,

@@ -259,7 +259,8 @@ export function drawSettlements(
   opts: { icons: boolean; labels: boolean; avoid: Box[]; highlight?: number },
 ): PlacedSettlement[] {
   const placed: PlacedSettlement[] = [];
-  const items: { s: Settlement; sx: number; sy: number; r: number; iconBox: Box; draw: () => void }[] = [];
+  // iconBox: everything drawn (picture, jetty, anchor); picBox: the picture alone, which the name sits beside.
+  const items: { s: Settlement; sx: number; sy: number; r: number; iconBox: Box; picBox: Box; draw: () => void }[] = [];
   const list = [...world.political.settlements].sort(
     (a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.population - a.population,
   );
@@ -279,6 +280,7 @@ export function drawSettlements(
     if (sx < -150 || sy < -100 || sx > view.width + 150 || sy > view.height + 100) continue;
     let r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
     let iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
+    let picBox = iconBox;
     let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
     if (sym) {
       // A picture from the sprite atlas: castle, walled town or a few houses (plus a jetty and anchor for ports).
@@ -291,6 +293,7 @@ export function drawSettlements(
       const w = g.w * unit;
       const h = g.h * unit;
       iconBox = { x0: x0 + w * 0.04, y0: y0 + h * 0.04, x1: x0 + w * 0.96, y1: y0 + h * 0.97 };
+      picBox = iconBox;
       r = Math.max(w, h) * 0.42;
       const anc = GLYPHS[GLYPH_IDS.anchor[0]];
       const au = unit * (s.kind === 'village' ? 0.75 : s.kind === 'town' ? 0.62 : 0.5);
@@ -349,7 +352,7 @@ export function drawSettlements(
     }
     // A village never stands on another place's picture (or the title, compass and scale).
     if (s.kind === 'village' && [...opts.avoid, ...items.map((i) => i.iconBox)].some((b) => overlaps(b, iconBox))) continue;
-    items.push({ s, sx, sy, r, iconBox, draw });
+    items.push({ s, sx, sy, r, iconBox, picBox, draw });
   }
 
   // Names go beside the pictures, clear of every picture and every name placed before.
@@ -364,7 +367,8 @@ export function drawSettlements(
       const font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
       ctx.font = font;
       const tw = ctx.measureText(s.name).width;
-      const box = labelSpot(it.iconBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
+      // Beside the picture itself (not beyond its jetty), still clear of the jetty and anchor.
+      const box = labelSpot(it.picBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
       if (box) {
         labels.set(s.id, { box, font });
         boxes.push(box);

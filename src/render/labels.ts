@@ -186,10 +186,11 @@ export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, tow
 
 /**
  * Settlement pictures and names in screen space with greedy collision
- * avoidance: capitals first, then towns, then villages. A label sits beside
- * its picture (right, left, above, below) or is left out; a village whose
- * name has no room is left out entirely while zoomed out. Villages only show
- * once zoomed in.
+ * avoidance. All pictures are laid out first (capitals, towns, then villages
+ * that don't touch one already placed), then the names, in the same order:
+ * each sits beside its picture (right, left, above, below), clear of every
+ * picture and earlier name, or is left out; a village whose name has no room
+ * is left out entirely while zoomed out. Villages only show once zoomed in.
  */
 export function drawSettlements(
   ctx: CanvasRenderingContext2D,
@@ -199,7 +200,7 @@ export function drawSettlements(
   opts: { icons: boolean; labels: boolean; avoid: Box[]; highlight?: number },
 ): PlacedSettlement[] {
   const placed: PlacedSettlement[] = [];
-  const boxes: Box[] = [...opts.avoid];
+  const items: { s: Settlement; sx: number; sy: number; r: number; iconBox: Box; draw: () => void }[] = [];
   const list = [...world.political.settlements].sort(
     (a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || b.population - a.population,
   );
@@ -284,39 +285,53 @@ export function drawSettlements(
         }
       };
     }
-    // A village never stands on another place's picture or name.
-    if (s.kind === 'village' && boxes.some((b) => overlaps(b, iconBox))) continue;
-    const ps: PlacedSettlement = { id: s.id, sx, sy, r };
-    let label: Box | null = null;
-    let font = '';
-    if (opts.labels) {
+    // A village never stands on another place's picture (or the title, compass and scale).
+    if (s.kind === 'village' && [...opts.avoid, ...items.map((i) => i.iconBox)].some((b) => overlaps(b, iconBox))) continue;
+    items.push({ s, sx, sy, r, iconBox, draw });
+  }
+
+  // Names go beside the pictures, clear of every picture and every name placed before.
+  const boxes: Box[] = [...opts.avoid, ...(opts.icons ? items.map((i) => i.iconBox) : [])];
+  const labels = new Map<number, { box: Box; font: string }>();
+  const hidden = new Set<number>();
+  if (opts.labels) {
+    for (const it of items) {
+      const s = it.s;
       const size = LABEL_SIZE[s.kind] * u;
       const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
-      font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
+      const font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
       ctx.font = font;
       const tw = ctx.measureText(s.name).width;
-      label = labelSpot(iconBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
-      // Zoomed out, a village with no room for its name is left out altogether.
-      if (!label && s.kind === 'village' && view.zoomRatio < 3) continue;
+      const box = labelSpot(it.iconBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
+      if (box) {
+        labels.set(s.id, { box, font });
+        boxes.push(box);
+      } else if (s.kind === 'village' && view.zoomRatio < 3) {
+        // Zoomed out, a village with no room for its name is left out altogether.
+        hidden.add(s.id);
+      }
     }
-    if (opts.icons) {
-      draw();
-      boxes.push(iconBox);
-    }
-    if (label) {
-      ctx.font = font;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const ly = (label.y0 + label.y1) / 2;
-      ctx.strokeStyle = style.labels.halo;
-      ctx.lineWidth = 3 * u;
-      ctx.strokeText(s.name, label.x0 + 2 * u, ly);
-      ctx.fillStyle = style.labels.color;
-      ctx.fillText(s.name, label.x0 + 2 * u, ly);
-      boxes.push(label);
-      ps.label = label;
-    }
+  }
+  for (const it of items) {
+    if (hidden.has(it.s.id)) continue;
+    if (opts.icons) it.draw();
+    const ps: PlacedSettlement = { id: it.s.id, sx: it.sx, sy: it.sy, r: it.r };
+    const l = labels.get(it.s.id);
+    if (l) ps.label = l.box;
     placed.push(ps);
+  }
+  for (const it of items) {
+    const l = labels.get(it.s.id);
+    if (!l || hidden.has(it.s.id)) continue;
+    ctx.font = l.font;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    const ly = (l.box.y0 + l.box.y1) / 2;
+    ctx.strokeStyle = style.labels.halo;
+    ctx.lineWidth = 3 * u;
+    ctx.strokeText(it.s.name, l.box.x0 + 2 * u, ly);
+    ctx.fillStyle = style.labels.color;
+    ctx.fillText(it.s.name, l.box.x0 + 2 * u, ly);
   }
   ctx.restore();
   return placed;

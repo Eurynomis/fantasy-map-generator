@@ -65,7 +65,7 @@ The inspector that opens on click lets you:
 
 Every action is a single undo step. **Re-roll realms** keeps your terrain and regenerates the kingdoms and settlements on it, which is handy after drawing a world on a blank map.
 
-The current seed and settings are kept in the URL hash, so you can bookmark or share a map link.
+The current seed, settings and map style are kept in the URL hash (e.g. `#seed=ember-vale-5894&size=medium&…&style=vivid`), so you can bookmark or share a map link and it opens in the same style.
 
 ## Saving and exporting (panel → *Project & export*)
 
@@ -96,7 +96,7 @@ Derived layers (climate, rivers, biomes, borders, roads, region names) are recom
 ## Touch screens
 
 The main tools respond to touch (one-finger pan, pinch zoom, tools via the toolbar, inspector, undo/redo). It was **not** designed for phones yet, and some things don't work well. Known gaps found in an audit with emulated touch, none fixed yet:
-- On a phone, the side panel opens covering ~77 % of the screen, and the toolbar is squeezed to half width.
+- On a phone the side panel starts folded away on the first visit (the map comes first; after that it opens the way you left it). When opened it covers ~77 % of the screen, and the toolbar is squeezed to half width.
 - The **Add settlement** tool does nothing when tapped (placement relies on a mouse hover position).
 - Starting a pinch with a brush tool selected paints one stray dab, and a one-finger drag paints instead of panning (pan with two fingers).
 - Settlement touch targets are 19–22 px, so dragging a town or capital with a finger often misses it.
@@ -197,7 +197,7 @@ Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebui
 - The used cell links are traced into polylines and smoothed (Chaikin). Major roads are drawn dashed, minor roads dotted and only once zoomed in. Each river crossing gets a bridge: stone arches where the river carries at least four times the river threshold, a plank deck with rails over smaller streams.
 - *Ferries*: landmasses that have towns are linked across their narrowest straits (at most 8 cells of open water, measured by a breadth-first search over the water from each shore), shortest first, without redundant crossings. Each landing gets a road to the nearest road or town on its side; the crossing is drawn dotted with a small boat half way. Roads are laid again (off the page) when settlements are added, moved, deleted or change rank; the old network stays visible until the new one arrives. A Huge map takes about 0.2 s.
 
-**Settlement pictures.** Capitals are castles (four designs: a keep with two to four round towers, pennants, a curtain wall with its gate) ringed by houses inside and outside the walls, the biggest picture on the map. Towns are crowds of houses behind a wall with corner towers, or round a tower and a church (four designs). Villages are two to four gabled or long houses at odd angles (five designs). Roofs alternate red and brown and walls grey and cream; Vintage draws them in brown ink and sepia, Vivid in black ink. Each place gets its design from a hash of the seed and its id, so neighbours rarely match. Pictures grow with the zoom (about ∝ zoom^0.68: a capital is ~25 px wide at the overview and ~85 px at 6×); villages appear from 1.7×. A port gets a wooden jetty running from the picture towards the nearest water, with an anchor at its end. Each name sits beside its picture (right, left, above, then below) and never on a building or another name; zoomed out, a village with no room for its name is left out, and a village never stands on another place's picture. Woods and mountains keep a clearing a quarter wider than each picture.
+**Settlement pictures.** Capitals are castles (four designs: a keep with two to four round towers, pennants, a curtain wall with its gate) ringed by houses inside and outside the walls, the biggest picture on the map. Towns are crowds of houses behind a wall with corner towers, or round a tower and a church (four designs). Villages are two to four gabled or long houses at odd angles (five designs). Roofs alternate red and brown and walls grey and cream; Vintage draws them in brown ink and sepia, Vivid in black ink. Each place gets its design from a hash of the seed and its id, so neighbours rarely match. Pictures grow with the zoom (about ∝ zoom^0.68: a capital is ~25 px wide at the overview and ~85 px at 6×); villages appear from 1.7×. A port gets a wooden jetty running from the picture towards the nearest water, with an anchor at its end. All pictures are laid out first, then the names: each sits beside its picture (right, left, above, then below) and never on any picture or another name; zoomed out, a village with no room for its name is left out, and a village never stands on another place's picture. Woods and mountains keep a clearing a quarter wider than each picture.
 
 **Landmarks** (`gen/landmarks.ts`). Windmills on open plains near villages and towns, churches just outside towns, lone watchtowers on hills and ruins in empty country (at least ten cells from any settlement). They are placed from the seed in the same worker job as the roads, since both follow the settlements, keep a cell clear of roads and four cells from each other, and are drawn once zoomed in a little, never on any name.
 

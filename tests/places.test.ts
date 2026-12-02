@@ -9,7 +9,8 @@ import { B } from '../src/gen/biomes';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
 import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
-import { labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
+import { drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
+import { VINTAGE } from '../src/render/style';
 
 const params: MapParams = {
   seed: 'places-test',
@@ -333,5 +334,40 @@ describe('bridges and ferries', () => {
         }
         expect(found).toBe(true);
       }
+  });
+});
+
+describe('names and pictures together', () => {
+  /** A canvas stand-in: text is 6.5 px per letter, drawing does nothing. */
+  const fakeCtx = () =>
+    new Proxy({} as Record<string, unknown>, {
+      get: (t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 6.5 }) : k in t ? t[k as string] : () => undefined),
+      set: (t, k, v) => ((t[k as string] = v), true),
+    }) as unknown as CanvasRenderingContext2D;
+
+  it('never sets a name on another place or another name, at any zoom', () => {
+    // Stand-ins for the browser's canvas, so the picture layout runs as on the page.
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.Path2D ??= function () {
+      return new Proxy({}, { get: () => () => undefined });
+    };
+    g.document ??= { createElement: () => ({ width: 1, height: 1, getContext: () => fakeCtx() }) };
+    const style = VINTAGE;
+    const ov = (a: Box, b: Box) => a.x0 < b.x1 - 0.5 && a.x1 > b.x0 + 0.5 && a.y0 < b.y1 - 0.5 && a.y1 > b.y0 + 0.5;
+    for (const zoom of [1, 2.5, 6]) {
+      const scale = 1.6 * zoom;
+      const view = { scale, ox: 0, oy: 0, width: W * scale, height: params.height * scale, ui: 1, zoomRatio: zoom };
+      const placed = drawSettlements(fakeCtx(), world, style, view, { icons: true, labels: true, avoid: [] });
+      expect(placed.length).toBeGreaterThan(10);
+      for (const a of placed) {
+        if (!a.label) continue;
+        for (const b of placed) {
+          if (b === a) continue;
+          // The middle of each picture (r is the picture's half-size).
+          expect(ov(a.label, { x0: b.sx - b.r * 0.7, y0: b.sy - b.r * 0.55, x1: b.sx + b.r * 0.7, y1: b.sy + b.r * 0.55 })).toBe(false);
+          if (b.label) expect(ov(a.label, b.label)).toBe(false);
+        }
+      }
+    }
   });
 });

@@ -23,6 +23,7 @@ import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from 
 import { attachCamera } from './ui/camera';
 import { Inspector } from './ui/inspector';
 import { Tools } from './ui/tools';
+import { initialPanelOpen, readHash, writeHash } from './ui/url';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -59,9 +60,10 @@ const store = {
   },
 };
 
-const renderer = new Renderer(canvas, styleById(store.get('fmg.style') ?? 'vintage'));
+const fromHash = readHash(location.hash);
+const renderer = new Renderer(canvas, styleById(fromHash.style ?? store.get('fmg.style') ?? 'vintage'));
 renderer.roadsJob = runRoadsJob;
-const initialParams: MapParams = readParamsFromHash() ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
+const initialParams: MapParams = fromHash.params ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
 // A cheap empty world stands in until the first real one arrives from the worker.
 const doc = new MapDoc(blankWorld(initialParams));
 let lastGenMs = 0;
@@ -310,6 +312,8 @@ for (const s of STYLES) {
     if (renderer.style.id === s.id) return;
     markStyleButtons(s.id);
     store.set('fmg.style', s.id);
+    renderer.style = s;
+    writeParamsToHash(doc.world.params);
     busy('Repainting…', async () => {
       const b = await renderInWorker(doc.world, s);
       if (doc.world === b.world) renderer.adopt(b, s);
@@ -325,6 +329,7 @@ function adoptStyle(style: MapStyle): void {
   renderer.style = style;
   markStyleButtons(style.id);
   store.set('fmg.style', style.id);
+  writeParamsToHash(doc.world.params);
 }
 
 function setTitle(v: string): void {
@@ -623,14 +628,15 @@ $('btn-discard').addEventListener('click', () => {
 
 // ---------- panel ----------
 const panelBtn = $('btn-panel');
-function setPanel(open: boolean): void {
+function setPanel(open: boolean, remember = true): void {
   app.classList.toggle('panel-collapsed', !open);
   panelBtn.setAttribute('aria-expanded', String(open));
   panelBtn.title = open ? 'Hide panel' : 'Show panel';
-  store.set('fmg.panel', open ? '1' : '0');
+  if (remember) store.set('fmg.panel', open ? '1' : '0');
 }
 panelBtn.addEventListener('click', () => setPanel(app.classList.contains('panel-collapsed')));
-if (store.get('fmg.panel') === '0') setPanel(false);
+// First visit on a phone: the map first, the panel folded away (a choice made before wins).
+if (!initialPanelOpen(store.get('fmg.panel'), window.innerWidth)) setPanel(false, false);
 
 // ---------- keyboard ----------
 window.addEventListener('keydown', (e) => {
@@ -698,47 +704,22 @@ attachCamera(renderer, {
   },
 });
 
-// ---------- URL hash (shareable params) ----------
+// ---------- URL hash (shareable params and style) ----------
 function writeParamsToHash(p: MapParams): void {
-  const preset = SIZE_PRESETS.find((s) => s.width === p.width && s.height === p.height)?.id ?? 'medium';
-  const q = new URLSearchParams({
-    seed: p.seed,
-    size: preset,
-    water: String(Math.round(p.waterRatio * 100)),
-    continents: String(p.continents),
-    rivers: String(p.riverDensity),
-    kingdoms: String(p.kingdoms),
-    settlements: String(p.settlementDensity),
-    ...(p.autoLakes === false ? { lakes: '0' } : {}),
-  });
-  history.replaceState(null, '', `#${q}`);
-}
-
-function readParamsFromHash(): MapParams | null {
-  if (!location.hash) return null;
-  const q = new URLSearchParams(location.hash.slice(1));
-  const seed = q.get('seed');
-  if (!seed) return null;
-  const preset = SIZE_PRESETS.find((s) => s.id === q.get('size')) ?? SIZE_PRESETS[1];
-  const num = (k: string, d: number, lo: number, hi: number) => {
-    const v = Number(q.get(k));
-    return Number.isFinite(v) && q.has(k) ? Math.min(hi, Math.max(lo, v)) : d;
-  };
-  return {
-    seed,
-    width: preset.width,
-    height: preset.height,
-    waterRatio: num('water', DEFAULT_PARAMS.waterRatio * 100, 30, 85) / 100,
-    continents: Math.round(num('continents', DEFAULT_PARAMS.continents, 1, 8)),
-    riverDensity: num('rivers', DEFAULT_PARAMS.riverDensity, 0.3, 3),
-    kingdoms: Math.round(num('kingdoms', DEFAULT_PARAMS.kingdoms, 1, 16)),
-    settlementDensity: num('settlements', DEFAULT_PARAMS.settlementDensity, 0.2, 2.5),
-    autoLakes: q.get('lakes') !== '0',
-  };
+  history.replaceState(null, '', `#${writeHash(p, renderer.style.id)}`);
 }
 
 // ---------- boot ----------
-new ResizeObserver(() => renderer.resize()).observe(canvas);
+// Fit the map clear of the status bar in the bottom corner (it can wrap to two lines on a phone).
+const statusBar = $('status');
+const updateFitInset = () => {
+  renderer.fitInset = statusBar.offsetHeight + 14;
+};
+updateFitInset();
+new ResizeObserver(() => {
+  updateFitInset();
+  renderer.resize();
+}).observe(canvas);
 renderer.resize();
 busy('Shaping the world…', async () => {
   const t0 = performance.now();

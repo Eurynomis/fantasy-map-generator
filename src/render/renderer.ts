@@ -427,10 +427,13 @@ export class Renderer {
   }
 
   /** Zoom level at which the whole map fits the view with a margin. */
+  /** Pixels kept clear above and below the map when it is fitted (the status bar sits at the bottom). */
+  fitInset = 0;
+
   fitZoom(): number {
     if (!this.world) return 1;
     const { width: W, height: H } = this.world.params;
-    return Math.min(this.cssW / (W + 8), this.cssH / (H + 8)) * 0.96;
+    return Math.min(this.cssW / (W + 8), Math.max(40, this.cssH - 2 * this.fitInset) / (H + 8)) * 0.96;
   }
 
   fit(): void {

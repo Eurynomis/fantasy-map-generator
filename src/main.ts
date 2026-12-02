@@ -23,7 +23,7 @@ import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from 
 import { attachCamera } from './ui/camera';
 import { Inspector } from './ui/inspector';
 import { Tools } from './ui/tools';
-import { initialPanelOpen, readHash, writeHash } from './ui/url';
+import { hashChanges, initialPanelOpen, readHash, writeHash } from './ui/url';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -308,22 +308,34 @@ for (const s of STYLES) {
   b.textContent = s.name;
   b.setAttribute('role', 'radio');
   b.setAttribute('aria-checked', String(renderer.style.id === s.id));
-  b.addEventListener('click', () => {
-    if (renderer.style.id === s.id) return;
-    markStyleButtons(s.id);
-    store.set('fmg.style', s.id);
-    renderer.style = s;
-    writeParamsToHash(doc.world.params);
-    busy('Repainting…', async () => {
-      const b = await renderInWorker(doc.world, s);
-      if (doc.world === b.world) renderer.adopt(b, s);
-      else renderer.setStyle(s);
-      renderKingdomList();
-    });
-  });
+  b.addEventListener('click', () => switchStyle(s));
   styleSwitch.append(b);
   styleButtons.set(s.id, b);
 }
+/** Switch style and repaint the current map in it. */
+function switchStyle(s: MapStyle): void {
+  if (renderer.style.id === s.id) return;
+  markStyleButtons(s.id);
+  store.set('fmg.style', s.id);
+  renderer.style = s;
+  writeParamsToHash(doc.world.params);
+  busy('Repainting…', async () => {
+    const b = await renderInWorker(doc.world, s);
+    if (doc.world === b.world) renderer.adopt(b, s);
+    else renderer.setStyle(s);
+    renderKingdomList();
+  });
+}
+
+// The address bar edited by hand (style=, seed=, size=…): follow it without a reload.
+window.addEventListener('hashchange', () => {
+  const ask = hashChanges({ params: doc.world.params, style: renderer.style.id }, location.hash);
+  if (ask.params) {
+    if (ask.style) adoptStyle(styleById(ask.style));
+    regenerate(ask.params, 'Map from link');
+  } else if (ask.style) switchStyle(styleById(ask.style));
+});
+
 /** Switch style without repainting (the caller is about to load a world, which repaints). */
 function adoptStyle(style: MapStyle): void {
   renderer.style = style;

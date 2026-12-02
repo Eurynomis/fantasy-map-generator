@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { LABEL_SIZE } from '../src/render/labels';
-import { initialPanelOpen, readHash, writeHash } from '../src/ui/url';
+import { hashChanges, initialPanelOpen, readHash, writeHash } from '../src/ui/url';
 
 const params = { ...DEFAULT_PARAMS, seed: 'ember-vale-5894', autoLakes: true };
 
@@ -41,5 +41,26 @@ describe('village names', () => {
   it('are a little larger than before (10.5 px) but smaller than towns', () => {
     expect(LABEL_SIZE.village).toBeGreaterThanOrEqual(11.5);
     expect(LABEL_SIZE.village).toBeLessThan(LABEL_SIZE.town);
+  });
+});
+
+describe('editing the URL while the map is open', () => {
+  const now = { params, style: 'vintage' };
+
+  it('switches the style when only style= changed', () => {
+    expect(hashChanges(now, '#' + writeHash(params, 'vivid'))).toEqual({ style: 'vivid' });
+  });
+
+  it('makes a new map when the seed or a setting changed', () => {
+    const next = { ...params, seed: 'winter-crown-1228' };
+    expect(hashChanges(now, '#' + writeHash(next, 'vintage'))).toEqual({ params: next });
+    const both = hashChanges(now, '#' + writeHash({ ...params, kingdoms: 9 }, 'vivid'));
+    expect(both.style).toBe('vivid');
+    expect(both.params?.kingdoms).toBe(9);
+  });
+
+  it('does nothing when the hash matches the map (our own updates)', () => {
+    expect(hashChanges(now, '#' + writeHash(params, 'vintage'))).toEqual({});
+    expect(hashChanges(now, '#style=neon')).toEqual({});
   });
 });

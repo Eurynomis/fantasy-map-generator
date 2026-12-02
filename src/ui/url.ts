@@ -61,3 +61,15 @@ export function initialPanelOpen(stored: string | null, viewportWidth: number, v
   if (stored === '0') return false;
   return Math.min(viewportWidth, viewportHeight) > NARROW;
 }
+
+/**
+ * What a hash edited by hand asks for, compared with the map on screen: a
+ * different style, a new map (different seed or settings), both, or nothing.
+ */
+export function hashChanges(current: { params: MapParams; style: string }, hash: string): { style?: string; params?: MapParams } {
+  const next = readHash(hash);
+  const out: { style?: string; params?: MapParams } = {};
+  if (next.style && next.style !== current.style) out.style = next.style;
+  if (next.params && writeHash(next.params, '') !== writeHash(current.params, '')) out.params = next.params;
+  return out;
+}

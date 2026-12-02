@@ -10,6 +10,7 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
+import { drawAreaTexts, drawGrid, drawLegend, drawPins, legendLayout, type PlacedNote } from './notes';
 import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
 import { containZoom, fitCamera, type FitInsets } from './fit';
 import { LANDMARK_SCALE } from './scale';
@@ -42,6 +43,8 @@ export interface LayerVisibility {
   seaDecor: boolean;
   decorations: boolean;
   title: boolean;
+  /** The worldbuilder's pins, area names, grid and legend. */
+  notes: boolean;
 }
 
 export const DEFAULT_LAYERS: LayerVisibility = {
@@ -58,6 +61,7 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   seaDecor: true,
   decorations: true,
   title: true,
+  notes: true,
 };
 
 /** Keeps exports inside what browsers can allocate (and well under desktop limits). */
@@ -96,6 +100,11 @@ export class Renderer {
   placed: PlacedSettlement[] = [];
   /** Where feature names were drawn last frame, in CSS pixels (for hit-testing). */
   placedFeatures: PlacedFeature[] = [];
+  /** Where pins and area names were drawn last frame, in CSS pixels (for hit-testing). */
+  placedNotes: PlacedNote[] = [];
+  /** Pin or area name to highlight (selection). */
+  highlightNote: { kind: 'pin' | 'text'; id: number } | null = null;
+  private overlayNotes: PlacedNote[] = [];
   /** Named regions (ranges, woods, seas…) and sea decorations. */
   features: FeatureData | null = null;
   /** Computes roads off the page (set by the app); roads are recomputed here otherwise. */
@@ -697,6 +706,7 @@ export class Renderer {
         id: f.id,
         boxes: f.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })),
       }));
+      this.placedNotes = this.overlayNotes.map((n) => ({ ...n, boxes: n.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })) }));
       // Store hit-test data in CSS pixels.
       this.placed = placed.map((p) => ({
         ...p,
@@ -812,6 +822,8 @@ export class Renderer {
       ctx.restore();
     }
 
+    if (L.notes && !stale) drawGrid(ctx, world.notes, style, pxPerUnit, view, W, H);
+
     if (this.decor && (L.decorations || L.title)) {
       drawDecorations(ctx, world, style, this.decor, {
         compass: L.decorations,
@@ -820,6 +832,7 @@ export class Renderer {
         title: L.title,
       });
     }
+
   }
 
   /**
@@ -1222,14 +1235,40 @@ export class Renderer {
         avoid.push(toScreen(d.scale.x - d.scale.h * 0.35, d.scale.y, d.scale.len + d.scale.h * 0.7, d.scale.h));
       }
     }
-    if (this.previewing) return [];
+    // The legend is drawn last, over everything; names keep clear of it.
+    const legend = L.notes && this.decor ? legendLayout(world, this.decor, !!this.roads) : null;
+    if (legend) avoid.push({ x0: legend.rect.x * view.scale + view.ox, y0: legend.rect.y * view.scale + view.oy, x1: (legend.rect.x + legend.rect.w) * view.scale + view.ox, y1: (legend.rect.y + legend.rect.h) * view.scale + view.oy });
+    const drawLegendOnTop = () => {
+      if (!legend) return;
+      ctx.save();
+      ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
+      drawLegend(ctx, this.style, legend, view.scale);
+      ctx.restore();
+    };
+    this.overlayNotes = [];
+    if (this.previewing) {
+      drawLegendOnTop();
+      return [];
+    }
+    // The worldbuilder's own names and pins come first; everything else makes way for them.
+    if (L.notes && world.notes) {
+      const hl = this.highlightNote;
+      const texts = drawAreaTexts(ctx, world.notes, this.style, view, hl?.kind === 'text' ? hl.id : -1);
+      for (const t of texts) avoid.push(...t.boxes);
+      const pins = drawPins(ctx, world.notes, this.style, view, avoid, hl?.kind === 'pin' ? hl.id : -1);
+      for (const p of pins) avoid.push(...p.boxes);
+      this.overlayNotes = [...texts, ...pins];
+    }
     const pictures = L.settlements ? pictureBoxes(world, view) : [];
     // Realm names keep clear of the pictures and of the title, compass and scale bar too.
     const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, [...pictures, ...avoid]) : [];
     avoid.push(...realmBoxes);
     this.overlayNameBoxes = [...realmBoxes];
     this.overlayFeatures = [];
-    if (!L.settlements && !L.labels && !L.places) return [];
+    if (!L.settlements && !L.labels && !L.places) {
+      drawLegendOnTop();
+      return [];
+    }
     const placed =
       L.settlements || L.labels
         ? drawSettlements(ctx, world, this.style, view, {
@@ -1249,6 +1288,7 @@ export class Renderer {
       this.overlayFeatures = drawFeatureLabels(ctx, world, this.features, this.style, view, taken);
       for (const f of this.overlayFeatures) this.overlayNameBoxes.push(...f.boxes);
     }
+    drawLegendOnTop();
     return placed;
   }
 }

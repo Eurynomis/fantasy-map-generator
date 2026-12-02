@@ -118,6 +118,25 @@
             <button id="btn-height" class="btn btn-wide">Download 16-bit heightmap</button>
           </section>
 
+          <section class="group" data-group="notes">
+            <h2>Map notes</h2>
+            <label class="field" title="A grid over the map for travel and wargames; its size is the width of one square, or of one hex across its flat sides">
+              <span class="field-label">Grid</span>
+              <span class="row-fields">
+                <select id="in-grid">
+                  <option value="none">None</option>
+                  <option value="square">Squares</option>
+                  <option value="hex">Hexes</option>
+                </select>
+                <input id="in-grid-km" type="number" min="10" max="1000" step="10" aria-label="Grid size in km" /> <span class="unit">km</span>
+              </span>
+            </label>
+            <label class="check" title="A key to the symbols on the map, in a free corner; it is part of the map and goes into the PNG">
+              <input id="in-legend" type="checkbox" /> Legend
+            </label>
+            <p class="note">Pins (P), area names (T) and the ruler (U) are in the toolbar.</p>
+          </section>
+
           <section class="group" data-group="layers">
             <h2>Layers</h2>
             <div class="checks" id="layer-checks"></div>

@@ -3,6 +3,7 @@ import { classifyBiomes, NO_OVERRIDE } from './biomes';
 import { computeClimate, type Climate } from './climate';
 import { generateHeightmap } from './heightmap';
 import { computeHydrology, LAND, type Hydrology } from './hydrology';
+import type { Notes } from './notes';
 import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
@@ -33,6 +34,8 @@ export interface World {
   political: Political;
   /** Names the user gave to mountain ranges, woods, seas… (see gen/features.ts). */
   featureNames?: FeatureName[];
+  /** Pins, area names, grid and legend (see gen/notes.ts). */
+  notes?: Notes;
 }
 
 /** Everything except the political layer. */
@@ -97,7 +100,7 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
-  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames };
+  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes };
 }
 
 /** Recompute territory for the current terrain. */

@@ -3,6 +3,7 @@ import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
 import type { MapParams } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
+import { emptyNotes, GRID_KM, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { deriveNatural, retarget, type World } from '../gen/world';
 import { decodeFloat32, decodeUint8, encodeFloat32, encodeUint8 } from './codec';
 
@@ -29,6 +30,8 @@ export interface ProjectFile {
   kingdoms: Kingdom[];
   /** Names the user gave to mountain ranges, woods, seas… (optional). */
   featureNames?: FeatureName[];
+  /** Pins, area names, grid and legend (optional; older files have none). */
+  notes?: Notes;
 }
 
 export class ProjectError extends Error {
@@ -59,6 +62,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     settlements: world.political.settlements.map((s) => ({ ...s })),
     kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
     ...(world.featureNames?.length ? { featureNames: world.featureNames.map((n) => ({ ...n })) } : {}),
+    ...(world.notes ? { notes: JSON.parse(JSON.stringify(world.notes)) as Notes } : {}),
   };
 }
 
@@ -98,7 +102,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, title, political, featureNames: readFeatureNames(o.featureNames, params) },
+    world: { ...natural, title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
@@ -208,6 +212,39 @@ function readFeatureNames(v: unknown, params: MapParams): FeatureName[] {
     out.push({ kind, x, y, name: n.name.trim().slice(0, 80) });
   }
   return out;
+}
+
+/** Pins, area names, grid and legend: anything malformed is skipped, never fatal. */
+function readNotes(v: unknown, params: MapParams): Notes | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as Obj;
+  const n = emptyNotes();
+  const inMap = (x: unknown, y: unknown) => typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= params.width && y <= params.height;
+  const str = (s: unknown, max: number) => (typeof s === 'string' ? s.slice(0, max) : '');
+  const ids = new Set<number>();
+  for (const e of Array.isArray(o.pins) ? o.pins.slice(0, 5000) : []) {
+    const p = e as Obj;
+    if (!p || !PIN_KINDS.includes(p.kind as PinKind) || !inMap(p.x, p.y) || !Number.isInteger(p.id) || ids.has(p.id as number)) continue;
+    ids.add(p.id as number);
+    n.pins.push({ id: p.id as number, kind: p.kind as PinKind, x: p.x as number, y: p.y as number, name: str(p.name, 120) || PIN_TITLES[p.kind as PinKind], note: str(p.note, 4000) });
+  }
+  ids.clear();
+  for (const e of Array.isArray(o.texts) ? o.texts.slice(0, 2000) : []) {
+    const t = e as Obj;
+    if (!t || !Number.isInteger(t.id) || ids.has(t.id as number) || typeof t.text !== 'string' || !t.text.trim() || !Array.isArray(t.pts)) continue;
+    const pts = (t.pts as unknown[]).filter((q): q is [number, number] => Array.isArray(q) && inMap(q[0], q[1])).slice(0, 500).map((q) => [q[0], q[1]] as [number, number]);
+    if (pts.length < 2) continue;
+    const size = typeof t.size === 'number' && Number.isFinite(t.size) ? Math.min(60, Math.max(1, t.size)) : 6;
+    ids.add(t.id as number);
+    n.texts.push({ id: t.id as number, text: t.text.trim().slice(0, 120), pts, size });
+  }
+  const g = o.grid as Obj | undefined;
+  if (g && typeof g === 'object') {
+    if (g.type === 'square' || g.type === 'hex' || g.type === 'none') n.grid.type = g.type;
+    if (typeof g.km === 'number' && Number.isFinite(g.km)) n.grid.km = Math.min(GRID_KM.max, Math.max(GRID_KM.min, g.km));
+  }
+  n.legend = o.legend === true;
+  return n;
 }
 
 /** Every kingdom needs a capital settlement; every capital belongs to exactly one kingdom. */

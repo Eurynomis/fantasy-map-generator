@@ -9,8 +9,9 @@ import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
+import { addPin, addText, findPin, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
-export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
+export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city' | 'pin' | 'text' | 'measure';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -28,6 +29,8 @@ export interface ToolHost {
   inspectKingdom(id: number, sx: number, sy: number): void;
   inspectTitle(sx: number, sy: number): void;
   inspectFeature(id: number, sx: number, sy: number): void;
+  inspectPin(id: number, sx: number, sy: number): void;
+  inspectText(id: number, sx: number, sy: number): void;
   closeInspector(): void;
 }
 
@@ -46,10 +49,13 @@ const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
   { id: 'lake', key: 'K', label: 'Lake — click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
   { id: 'biome', key: 'B', label: 'Paint biome', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
   { id: 'city', key: 'C', label: 'Add settlement', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
+  { id: 'pin', key: 'P', label: 'Pin — mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
+  { id: 'text', key: 'T', label: 'Area name — drag a curve, then type the name of a plain, a march, a sea route…', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
+  { id: 'measure', key: 'U', label: 'Ruler — click points to measure a route in km and days of travel', icon: svg('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>') },
 ];
 
 const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'level', 'biome']);
-const STROKE_TOOLS = new Set<ToolId>(['sketch', 'ridge', 'river', 'lake']);
+const STROKE_TOOLS = new Set<ToolId>(['sketch', 'ridge', 'river', 'lake', 'text']);
 
 const PAINTABLE = [
   B.GRASSLAND, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TAIGA, B.STEPPE, B.SAVANNA,
@@ -80,6 +86,13 @@ export class Tools {
   private picking = false;
   /** The current press only picked a height (nothing to commit on release). */
   private sampled = false;
+  /** Pin tool: the kind of the next pin. */
+  pinKind: PinKind = 'ruins';
+  /** Ruler: the points of the route being measured (cells), and whether it is finished. */
+  measurePts: [number, number][] = [];
+  private measureDone = false;
+  /** A pin being dragged (select or pin tool). */
+  private pinDrag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private spaceDown = false;
   private mouse: { x: number; y: number } | null = null;
   private stroke: Point[] = [];
@@ -230,6 +243,22 @@ export class Tools {
       swatch(NO_OVERRIDE, 'Eraser — back to the natural biome', '#2b333e', '⌫');
       o.append(sw);
     }
+    if (t === 'pin') {
+      const g = document.createElement('div');
+      g.className = 'chip-group';
+      for (const k of PIN_KINDS) {
+        const b = document.createElement('button');
+        b.textContent = PIN_TITLES[k];
+        b.setAttribute('aria-pressed', String(this.pinKind === k));
+        b.addEventListener('click', () => {
+          this.pinKind = k;
+          for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+        });
+        g.append(b);
+      }
+      o.append(g);
+    }
+    if (t === 'measure') o.append(this.measurePanel());
     if (t === 'city') {
       const g = document.createElement('div');
       g.className = 'chip-group';
@@ -262,6 +291,9 @@ export class Tools {
       lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
       city: 'Click on land to found a town or village, or build a fort',
+      pin: 'Click the map to place a pin · drag a pin to move it · click it to name it and write a note',
+      text: 'Drag along the area, left to right; the name follows your curve',
+      measure: this.measureDone ? 'Click to start a new route · Esc clears' : 'Click each point of the route · double-click or Enter to finish · Esc clears',
       select: '',
     }[t];
     o.append(hint);
@@ -271,7 +303,9 @@ export class Tools {
 
   private onKey(e: KeyboardEvent): void {
     const target = e.target as HTMLElement;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+    // Typing in a field never triggers a tool; a ticked checkbox or a slider with focus doesn't block them.
+    const typing = target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button'].includes((target as HTMLInputElement).type)));
+    if (typing) return;
     if (e.code === 'Space') {
       this.spaceDown = true;
       if (e.target === document.body) e.preventDefault();
@@ -288,6 +322,13 @@ export class Tools {
       this.size = Math.max(1, Math.min(40, this.size + (e.key === ']' ? 2 : -2)));
       this.buildOptions();
       this.host.renderer.requestOverlay();
+    }
+    if (this.tool === 'measure' && this.measurePts.length && (e.key === 'Escape' || e.key === 'Enter')) {
+      if (e.key === 'Escape') this.measurePts = [];
+      this.measureDone = e.key === 'Enter' && this.measurePts.length > 1;
+      this.buildOptions();
+      this.host.renderer.requestOverlay();
+      return;
     }
     if (e.key === 'Escape') {
       this.host.closeInspector();
@@ -325,6 +366,14 @@ export class Tools {
     // While the world is being re-derived, edits wait (the view can still pan).
     if (this.spaceDown || this.host.isBusy()) return false;
     const { doc } = this.host;
+    if (this.tool === 'select' || this.tool === 'pin') {
+      const p = this.local(e);
+      const pin = this.hitNote(p.x, p.y, 'pin');
+      if (pin >= 0) {
+        this.pinDrag = { id: pin, moved: false, sx: p.x, sy: p.y };
+        return true;
+      }
+    }
     if (this.tool === 'select') {
       const p = this.local(e);
       const id = this.hitSettlement(p.x, p.y);
@@ -332,7 +381,21 @@ export class Tools {
       this.drag = { id, moved: false, sx: p.x, sy: p.y };
       return true;
     }
-    if (this.tool === 'city') return true;
+    if (this.tool === 'city' || this.tool === 'pin') return true;
+    if (this.tool === 'measure') {
+      if (this.measureDone) {
+        this.measurePts = [];
+        this.measureDone = false;
+      }
+      const last = this.measurePts[this.measurePts.length - 1];
+      // A double-click finishes the route (its second click lands on the last point).
+      if (last && e.detail >= 2) {
+        this.measureDone = this.measurePts.length > 1;
+      } else this.measurePts.push([wx, wy]);
+      this.buildOptions();
+      this.host.renderer.requestOverlay();
+      return true;
+    }
     if (this.tool === 'level' && (e.altKey || this.picking || this.levelTarget === null)) {
       // Pick the height here. With nothing picked yet, a plain drag levels to where it starts.
       const onlyPick = e.altKey || this.picking;
@@ -362,6 +425,25 @@ export class Tools {
   }
 
   private move(wx: number, wy: number): void {
+    if (this.pinDrag) {
+      const r = this.host.renderer;
+      const { x, y, zoom } = r.camera;
+      const d = this.pinDrag;
+      if (!d.moved && Math.hypot(wx * zoom + x - d.sx, wy * zoom + y - d.sy) < 4) return;
+      const w = this.host.doc.world;
+      const pin = findPin(w.notes, d.id);
+      if (!pin) return;
+      if (!d.moved) {
+        this.host.doc.begin();
+        d.moved = true;
+        this.host.closeInspector();
+      }
+      pin.x = Math.max(0, Math.min(w.params.width - 1, Math.round(wx * 10) / 10));
+      pin.y = Math.max(0, Math.min(w.params.height - 1, Math.round(wy * 10) / 10));
+      r.highlightNote = { kind: 'pin', id: d.id };
+      r.requestDraw();
+      return;
+    }
     if (this.drag) {
       const r = this.host.renderer;
       const { x, y, zoom } = r.camera;
@@ -394,6 +476,25 @@ export class Tools {
       this.sampled = false;
       return;
     }
+    if (this.pinDrag) {
+      const d = this.pinDrag;
+      this.pinDrag = null;
+      if (d.moved) doc.commit('Move pin', { kind: 'meta' });
+      else this.host.inspectPin(d.id, d.sx, d.sy);
+      return;
+    }
+    if (this.tool === 'pin') {
+      if (!this.mouse) return;
+      const [wx, wy] = renderer.screenToWorld(this.mouse.x, this.mouse.y);
+      const { width: W, height: H } = doc.world.params;
+      if (wx < 0 || wy < 0 || wx > W - 1 || wy > H - 1) return;
+      doc.begin();
+      const pin = addPin(notesOf(doc.world), this.pinKind, Math.round(wx * 10) / 10, Math.round(wy * 10) / 10);
+      doc.commit(`Add ${PIN_TITLES[pin.kind].toLowerCase()} pin`, { kind: 'meta' });
+      this.host.inspectPin(pin.id, this.mouse.x, this.mouse.y);
+      return;
+    }
+    if (this.tool === 'measure') return;
     if (this.drag) {
       const d = this.drag;
       this.drag = null;
@@ -444,6 +545,18 @@ export class Tools {
     }
     if (tool === 'sketch') {
       this.finishSketch(stroke);
+      return;
+    }
+    if (tool === 'text') {
+      doc.begin();
+      const t = addText(notesOf(doc.world), stroke);
+      if (!t) {
+        doc.cancel();
+        this.host.toast('Drag a longer curve along the area to name it.');
+        return;
+      }
+      doc.commit('Add area name', { kind: 'meta' });
+      if (this.mouse) this.host.inspectText(t.id, this.mouse.x, this.mouse.y);
       return;
     }
     if (stroke.length < 2) return;
@@ -498,6 +611,11 @@ export class Tools {
     if (this.tool !== 'select') return;
     const { doc, renderer } = this.host;
     const p = this.local(e);
+    const text = this.hitNote(p.x, p.y, 'text');
+    if (text >= 0) {
+      this.host.inspectText(text, p.x, p.y);
+      return;
+    }
     const id = this.hitSettlement(p.x, p.y);
     if (id >= 0) {
       this.host.inspectSettlement(id, p.x, p.y);
@@ -525,6 +643,47 @@ export class Tools {
       }
     }
     this.host.closeInspector();
+  }
+
+  /** Pin or area name under a screen point (CSS px), or -1. */
+  hitNote(sx: number, sy: number, kind: 'pin' | 'text'): number {
+    for (const n of this.host.renderer.placedNotes) {
+      if (n.kind !== kind) continue;
+      if (n.boxes.some((b) => sx >= b.x0 - 3 && sx <= b.x1 + 3 && sy >= b.y0 - 3 && sy <= b.y1 + 3)) return n.id;
+    }
+    return -1;
+  }
+
+  /** Ruler readout: length of the route and how long it takes on foot, on horse and by ship. */
+  private measurePanel(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'measure-readout';
+    const km = pathKm(this.measurePts);
+    if (this.measurePts.length < 2) {
+      box.textContent = 'Click the start of the route';
+      return box;
+    }
+    const total = document.createElement('strong');
+    total.textContent = formatKm(km);
+    total.title = `${this.measurePts.length} points`;
+    box.append(total);
+    for (const t of TRAVEL) {
+      const s = document.createElement('span');
+      s.textContent = `${t.label}: ${travelTime(km, t.kmPerDay)}`;
+      s.title = `${t.kmPerDay} km a day`;
+      box.append(s);
+    }
+    const clear = document.createElement('button');
+    clear.className = 'btn';
+    clear.textContent = 'Clear';
+    clear.addEventListener('click', () => {
+      this.measurePts = [];
+      this.measureDone = false;
+      this.buildOptions();
+      this.host.renderer.requestOverlay();
+    });
+    box.append(clear);
+    return box;
   }
 
   /** Settlement under a screen point (icon or label), or -1. */
@@ -729,6 +888,14 @@ export class Tools {
         ctx.lineWidth = 2;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
+      } else if (this.tool === 'text') {
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.strokeStyle = '#fff2cc';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
       } else if (this.tool === 'lake') {
         ctx.strokeStyle = 'rgba(60, 140, 210, 0.45)';
         ctx.lineWidth = Math.max(4, this.size * 2 * zoom);
@@ -740,6 +907,7 @@ export class Tools {
       }
       ctx.restore();
     }
+    if (this.tool === 'measure' && this.measurePts.length) this.drawMeasure(ctx);
     if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake')) return;
     const rad = Math.max(2, this.size * zoom);
     ctx.save();
@@ -758,6 +926,56 @@ export class Tools {
     ctx.fill();
     ctx.restore();
   }
+
+  /** The ruler's route: a dashed line through its points, the rubber band to the cursor, the total at the end. */
+  private drawMeasure(ctx: CanvasRenderingContext2D): void {
+    const r = this.host.renderer;
+    const { x, y, zoom } = r.camera;
+    const pts = this.measurePts.map(([wx, wy]) => [wx * zoom + x, wy * zoom + y] as [number, number]);
+    const live = !this.measureDone && this.mouse ? [...pts, [this.mouse.x, this.mouse.y] as [number, number]] : pts;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    live.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffe08a';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const [px, py] of pts) {
+      ctx.beginPath();
+      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffe08a';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.stroke();
+    }
+    const route: [number, number][] = live.map(([px, py]) => [(px - x) / zoom, (py - y) / zoom]);
+    if (route.length > 1) {
+      const [lx, ly] = live[live.length - 1];
+      const label = formatKm(pathKm(route));
+      ctx.font = '600 13px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(20, 24, 30, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(lx + 10, ly - 22, tw + 14, 22, 5);
+      ctx.fill();
+      ctx.fillStyle = '#ffe08a';
+      ctx.fillText(label, lx + 17, ly - 6.5);
+    }
+    ctx.restore();
+    // The readout in the options bar follows the cursor while the route is open.
+    if (!this.measureDone && route.length > 1) {
+      const out = this.options.querySelector('.measure-readout strong');
+      if (out) out.textContent = formatKm(pathKm(route));
+    }
+  }
+
 }
 
 function sep(): HTMLElement {

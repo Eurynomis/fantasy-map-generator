@@ -105,3 +105,11 @@ Kept in the final summary; added to as work goes on.
   minor roads, never chosen as a realm's new seat while it has a town or village. On small maps, where
   realms often don't touch, there may be no forts. The pictures are drawn into the sprite sheet on demand
   and in idle time, as drawing all ¾ pictures at once cost up to 160 ms.
+- **Task 3:** keys **P** (pin), **T** (area name), **U** (ruler; R and M were taken). Travel speeds:
+  foot 30 km/day, horse 60, ship 150, with a 10-hour travelling day. Hex size is measured across the flat
+  sides (wargame convention), pointy-top hexes. The grid and the legend are map data (undoable, saved,
+  exported); the ruler is a tool and is not saved. The legend goes in the corner the title, compass and
+  scale bar leave free and is drawn over everything; it can cover a pin or area name the user put in that
+  corner. Area names are drawn first and every other name makes way for them. Pins keep their exact spot;
+  their names try right, left, above, below. A new **Map notes** panel section holds grid and legend
+  (Task 4 may move it). Also fixed: tool shortcuts were ignored while a checkbox had focus.

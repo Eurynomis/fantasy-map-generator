@@ -12,6 +12,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | 2 — Biomes & details | ✅ | Temperature/rainfall climate model, 13 biomes, capitals / towns / villages placed by rivers and coasts, fantasy names from 8 cultures, kingdoms with borders and colours |
 | 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth/level brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
 | Map dressing | ✅ | Roads between capitals, towns and villages (major roads dashed, minor ones dotted, bridges over rivers); settlements drawn in a ¾ view (front and side walls, lit and shaded roof slopes, soft ground shadows): a walled castle with round towers and conical roofs for capitals, houses round a tower or church for towns, three to five houses for villages, and grey stone **forts** with four corner towers where realms meet (on the cheapest way between two capitals, so in mountains that is the pass); roof colours follow the realm's culture (red, purple slate, blue slate or brown), several designs per rank, pictures painted back to front; an anchor for ports; curved names for mountain ranges, woods, deserts, lakes, seas, bays and oceans (click to rename); ships and sea serpents in open water |
+| Worldbuilding | ✅ | Pins (ruins, cave, tower, battlefield, temple) with a name and a note; free area names written along a curve you draw; a square or hex grid sized in km; a ruler that measures a route in km and days on foot, on horse and by ship; a legend of what is on the map in a free corner. All of it (except the ruler) is part of the map: undoable, saved in the project file and drawn into the PNG |
 | 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, save / open project `.json`, autosave + restore, unsaved-changes warning |
 
 ## Getting started
@@ -41,6 +42,7 @@ npm run preview    # serve the production build
 | Zoom | mouse wheel / pinch / <kbd>+</kbd> <kbd>−</kbd> |
 | Pan | drag (Select tool), right/middle-drag or <kbd>Space</kbd>+drag (any tool), arrow keys |
 | Fit map to screen | <kbd>0</kbd> |
+| Grid and legend | **Map notes** in the side panel: grid (none, squares or hexes) and its size in km, legend on or off |
 | Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> (or <kbd>Ctrl</kbd>+<kbd>Y</kbd>) |
 
 ### Tools (toolbar above the map)
@@ -58,6 +60,9 @@ npm run preview    # serve the production build
 | Lake | <kbd>K</kbd> | Click a lake to drain it (its basin is filled level). Click or drag on land to dig a lake there; hand-made lakes always hold water |
 | Paint biome | <kbd>B</kbd> | Paint forest, desert, tundra, … over the climate's choice; ⌫ swatch restores the natural biome. Like every terrain edit, the painted map is re-derived in the worker when you let go (trees appear, realm borders follow the new forest) |
 | Add settlement | <kbd>C</kbd> | Click on land to add a town, village or fort, named in the local culture (the inspector can turn any settlement into a fort and back) |
+| Pin | <kbd>P</kbd> | Pick a kind (ruins, cave, tower, battlefield, temple) and click the map. Click a pin to name it, change its kind or write a note; drag it (also with Select) to move it; <kbd>Delete</kbd> removes the selected pin |
+| Area name | <kbd>T</kbd> | Drag a curve along an area (a plain, a march, a sea route) and type its name: spaced capitals follow your curve and grow with the map. Click it (Select) to rename, resize or delete it |
+| Ruler | <kbd>U</kbd> | Click the points of a route; double-click or <kbd>Enter</kbd> finishes, <kbd>Esc</kbd> clears. Shows the length in km and the travel time on foot (30 km a day), on horse (60) and by ship (150), counting 10 hours of travel a day. Not saved |
 
 The inspector that opens on click lets you:
 - rename anything (🎲 suggests a name),

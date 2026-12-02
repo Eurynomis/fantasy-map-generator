@@ -12,6 +12,7 @@ import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
 import { generateTitle, placeholderWorld, type World } from './gen/world';
+import { GRID_KM, notesOf, type GridType, type Notes } from './gen/notes';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
@@ -158,6 +159,8 @@ const tools = new Tools(
     inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),
     inspectTitle: (x, y) => inspector.title(x, y),
     inspectFeature: (id, x, y) => inspector.feature(id, x, y),
+    inspectPin: (id, x, y) => inspector.pin(id, x, y),
+    inspectText: (id, x, y) => inspector.text(id, x, y),
     closeInspector: () => inspector.close(),
   },
   $('toolbar'),
@@ -229,6 +232,11 @@ function syncControls(): void {
   inSettlements.value = String(params.settlementDensity);
   inAutoLakes.checked = params.autoLakes !== false;
   if (document.activeElement !== inTitle) inTitle.value = doc.world.title;
+  const notes = doc.world.notes;
+  inGrid.value = notes?.grid.type ?? 'none';
+  if (document.activeElement !== inGridKm) inGridKm.value = String(notes?.grid.km ?? 100);
+  inGridKm.disabled = inGrid.value === 'none';
+  inLegend.checked = !!notes?.legend;
   syncOutputs();
   writeParamsToHash(params);
 }
@@ -379,6 +387,25 @@ inTitle.addEventListener('keydown', (e) => {
 });
 $('btn-title-random').addEventListener('click', () => setTitle(generateTitle(`${doc.world.params.seed}/${Math.random()}`)));
 
+// ---------- map notes: grid and legend (part of the map: undoable, saved, exported) ----------
+const inGrid = $('in-grid') as HTMLSelectElement;
+const inGridKm = $('in-grid-km') as HTMLInputElement;
+const inLegend = $('in-legend') as HTMLInputElement;
+function editNotes(label: string, fn: (n: Notes) => void): void {
+  doc.begin();
+  fn(notesOf(doc.world));
+  if (!doc.commit(label, { kind: 'meta' })) syncControls();
+}
+inGrid.addEventListener('change', () => editNotes(inGrid.value === 'none' ? 'Hide grid' : `Show ${inGrid.value} grid`, (n) => (n.grid.type = inGrid.value as GridType)));
+inGridKm.addEventListener('change', () => {
+  const km = Math.round(Math.min(GRID_KM.max, Math.max(GRID_KM.min, Number(inGridKm.value) || 100)));
+  editNotes(`Grid ${km} km`, (n) => (n.grid.km = km));
+});
+inGridKm.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') inGridKm.blur();
+});
+inLegend.addEventListener('change', () => editNotes(inLegend.checked ? 'Show legend' : 'Hide legend', (n) => (n.legend = inLegend.checked)));
+
 // ---------- layers ----------
 const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
   biomes: 'Biomes',
@@ -394,6 +421,7 @@ const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
   seaDecor: 'Ships & monsters',
   decorations: 'Compass & scale',
   title: 'Title',
+  notes: 'Pins, notes & grid',
 };
 const savedLayers = (() => {
   try {

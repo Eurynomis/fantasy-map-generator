@@ -856,3 +856,54 @@ button {
     display: none;
   }
 }
+
+/* ---------- map notes ---------- */
+.row-fields {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row-fields select {
+  flex: 1;
+}
+
+.row-fields input[type='number'] {
+  width: 74px;
+}
+
+.row-fields .unit {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chip-group.wrap {
+  flex-wrap: wrap;
+}
+
+.inspector .note-field {
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.measure-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.measure-readout strong {
+  color: var(--accent-2);
+  font-size: 14px;
+}

@@ -129,7 +129,7 @@ interface ScreenLine {
 
 const widthCache = new Map<string, number[]>();
 
-function letterWidths(ctx: CanvasRenderingContext2D, font: string, text: string): number[] {
+export function letterWidths(ctx: CanvasRenderingContext2D, font: string, text: string): number[] {
   const key = `${font}|${text}`;
   let w = widthCache.get(key);
   if (!w) {
@@ -142,7 +142,7 @@ function letterWidths(ctx: CanvasRenderingContext2D, font: string, text: string)
 }
 
 /** The spine on screen, or null when it is too short or nowhere near the view (`margin` px). */
-function toScreen(spine: Float32Array, view: ScreenView, margin: number): ScreenLine | null {
+export function toScreen(spine: Float32Array, view: ScreenView, margin: number): ScreenLine | null {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -170,7 +170,7 @@ function toScreen(spine: Float32Array, view: ScreenView, margin: number): Screen
 }
 
 /** Position and angle of every letter, from `start` px along the line, `shift` px along its normal. */
-function layout(pts: ScreenLine, widths: number[], spacing: number, shift: number, start: number): { x: number; y: number; angle: number }[] {
+export function layout(pts: ScreenLine, widths: number[], spacing: number, shift: number, start: number): { x: number; y: number; angle: number }[] {
   let s = start;
   const out: { x: number; y: number; angle: number }[] = [];
   for (const w of widths) {
@@ -190,7 +190,7 @@ function layout(pts: ScreenLine, widths: number[], spacing: number, shift: numbe
  * Resample the guide line every half letter and blur it over a few letters,
  * so the text bends smoothly instead of kinking at the corners of the coarse spine.
  */
-function soften(pts: ScreenLine, px: number): ScreenLine {
+export function soften(pts: ScreenLine, px: number): ScreenLine {
   const L = pts.len[pts.len.length - 1];
   const step = Math.max(1, px * 0.5);
   const n = Math.max(2, Math.min(400, Math.ceil(L / step) + 1));

@@ -15,13 +15,15 @@ import type { SettlementKind } from '../gen/political';
 import { createRng } from '../core/random';
 import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
+import { deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
+import { KM_PER_CELL } from '../gen/params';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
  * a kingdom or the map title. Every change is one undoable step.
  */
 export class Inspector {
-  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature'; id: number } | null = null;
+  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature' | 'pin' | 'text'; id: number } | null = null;
   private at = { x: 0, y: 0 };
 
   constructor(
@@ -37,6 +39,10 @@ export class Inspector {
   close(): void {
     this.el.hidden = true;
     this.target = null;
+    if (this.renderer.highlightNote) {
+      this.renderer.highlightNote = null;
+      this.renderer.requestDraw();
+    }
     if (this.renderer.highlight !== -1) {
       this.renderer.highlight = -1;
       this.renderer.requestDraw();
@@ -62,6 +68,20 @@ export class Inspector {
     this.render();
   }
 
+  /** A pin: name, kind, note. */
+  pin(id: number, sx: number, sy: number): void {
+    this.target = { kind: 'pin', id };
+    this.at = { x: sx, y: sy };
+    this.render();
+  }
+
+  /** A free area name: its text and letter size. */
+  text(id: number, sx: number, sy: number): void {
+    this.target = { kind: 'text', id };
+    this.at = { x: sx, y: sy };
+    this.render();
+  }
+
   title(sx: number, sy: number): void {
     this.target = { kind: 'title', id: 0 };
     this.at = { x: sx, y: sy };
@@ -75,11 +95,19 @@ export class Inspector {
     if (this.target.kind === 'settlement' && !findSettlement(w, this.target.id)) return this.close();
     if (this.target.kind === 'kingdom' && !w.political.kingdoms[this.target.id]) return this.close();
     if (this.target.kind === 'feature' && !this.renderer.features?.features[this.target.id]) return this.close();
+    if (this.target.kind === 'pin' && !findPin(w.notes, this.target.id)) return this.close();
+    if (this.target.kind === 'text' && !findText(w.notes, this.target.id)) return this.close();
     this.render();
   }
 
   /** Delete the selected settlement (keyboard Delete). */
   deleteSelected(): boolean {
+    const t = this.target;
+    if (t?.kind === 'pin' || t?.kind === 'text') {
+      this.editNotes(t.kind === 'pin' ? 'Delete pin' : 'Delete area name', (n) => (t.kind === 'pin' ? deletePin(n, t.id) : deleteText(n, t.id)));
+      this.close();
+      return true;
+    }
     if (this.target?.kind !== 'settlement') return false;
     const id = this.target.id;
     this.edit('Delete settlement', () => deleteSettlement(this.doc.world, id));
@@ -93,10 +121,26 @@ export class Inspector {
     this.doc.commit(label, { kind: 'political' });
   }
 
+  private editNotes(label: string, fn: (n: Notes) => void): void {
+    this.doc.begin();
+    fn(notesOf(this.doc.world));
+    this.doc.commit(label, { kind: 'meta' });
+  }
+
   private render(): void {
     const t = this.target;
     if (!t) return;
     const el = this.el;
+    if (t.kind === 'pin' || t.kind === 'text') {
+      el.replaceChildren();
+      el.hidden = false;
+      this.renderer.highlightNote = { kind: t.kind, id: t.id };
+      this.renderer.requestDraw();
+      if (t.kind === 'pin') this.renderPin(t.id);
+      else this.renderText(t.id);
+      this.place();
+      return;
+    }
     el.replaceChildren();
     el.hidden = false;
     const w = this.doc.world;
@@ -221,6 +265,78 @@ export class Inspector {
     this.place();
   }
 
+  private renderPin(id: number): void {
+    const el = this.el;
+    const w = this.doc.world;
+    const p = findPin(w.notes, id);
+    if (!p) return this.close();
+    el.append(header(`${PIN_TITLES[p.kind]} pin`, () => this.close()));
+    el.append(
+      nameRow(
+        p.name,
+        (v) => this.editNotes(`Rename ${p.name}`, (n) => (findPin(n, id)!.name = v)),
+        () => `${PIN_PREFIX[p.kind]} ${suggestName(w, Math.round(p.y) * w.params.width + Math.round(p.x))}`,
+      ),
+    );
+    const g = document.createElement('div');
+    g.className = 'chip-group row wrap';
+    for (const k of PIN_KINDS) {
+      const b = document.createElement('button');
+      b.textContent = PIN_TITLES[k];
+      b.setAttribute('aria-pressed', String(p.kind === k));
+      b.addEventListener('click', () => this.editNotes(`Make ${p.name} a ${PIN_TITLES[k].toLowerCase()}`, (n) => (findPin(n, id)!.kind = k)));
+      g.append(b);
+    }
+    el.append(g);
+    const note = document.createElement('textarea');
+    note.className = 'note-field';
+    note.rows = 4;
+    note.placeholder = 'Notes: history, who lives here, what is hidden…';
+    note.value = p.note;
+    note.addEventListener('keydown', (e) => e.stopPropagation());
+    note.addEventListener('change', () => {
+      if (note.value !== findPin(this.doc.world.notes, id)?.note) this.editNotes('Edit pin note', (n) => (findPin(n, id)!.note = note.value.slice(0, 4000)));
+    });
+    el.append(note);
+    const km = (x: number) => Math.round(x * KM_PER_CELL);
+    el.append(meta(`${km(p.x)} km east, ${km(p.y)} km south of the map's corner · drag the pin to move it`));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(button('Delete', () => (this.editNotes(`Delete ${p.name}`, (n) => deletePin(n, id)), this.close()), true));
+    el.append(actions);
+  }
+
+  private renderText(id: number): void {
+    const el = this.el;
+    const t = findText(this.doc.world.notes, id);
+    if (!t) return this.close();
+    el.append(header('Area name', () => this.close()));
+    el.append(nameRow(t.text, (v) => this.editNotes(`Rename ${t.text}`, (n) => (findText(n, id)!.text = v.slice(0, 120))), () => t.text));
+    const size = document.createElement('label');
+    size.className = 'field';
+    const out = document.createElement('output');
+    out.textContent = `${t.size}`;
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = '2';
+    input.max = '30';
+    input.step = '0.5';
+    input.value = String(t.size);
+    input.addEventListener('input', () => (out.textContent = input.value));
+    input.addEventListener('change', () => this.editNotes('Resize area name', (n) => (findText(n, id)!.size = Number(input.value))));
+    const lab = document.createElement('span');
+    lab.className = 'field-label';
+    lab.append('Letter height (cells) ', out);
+    lab.title = 'How tall the letters are, in map cells: they grow and shrink with the map';
+    size.append(lab, input);
+    el.append(size);
+    el.append(meta('To bend it differently, delete it and drag a new curve with the Area name tool (T).'));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(button('Delete', () => (this.editNotes('Delete area name', (n) => deleteText(n, id)), this.close()), true));
+    el.append(actions);
+  }
+
   private place(): void {
     const el = this.el;
     const parent = el.parentElement!.getBoundingClientRect();
@@ -234,6 +350,14 @@ export class Inspector {
     el.style.top = `${Math.max(8, y)}px`;
   }
 }
+
+const PIN_PREFIX: Record<PinKind, string> = {
+  ruins: 'Ruins of',
+  cave: 'Cave of',
+  tower: 'Tower of',
+  battlefield: 'Field of',
+  temple: 'Temple of',
+};
 
 const FEATURE_TITLES: Record<FeatureKind, string> = {
   range: 'Mountain range',

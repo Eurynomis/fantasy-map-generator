@@ -11,6 +11,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | 1 — Terrain | ✅ | Seeded heightmap (same seed → same map), map size, water ratio, continent count, elevation bands (deep sea → peaks), rivers that always flow downhill to the sea, lakes |
 | 2 — Biomes & details | ✅ | Temperature/rainfall climate model, 13 biomes, capitals / towns / villages placed by rivers and coasts, fantasy names from 8 cultures, kingdoms with borders and colours |
 | 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
+| Map dressing | ✅ | Roads between capitals, towns and villages (major roads dashed, minor ones dotted, bridges over rivers); castles, walled towns and village houses as town pictures, with an anchor for ports; curved names for mountain ranges, woods, deserts, lakes, seas, bays and oceans (click to rename); ships and sea serpents in open water |
 | 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, save / open project `.json`, autosave + restore, unsaved-changes warning |
 
 ## Getting started
@@ -46,7 +47,7 @@ npm run preview    # serve the production build
 
 | Tool | Key | What it does |
 | --- | --- | --- |
-| Select & move | <kbd>V</kbd> | Click a settlement, realm or the title to edit it; drag a settlement to move it; <kbd>Delete</kbd> removes the selected settlement |
+| Select & move | <kbd>V</kbd> | Click a settlement, realm, the title or the name of a range, wood, lake or sea to edit it; drag a settlement to move it; <kbd>Delete</kbd> removes the selected settlement |
 | Raise land | <kbd>R</kbd> | Brush that lifts terrain (works out of the sea too). Size and strength are adjustable; <kbd>[</kbd> <kbd>]</kbd> resize. Within one drag a spot is never lifted twice (the stroke keeps the highest value), so overlapping dabs make a smooth ridge, not bumps; painting over a lake fills it |
 | Lower land | <kbd>L</kbd> | Brush that sinks terrain, e.g. to cut bays and straits |
 | Smooth | <kbd>S</kbd> | Softens bumps and sharp edges |
@@ -86,11 +87,11 @@ The current seed and settings are kept in the URL hash, so you can bookmark or s
 - While you have unsaved changes, a recovery copy is autosaved to `localStorage`. After a refresh or crash, a banner offers to restore it.
 - Saving to a file clears the recovery copy. If the browser storage is full (very large maps), the panel says so and you should use *Save project*.
 
-**Project file format (version 1).** It is JSON with `format`, `version`, `savedAt`, `style`, `params`, `title`, `springs`, `settlements`, `kingdoms` and two compressed arrays:
+**Project file format (version 1).** It is JSON with `format`, `version`, `savedAt`, `style`, `params`, `title`, `springs`, `settlements`, `kingdoms`, optional `lakeSeeds` and `featureNames` (renamed ranges, woods, seas…), and two compressed arrays:
 - `heights`: Float32, deflated, base64. It is lossless, so carved river channels survive.
 - `biomeOverride`: the same encoding, as bytes.
 
-Derived layers (climate, rivers, biomes, borders) are recomputed on load, so they are always consistent with the terrain. A newer file version is refused, and older ones will go through a `migrate` step.
+Derived layers (climate, rivers, biomes, borders, roads, region names) are recomputed on load, so they are always consistent with the terrain. A newer file version is refused, and older ones will go through a `migrate` step.
 
 ## Touch screens
 
@@ -187,6 +188,21 @@ Everything else (climate, rivers, lakes, biomes, borders) is *derived* and rebui
 - *Level of detail*: three placements (few big trees for the overview, more medium ones, many small ones up close); the zoom picks one. Mountains are shown 10% larger in the overview.
 - *Names stay readable*: before drawing, the labels are laid out on a scratch canvas and every glyph whose body would touch a settlement icon or its label is skipped (a big mountain is first tried at less than half its size, so a range next to a town keeps its shape). Because of this the placement never depends on towns, and adding or moving a town needs no rebuild.
 - Symbols are drawn after rivers and the coastline (nearer peaks hide them), under borders and labels.
+
+**Roads** (`gen/roads.ts`, computed in the Web Worker). Every land cell has a travel cost: 1 on flat ground, rising steeply with height above the foothills (so routes go round ranges and through passes), more in wetland, glacier and forest; water cannot be walked. Each step also pays for the climb. Crossing a river cell costs extra, which is a bridge, so roads cross rivers rarely and straight across.
+- *Major roads*: on each landmass the capitals and towns are joined by a minimum spanning tree (by straight distance), plus each capital to its nearest other capital. Each link is found with A* on the cost grid, capital links first; cells already on a road are cheaper, so later roads join earlier ones instead of running beside them.
+- *Minor roads*: each village, largest first, runs a Dijkstra search to the nearest road or settlement (within a cost limit).
+- The used cell links are traced into polylines and smoothed (Chaikin). Major roads are drawn dashed, minor roads dotted and only once zoomed in; a bridge (a deck with two rails) marks each crossing. Roads are laid again (off the page) when settlements are added, moved, deleted or change rank; the old network stays visible until the new one arrives. A Huge map takes about 0.2 s.
+
+**Settlement pictures.** Capitals are castles (three designs, with towers and a pennant), towns are clusters of houses inside a wall, villages are two or three houses; ports get a small anchor. They come from a third sprite sheet in the same atlas system as the mountains, drawn per style (ink and parchment for Vintage, coloured roofs for Vivid), and grow gently with the zoom.
+
+**Named regions** (`gen/features.ts`, `render/feature-labels.ts`).
+- *Finding them*: connected areas of high ground (ranges), forest biomes (woods) and desert, plus lakes, each above a minimum size scaled to the map. The sea is split into basins with a watershed on the distance-to-land field: basins merge unless the strait between them is narrow compared with their open water. A large basin touching the map edge is an ocean, a medium deep one a sea, the rest bays.
+- *Shape*: each region gets a spine, a curve along its long axis (principal axis, then the region's middle in bins along it, smoothed and with a limited bend); seas use only their open water, ranges their high ground. Names come from word lists ("Whispering Woods", "The Raventusk Peaks", "Sea of Tides", "Bay of" + nearest town…), seeded by position, with no two names sharing a telling word.
+- *Drawing*: names are set letter by letter along the spine (resampled and blurred on screen so the text bends smoothly), land names in spaced small serif, water names in italics. The size follows the region and the zoom; a name is shrunk to fit, then tried at the middle of the spine, above or below it, and further along it, and skipped at this zoom if it would cross a town, its name, the title, compass or another label, bend too sharply, or (for water) leave the water. They are drawn after town names, so they never cover one.
+- *Renaming*: a renamed region stores `{kind, x, y, name}` at a cell inside it, so the name survives undo/redo, saving and terrain edits that do not remove the region.
+
+**Ships and sea serpents.** A few are spread over the open sea (far from land, apart from each other and from sea names); serpents only in the deepest water. They are drawn under the symbols and skip the title, compass and scale bar. The *Roads*, *Place names* and *Ships & monsters* layers turn each part off.
 
 **Rivers and the coast.** The hydrology traces a river to the centre of the first water cell, and meander plus smoothing move points further, so a raw river line pokes into the sea. Rivers are therefore cut at the shoreline contour (the same field the coast is drawn from), split where they skim an inlet, given a slightly wider last stretch as an estuary, and finally clipped to land when drawn so stroke width and round caps can never spill into the sea at any zoom. This also applies to rivers drawn with the River tool.
 

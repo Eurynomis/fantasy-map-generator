@@ -1,6 +1,7 @@
 import { createRng, type Rng } from '../core/random';
-import { GLYPHS, type GlyphDef } from './glyphs';
+import { GLYPHS, type GlyphDef, type Sheet } from './glyphs';
 import type { SymbolStyle } from './style';
+import { anchor, castle, serpent, ship, village, walledTown } from './sprites-places';
 
 /**
  * Sprite atlas: every glyph variant is drawn once with vector strokes into a
@@ -32,11 +33,11 @@ export interface Atlas {
 
 const cache = new Map<string, Atlas>();
 
-export function getAtlas(styleId: string, sym: SymbolStyle, tier: number, big: boolean): Atlas {
-  const key = `${styleId}/${tier}/${big ? 'big' : 'small'}`;
+export function getAtlas(styleId: string, sym: SymbolStyle, tier: number, sheet: Sheet): Atlas {
+  const key = `${styleId}/${tier}/${sheet}`;
   let a = cache.get(key);
   if (!a) {
-    a = buildAtlas(sym, tier, GLYPHS.filter((g) => g.big === big));
+    a = buildAtlas(sym, tier, GLYPHS.filter((g) => g.sheet === sheet));
     cache.set(key, a);
   }
   return a;
@@ -87,14 +88,14 @@ function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[]): Atlas {
   return { canvas, tier, rects };
 }
 
-interface Pen {
+export interface Pen {
   ctx: CanvasRenderingContext2D;
   tier: number;
   sym: SymbolStyle;
 }
 
 /** Line width in cells, never thinner than `minPx` device pixels in the atlas. */
-const lw = (p: Pen, cells: number, minPx = 0.75) => Math.max(cells, minPx / p.tier);
+export const lw = (p: Pen, cells: number, minPx = 0.75) => Math.max(cells, minPx / p.tier);
 
 const TAU = Math.PI * 2;
 type P = [number, number];
@@ -118,13 +119,25 @@ function drawGlyph(p: Pen, g: GlyphDef, rng: Rng): void {
       return grass(p, g, rng);
     case 'reed':
       return reed(p, g, rng);
+    case 'castle':
+      return castle(p, g, rng);
+    case 'walled':
+      return walledTown(p, g, rng);
+    case 'village':
+      return village(p, g, rng);
+    case 'anchor':
+      return anchor(p, g);
+    case 'ship':
+      return ship(p, g, rng);
+    case 'serpent':
+      return serpent(p, g, rng);
   }
 }
 
 // ------------------------------------------------------------------ helpers
 
 /** Parallel strokes ("/" direction) across a box; the caller sets a clip. */
-function hatch(p: Pen, x0: number, y0: number, x1: number, y1: number, spacing: number, width: number, color: string, rng: Rng, slope = 0.62): void {
+export function hatch(p: Pen, x0: number, y0: number, x1: number, y1: number, spacing: number, width: number, color: string, rng: Rng, slope = 0.62): void {
   const { ctx } = p;
   ctx.strokeStyle = color;
   ctx.lineWidth = lw(p, width, 0.5);

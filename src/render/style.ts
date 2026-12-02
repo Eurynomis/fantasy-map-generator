@@ -31,6 +31,10 @@ export interface SymbolStyle {
   grass: string;
   reed: string;
   water: string;
+  /** Settlement pictures. */
+  town: { ink: string; wall: string; wallShade: string; roof: string; roofShade: string; dark: string };
+  /** Ships and sea serpents. */
+  sea: { hull: string; hullShade: string; sail: string; sailShade: string; flag: string; serpent: string; serpentShade: string; belly: string; wave: string };
 }
 
 export interface MapStyle {
@@ -67,8 +71,15 @@ export interface MapStyle {
     halo: string;
     kingdomColor: string;
     kingdomFont: string;
+    /** Names of mountain ranges, woods and deserts. */
+    land: string;
+    /** Names of seas, gulfs and lakes (set in italics). */
+    water: string;
+    waterHalo: string;
   };
   settlement: { fill: string; stroke: string; capital: string };
+  /** Roads: dashed major roads, dotted minor ones, plank bridges. */
+  roads: { color: string; minor: string; bridge: string; casing: string };
   decor: {
     ink: string;
     paper: string;
@@ -171,6 +182,8 @@ export const VIVID: MapStyle = {
     grass: '#3f6a2c',
     reed: '#3c4a2c',
     water: 'rgba(40, 100, 150, 0.6)',
+    town: { ink: '#1d1a17', wall: '#d9d6cf', wallShade: '#9b978f', roof: '#c0402e', roofShade: '#82261b', dark: '#3a2f2a' },
+    sea: { hull: '#7a4e2c', hullShade: '#4b2e19', sail: '#f6f1e3', sailShade: '#cfc5ad', flag: '#c0392b', serpent: '#3f9a7c', serpentShade: '#1f5d4b', belly: '#d8d08a', wave: 'rgba(255,255,255,0.85)' },
   },
   political: {
     palette: ['#e6554a', '#3f7fd8', '#f2b233', '#8e5bd0', '#2fb39a', '#e57ab8', '#7cb342', '#ef7d32', '#4cc3e0', '#b08a5a'],
@@ -185,8 +198,12 @@ export const VIVID: MapStyle = {
     halo: 'rgba(255, 252, 240, 0.85)',
     kingdomColor: 'rgba(40, 24, 18, 0.72)',
     kingdomFont: 'Cinzel, "Palatino Linotype", Palatino, Georgia, serif',
+    land: 'rgba(32, 40, 22, 0.86)',
+    water: 'rgba(16, 58, 96, 0.82)',
+    waterHalo: 'rgba(230, 244, 252, 0.55)',
   },
   settlement: { fill: '#fdfaf2', stroke: '#2a2118', capital: '#c0392b' },
+  roads: { color: '#b2382a', minor: '#8c3a2c', bridge: '#f3ead2', casing: 'rgba(255, 248, 230, 0.55)' },
   decor: {
     ink: '#1f2a36',
     paper: 'rgba(250, 247, 238, 0.92)',
@@ -266,6 +283,8 @@ export const VINTAGE: MapStyle = {
     grass: '#5c4a2a',
     reed: '#4e3e24',
     water: 'rgba(70, 85, 90, 0.55)',
+    town: { ink: '#3b2414', wall: '#efe2c2', wallShade: '#c3ac80', roof: '#9b4d33', roofShade: '#6a3020', dark: '#4a2e18' },
+    sea: { hull: '#8a6038', hullShade: '#5a3a1e', sail: '#f3e8cc', sailShade: '#cdb98e', flag: '#8e2a1c', serpent: '#9c9562', serpentShade: '#615a35', belly: '#e3d4a2', wave: 'rgba(59, 36, 20, 0.7)' },
   },
   political: {
     palette: ['#b5523b', '#4f6f9a', '#c08f2e', '#7a5a8f', '#4b8b72', '#b56a8a', '#7d8f3c', '#b8743f', '#5a8fa6', '#8a6d4b'],
@@ -280,8 +299,12 @@ export const VINTAGE: MapStyle = {
     halo: 'rgba(238, 226, 192, 0.85)',
     kingdomColor: 'rgba(80, 40, 25, 0.78)',
     kingdomFont: 'Cinzel, "IM Fell English", Georgia, serif',
+    land: 'rgba(66, 38, 20, 0.86)',
+    water: 'rgba(48, 62, 66, 0.85)',
+    waterHalo: 'rgba(214, 214, 186, 0.5)',
   },
   settlement: { fill: '#efe3c2', stroke: '#2b1d12', capital: '#8e2a1c' },
+  roads: { color: '#6e3a20', minor: '#7a4a2a', bridge: '#efe2c2', casing: 'rgba(240, 228, 196, 0.5)' },
   decor: {
     ink: '#3a2a1c',
     paper: 'rgba(240, 228, 196, 0.95)',

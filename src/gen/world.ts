@@ -3,6 +3,7 @@ import { classifyBiomes, NO_OVERRIDE } from './biomes';
 import { computeClimate, type Climate } from './climate';
 import { generateHeightmap } from './heightmap';
 import { computeHydrology, LAND, type Hydrology } from './hydrology';
+import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
 import { computeTerritory, generatePolitical, type Political } from './political';
@@ -12,7 +13,7 @@ import { computeTerritory, generatePolitical, type Political } from './political
  *
  * Source data (what edits change, what undo restores and what a save file stores):
  *   params, title, heights, biomeOverride, springs, lakeSeeds,
- *   political.settlements and political.kingdoms.
+ *   political.settlements and political.kingdoms, featureNames.
  * Derived layers (always recomputable from the source):
  *   climate, hydro, biome, political.territory.
  */
@@ -30,6 +31,8 @@ export interface World {
   hydro: Hydrology;
   biome: Uint8Array;
   political: Political;
+  /** Names the user gave to mountain ranges, woods, seas… (see gen/features.ts). */
+  featureNames?: FeatureName[];
 }
 
 /** Everything except the political layer. */
@@ -83,7 +86,7 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
-  return { ...natural, title: world.title, political: retarget(natural, world.political) };
+  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames };
 }
 
 /** Recompute territory for the current terrain. */

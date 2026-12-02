@@ -1,4 +1,5 @@
 import type { Kingdom, Settlement } from '../gen/political';
+import type { FeatureName } from '../gen/features';
 import type { MapParams } from '../gen/params';
 import { rederiveWorld, retarget, type World } from '../gen/world';
 
@@ -20,6 +21,8 @@ interface Meta {
   springs: number[];
   lakeSeeds: number[];
   political: string;
+  /** Names the user gave to ranges, woods, seas… (JSON). */
+  featureNames: string;
 }
 
 interface Entry {
@@ -47,6 +50,7 @@ function meta(world: World): Meta {
     springs: [...world.springs],
     lakeSeeds: [...(world.lakeSeeds ?? [])],
     political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms }),
+    featureNames: JSON.stringify(world.featureNames ?? []),
   };
 }
 
@@ -289,6 +293,7 @@ export class MapDoc {
       springs: [...m.springs],
       lakeSeeds: [...m.lakeSeeds],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
+      featureNames: JSON.parse(m.featureNames ?? '[]') as FeatureName[],
     };
     return { next, terrain: !!sizeOrTerrain };
   }

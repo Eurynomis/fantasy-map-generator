@@ -17,7 +17,19 @@ export type GlyphKind =
   | 'jungle'
   | 'acacia'
   | 'grass'
-  | 'reed';
+  | 'reed'
+  | 'castle'
+  | 'walled'
+  | 'village'
+  | 'anchor'
+  | 'ship'
+  | 'serpent';
+
+/**
+ * Which atlas a glyph is drawn into: small map glyphs, big ones (mountains and
+ * sea decorations, scaled up a lot), and settlement pictures (sized on screen).
+ */
+export type Sheet = 'small' | 'big' | 'town';
 
 export interface GlyphDef {
   id: number;
@@ -29,6 +41,7 @@ export interface GlyphDef {
   ay: number;
   /** Mountains are scaled up a lot, so they get a sharper atlas. */
   big: boolean;
+  sheet: Sheet;
 }
 
 /** Number of variants of each kind. */
@@ -42,6 +55,12 @@ export const VARIANTS: Record<GlyphKind, number> = {
   acacia: 3,
   grass: 5,
   reed: 3,
+  castle: 3,
+  walled: 3,
+  village: 3,
+  anchor: 1,
+  ship: 2,
+  serpent: 2,
 };
 
 const BOX: Record<GlyphKind, [number, number, number, number]> = {
@@ -55,6 +74,25 @@ const BOX: Record<GlyphKind, [number, number, number, number]> = {
   acacia: [2.2, 1.6, 1.1, 1.45],
   grass: [1.0, 0.7, 0.5, 0.62],
   reed: [1.1, 1.0, 0.55, 0.88],
+  // Settlements: centred on their point (anchor mid-height), sized in screen units.
+  castle: [3.6, 4.0, 1.8, 2.45],
+  walled: [3.6, 2.8, 1.8, 1.6],
+  village: [2.8, 1.8, 1.4, 1.05],
+  anchor: [1.2, 1.3, 0.6, 0.65],
+  // Sea decorations stand on the water line.
+  ship: [4.4, 4.4, 2.2, 3.7],
+  serpent: [5.6, 2.75, 2.8, 2.2],
+};
+
+const SHEET: Partial<Record<GlyphKind, Sheet>> = {
+  mountain: 'big',
+  mountainSnow: 'big',
+  ship: 'big',
+  serpent: 'big',
+  castle: 'town',
+  walled: 'town',
+  village: 'town',
+  anchor: 'town',
 };
 
 /** Width of a mountain glyph's base at scale 1 (the main peak), in cells. */
@@ -67,10 +105,10 @@ for (const kind of Object.keys(VARIANTS) as GlyphKind[]) {
   const [w, h, ax, ay] = BOX[kind];
   for (let v = 0; v < VARIANTS[kind]; v++) {
     const id = GLYPHS.length;
-    GLYPHS.push({ id, kind, variant: v, w, h, ax, ay, big: kind === 'mountain' || kind === 'mountainSnow' });
+    GLYPHS.push({ id, kind, variant: v, w, h, ax, ay, big: kind === 'mountain' || kind === 'mountainSnow', sheet: SHEET[kind] ?? 'small' });
     GLYPH_IDS[kind].push(id);
   }
 }
 
-/** Tallest glyph above its anchor at scale 1 (used to cull by base y). */
-export const MAX_RISE = Math.max(...GLYPHS.map((g) => g.ay));
+/** Tallest map glyph above its anchor at scale 1 (used to cull by base y). */
+export const MAX_RISE = Math.max(...GLYPHS.filter((g) => g.sheet !== 'town' && g.kind !== 'ship' && g.kind !== 'serpent').map((g) => g.ay));

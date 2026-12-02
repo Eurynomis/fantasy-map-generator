@@ -9,8 +9,10 @@ import {
   suggestName,
 } from '../edit/political-edit';
 import { BIOMES } from '../gen/biomes';
+import { featureLabel, makeFeatureName, renameFeature, type FeatureKind } from '../gen/features';
 import { cultureById } from '../gen/names';
 import type { SettlementKind } from '../gen/political';
+import { createRng } from '../core/random';
 import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
 
@@ -19,7 +21,7 @@ import type { Renderer } from '../render/renderer';
  * a kingdom or the map title. Every change is one undoable step.
  */
 export class Inspector {
-  private target: { kind: 'settlement' | 'kingdom' | 'title'; id: number } | null = null;
+  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature'; id: number } | null = null;
   private at = { x: 0, y: 0 };
 
   constructor(
@@ -53,6 +55,13 @@ export class Inspector {
     this.render();
   }
 
+  /** A named region: mountain range, wood, desert, lake, sea, bay or ocean. */
+  feature(id: number, sx: number, sy: number): void {
+    this.target = { kind: 'feature', id };
+    this.at = { x: sx, y: sy };
+    this.render();
+  }
+
   title(sx: number, sy: number): void {
     this.target = { kind: 'title', id: 0 };
     this.at = { x: sx, y: sy };
@@ -65,6 +74,7 @@ export class Inspector {
     const w = this.doc.world;
     if (this.target.kind === 'settlement' && !findSettlement(w, this.target.id)) return this.close();
     if (this.target.kind === 'kingdom' && !w.political.kingdoms[this.target.id]) return this.close();
+    if (this.target.kind === 'feature' && !this.renderer.features?.features[this.target.id]) return this.close();
     this.render();
   }
 
@@ -165,6 +175,34 @@ export class Inspector {
         ),
       );
       el.append(actions);
+    } else if (t.kind === 'feature') {
+      const data = this.renderer.features;
+      const f = data?.features[t.id];
+      if (!data || !f) return this.close();
+      el.append(header(FEATURE_TITLES[f.kind], () => this.close()));
+      el.append(
+        nameRow(
+          featureLabel(w, data, f),
+          (v) => {
+            this.doc.begin();
+            renameFeature(this.doc.world, data, f, v);
+            this.doc.commit(`Rename ${FEATURE_TITLES[f.kind].toLowerCase()}`, { kind: 'meta' });
+          },
+          () => makeFeatureName(f.kind, createRng(`${w.params.seed}/feature/${Math.random()}`), null),
+        ),
+      );
+      if (f.name !== featureLabel(w, data, f)) {
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        actions.append(
+          button(`Use generated name (${f.name})`, () => {
+            this.doc.begin();
+            renameFeature(this.doc.world, data, f, null);
+            this.doc.commit('Reset name', { kind: 'meta' });
+          }),
+        );
+        el.append(actions);
+      }
     } else {
       el.append(header('Map title', () => this.close()));
       el.append(
@@ -195,6 +233,16 @@ export class Inspector {
     el.style.top = `${Math.max(8, y)}px`;
   }
 }
+
+const FEATURE_TITLES: Record<FeatureKind, string> = {
+  range: 'Mountain range',
+  forest: 'Forest',
+  desert: 'Desert',
+  lake: 'Lake',
+  ocean: 'Ocean',
+  sea: 'Sea',
+  bay: 'Bay',
+};
 
 function header(text: string, onClose: () => void): HTMLElement {
   const h = document.createElement('h3');

@@ -1,6 +1,8 @@
 import type { Settlement } from '../gen/political';
 import type { World } from '../gen/world';
 import type { KingdomShape } from './political';
+import { GLYPH_IDS, GLYPHS, type GlyphKind } from './glyphs';
+import { getAtlas, tierIndex, TIERS } from './sprites';
 import type { MapStyle } from './style';
 
 /** Maps world coordinates to the target context's pixel space. */
@@ -20,14 +22,14 @@ export interface ScreenView {
   bounds?: { x0: number; y0: number; x1: number; y1: number };
 }
 
-interface Box {
+export interface Box {
   x0: number;
   y0: number;
   x1: number;
   y1: number;
 }
 
-const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+export const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
 /** Where each settlement's icon and label ended up, for hit-testing. */
 export interface PlacedSettlement {
@@ -131,17 +133,56 @@ export function drawSettlements(
 
   ctx.save();
   ctx.lineJoin = 'round';
+  // Settlement pictures grow a little as you zoom in (they read as places, not dots).
+  const boost = Math.min(1.6, Math.max(0.85, Math.pow(view.zoomRatio, 0.3)));
+  const sym = style.symbols;
   for (const s of list) {
     if (s.kind === 'village' && !showVillages) continue;
     if (s.kind === 'town' && !showTowns) continue;
     const sx = s.x * view.scale + view.ox;
     const sy = s.y * view.scale + view.oy;
     if (sx < -100 || sy < -40 || sx > view.width + 100 || sy > view.height + 40) continue;
-    const r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
-    const iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
+    let r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
+    let iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
+    let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
+    if (sym) {
+      // A picture from the sprite atlas: castle, walled town or a few houses (plus an anchor for ports).
+      const kind: GlyphKind = s.kind === 'capital' ? 'castle' : s.kind === 'town' ? 'walled' : 'village';
+      const ids = GLYPH_IDS[kind];
+      const g = GLYPHS[ids[s.id % ids.length]];
+      const unit = (s.kind === 'capital' ? 8 : s.kind === 'town' ? 6.2 : 4.8) * u * boost;
+      const x0 = sx - g.ax * unit;
+      const y0 = sy - g.ay * unit;
+      const w = g.w * unit;
+      const h = g.h * unit;
+      iconBox = { x0: x0 + w * 0.06, y0: y0 + h * 0.05, x1: x0 + w * 0.94, y1: y0 + h * 0.95 };
+      r = Math.max(w, h) * 0.42;
+      const anc = GLYPHS[GLYPH_IDS.anchor[0]];
+      const au = unit * (s.kind === 'village' ? 1.05 : s.kind === 'town' ? 0.95 : 0.8);
+      const ax0 = iconBox.x1 - anc.w * au * 0.45;
+      const ay0 = iconBox.y1 - anc.h * au * 0.75;
+      if (s.port) iconBox = { ...iconBox, x1: Math.max(iconBox.x1, ax0 + anc.w * au), y1: Math.max(iconBox.y1, ay0 + anc.h * au) };
+      const highlight = s.id === opts.highlight;
+      draw = () => {
+        if (highlight) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r * 1.25, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 210, 90, 0.45)';
+          ctx.fill();
+        }
+        const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
+        const k = g.id * 4;
+        ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
+        if (s.port) {
+          const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
+          const j = anc.id * 4;
+          ctx.drawImage(b.canvas, b.rects[j], b.rects[j + 1], b.rects[j + 2], b.rects[j + 3], ax0, ay0, anc.w * au, anc.h * au);
+        }
+      };
+    }
     const ps: PlacedSettlement = { id: s.id, sx, sy, r };
     if (opts.icons) {
-      drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
+      draw();
       boxes.push(iconBox);
     }
     if (opts.labels) {
@@ -149,12 +190,14 @@ export function drawSettlements(
       const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
       ctx.font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
       const tw = ctx.measureText(s.name).width;
-      const gap = r + 3 * u;
+      const gap = 3 * u;
+      const ib = opts.icons ? iconBox : { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
+      const midY = (ib.y0 + ib.y1) / 2;
       const candidates: [number, number, CanvasTextAlign][] = [
-        [sx + gap, sy, 'left'],
-        [sx - gap, sy, 'right'],
-        [sx, sy - gap - size * 0.55, 'center'],
-        [sx, sy + gap + size * 0.55, 'center'],
+        [ib.x1 + gap, midY, 'left'],
+        [ib.x0 - gap, midY, 'right'],
+        [sx, ib.y0 - gap - size * 0.55, 'center'],
+        [sx, ib.y1 + gap + size * 0.55, 'center'],
       ];
       for (const [lx, ly, align] of candidates) {
         const x0 = align === 'left' ? lx : align === 'right' ? lx - tw : lx - tw / 2;

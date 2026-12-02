@@ -13,7 +13,7 @@ import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
 import { blankWorld, generateTitle, type World } from './gen/world';
 import type { RenderBuild } from './render/build';
-import { runWorldJob } from './worker/client';
+import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { autosave } from './io/autosave';
@@ -60,6 +60,7 @@ const store = {
 };
 
 const renderer = new Renderer(canvas, styleById(store.get('fmg.style') ?? 'vintage'));
+renderer.roadsJob = runRoadsJob;
 const initialParams: MapParams = readParamsFromHash() ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
 // A cheap empty world stands in until the first real one arrives from the worker.
 const doc = new MapDoc(blankWorld(initialParams));
@@ -141,6 +142,7 @@ const tools = new Tools(
     inspectSettlement: (id, x, y) => inspector.settlement(id, x, y),
     inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),
     inspectTitle: (x, y) => inspector.title(x, y),
+    inspectFeature: (id, x, y) => inspector.feature(id, x, y),
     closeInspector: () => inspector.close(),
   },
   $('toolbar'),
@@ -162,7 +164,10 @@ function redo(): void {
 doc.onChange((kind: ChangeKind) => {
   const world = doc.world;
   const sizeChanged = renderer.world?.params.width !== world.params.width || renderer.world?.params.height !== world.params.height;
-  if (kind === 'all' || renderer.world !== world) {
+  const sameTerrain = !!renderer.world && renderer.world.heights === world.heights && renderer.world.hydro === world.hydro && !sizeChanged;
+  if (kind !== 'all' && renderer.world !== world && sameTerrain) {
+    renderer.swapWorld(world);
+  } else if (kind === 'all' || renderer.world !== world) {
     const b = builds.get(world);
     if (b) renderer.adopt(b);
     else renderer.setWorld(world);
@@ -340,11 +345,14 @@ const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
   biomes: 'Biomes',
   symbols: 'Symbols',
   rivers: 'Rivers',
+  roads: 'Roads',
   coastline: 'Coastline',
   political: 'Realms',
   borders: 'Borders',
   settlements: 'Settlements',
   labels: 'Labels',
+  places: 'Place names',
+  seaDecor: 'Ships & monsters',
   decorations: 'Compass & scale',
   title: 'Title',
 };

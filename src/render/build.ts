@@ -1,3 +1,5 @@
+import { buildFeatures, type FeatureData } from '../gen/features';
+import { buildRoads, type Roads } from '../gen/roads';
 import type { World } from '../gen/world';
 import type { LandColoring, MapStyle } from './style';
 import { buildSymbolData, type SymbolData } from './symbols';
@@ -19,6 +21,8 @@ export interface RenderBuild {
   fields: TerrainFields;
   vectors: VectorData;
   symbols: SymbolData | null;
+  roads: Roads;
+  features: FeatureData;
 }
 
 export function buildRender(world: World, style: MapStyle, mode: LandColoring): RenderBuild {
@@ -37,6 +41,8 @@ export function buildRender(world: World, style: MapStyle, mode: LandColoring): 
     fields,
     vectors: buildVectorData(world, style),
     symbols: style.symbols ? buildSymbolData(world) : null,
+    roads: buildRoads(world),
+    features: buildFeatures(world),
   };
 }
 
@@ -49,5 +55,9 @@ export function buildTransferables(b: RenderBuild): ArrayBuffer[] {
   add(b.terrain.data);
   for (const a of Object.values(b.fields)) add(a);
   if (b.symbols) for (const l of b.symbols.lods) for (const a of [l.x, l.y, l.s, l.g]) add(a);
+  for (const l of b.roads.lines) add(l.pts);
+  add(b.features.land);
+  add(b.features.water);
+  for (const f of b.features.features) add(f.spine);
   return [...out];
 }

@@ -1,11 +1,14 @@
+import { buildFeatures, type FeatureData } from '../gen/features';
 import { LAKE, LAND, OCEAN } from '../gen/hydrology';
+import { buildRoads, type Roads } from '../gen/roads';
 import type { World } from '../gen/world';
 import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
+import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
 import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
-import { GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
+import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
 import { buildSymbols, lodFor, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
@@ -24,11 +27,16 @@ export interface LayerVisibility {
   biomes: boolean;
   symbols: boolean;
   rivers: boolean;
+  roads: boolean;
   coastline: boolean;
   political: boolean;
   borders: boolean;
   settlements: boolean;
   labels: boolean;
+  /** Names of mountain ranges, woods, deserts, lakes and seas. */
+  places: boolean;
+  /** Ships and sea serpents. */
+  seaDecor: boolean;
   decorations: boolean;
   title: boolean;
 }
@@ -37,11 +45,14 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   biomes: true,
   symbols: true,
   rivers: true,
+  roads: true,
   coastline: true,
   political: true,
   borders: true,
   settlements: true,
   labels: true,
+  places: true,
+  seaDecor: true,
   decorations: true,
   title: true,
 };
@@ -80,6 +91,17 @@ export class Renderer {
   toolOverlay: ((ctx: CanvasRenderingContext2D, dpr: number) => void) | null = null;
   /** Where settlements were drawn last frame, in CSS pixels (for hit-testing). */
   placed: PlacedSettlement[] = [];
+  /** Where feature names were drawn last frame, in CSS pixels (for hit-testing). */
+  placedFeatures: PlacedFeature[] = [];
+  /** Named regions (ranges, woods, seas…) and sea decorations. */
+  features: FeatureData | null = null;
+  /** Computes roads off the page (set by the app); roads are recomputed here otherwise. */
+  roadsJob: ((w: World) => Promise<Roads>) | null = null;
+  private roads: { data: Roads; major: Path2D; minor: Path2D } | null = null;
+  /** Settlements the current roads were built for. */
+  private roadsKey = '';
+  private roadsPending = 0;
+  private overlayFeatures: PlacedFeature[] = [];
   /** Cell rectangles that symbols must not cover (settlements and their labels). */
   private symbolKeepOut: { x0: number; y0: number; x1: number; y1: number }[] = [];
   private scratch?: HTMLCanvasElement;
@@ -141,6 +163,16 @@ export class Renderer {
     this.rebuild();
   }
 
+  /**
+   * Same terrain, new political or naming state (an undo of a rename, a moved
+   * town…): keep every terrain cache, refresh the realms and roads.
+   */
+  swapWorld(world: World): void {
+    this.world = world;
+    this.rebuildPolitical();
+    this.relayout();
+  }
+
   setStyle(style: MapStyle): void {
     this.style = style;
     this.rebuild();
@@ -174,6 +206,8 @@ export class Renderer {
     this.fields = build.fields;
     this.vectors = vectorPaths(build.vectors);
     this.symbols = build.symbols ? symbolsFromData(build.symbols) : null;
+    this.features = build.features;
+    this.setRoads(build.roads, settlementKey(build.world));
     this.rebuildPolitical();
     this.relayout();
   }
@@ -185,14 +219,48 @@ export class Renderer {
     this.rebuildTerrain();
     this.vectors = buildVectors(this.world, this.style);
     this.symbols = this.style.symbols ? buildSymbols(this.world) : null;
+    this.features = buildFeatures(this.world);
+    this.setRoads(buildRoads(this.world), settlementKey(this.world));
     this.rebuildPolitical();
     this.relayout();
+  }
+
+  private setRoads(data: Roads, key: string): void {
+    const major = new Path2D();
+    const minor = new Path2D();
+    for (const l of data.lines) {
+      const path = l.kind === 'major' ? major : minor;
+      path.moveTo(l.pts[0], l.pts[1]);
+      for (let i = 2; i < l.pts.length; i += 2) path.lineTo(l.pts[i], l.pts[i + 1]);
+    }
+    this.roads = { data, major, minor };
+    this.roadsKey = key;
+  }
+
+  /** Settlements were added, moved, deleted or promoted: lay the roads again (off the page). */
+  private refreshRoads(): void {
+    const w = this.world;
+    if (!w) return;
+    const key = settlementKey(w);
+    if (key === this.roadsKey) return;
+    this.roadsKey = key;
+    const job = ++this.roadsPending;
+    const run = this.roadsJob ?? ((x: World) => Promise.resolve(buildRoads(x)));
+    run(w)
+      .then((roads) => {
+        // Only if nothing changed meanwhile.
+        if (job !== this.roadsPending || this.world !== w || settlementKey(w) !== key) return;
+        this.setRoads(roads, key);
+        this.requestDraw();
+      })
+      .catch(() => {});
   }
 
   /** Borders, names or settlements changed. */
   rebuildPolitical(): void {
     if (!this.world) return;
     this.kingdoms = buildKingdomShapes(this.world);
+    this.refreshRoads();
     this.requestDraw();
   }
 
@@ -576,6 +644,10 @@ export class Renderer {
       this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       const placed = this.drawOverlay(ctx, screen);
+      this.placedFeatures = this.overlayFeatures.map((f) => ({
+        id: f.id,
+        boxes: f.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })),
+      }));
       // Store hit-test data in CSS pixels.
       this.placed = placed.map((p) => ({
         ...p,
@@ -663,9 +735,13 @@ export class Renderer {
       ctx.stroke(vec.coast);
     }
 
+    if (L.seaDecor && this.features && style.symbols && !stale) this.drawSeaDecor(ctx, view, pxPerUnit);
+
     // Hand-drawn relief and woods sit on top of rivers and coast (nearer peaks hide
     // what is behind them), under borders and labels.
     if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, pxPerUnit);
+
+    if (L.roads && this.roads && !stale) this.drawRoads(ctx, pxPerUnit);
 
     if (L.borders && !stale) {
       ctx.save();
@@ -689,6 +765,91 @@ export class Renderer {
   }
 
   /**
+   * Roads: dashed major roads, dotted minor ones (only once zoomed in a bit),
+   * and plank bridges where they cross rivers. Widths and dashes are set in
+   * screen pixels, growing gently with the zoom.
+   */
+  private drawRoads(ctx: CanvasRenderingContext2D, pxPerUnit: number): void {
+    const r = this.roads!;
+    const rs = this.style.roads;
+    const grow = Math.sqrt(Math.max(1, pxPerUnit / 3));
+    const px = 1 / pxPerUnit;
+    const major = 1.6 * grow * px;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const showMinor = pxPerUnit >= 2.6;
+    if (showMinor) {
+      const w = major * 0.75;
+      ctx.strokeStyle = rs.minor;
+      ctx.lineWidth = w;
+      ctx.setLineDash([0.001, w * 2.6]);
+      ctx.stroke(r.minor);
+    }
+    ctx.strokeStyle = rs.color;
+    ctx.lineWidth = major;
+    ctx.setLineDash([major * 3.6, major * 2.4]);
+    ctx.stroke(r.major);
+    ctx.setLineDash([]);
+    // Bridges: a short deck with two rails, across the river, along the road.
+    if (pxPerUnit >= 2.2 && this.layers.rivers) {
+      const len = Math.max(1.6, 12 * grow * px);
+      const wid = Math.max(0.8, 5 * grow * px);
+      for (const b of r.data.bridges) {
+        if (!b.major && !showMinor) continue;
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle);
+        ctx.fillStyle = rs.bridge;
+        ctx.fillRect(-len / 2, -wid / 2, len, wid);
+        ctx.strokeStyle = rs.color;
+        ctx.lineWidth = Math.max(px * 1.2, wid * 0.22);
+        ctx.beginPath();
+        ctx.moveTo(-len / 2, -wid / 2);
+        ctx.lineTo(len / 2, -wid / 2);
+        ctx.moveTo(-len / 2, wid / 2);
+        ctx.lineTo(len / 2, wid / 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Ships and sea serpents, from the big sprite atlas, kept off the title and compass. */
+  private drawSeaDecor(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
+    const style = this.style.symbols!;
+    const d = this.decor;
+    ctx.save();
+    ctx.imageSmoothingQuality = 'low';
+    for (const s of this.features!.decor) {
+      const g = GLYPHS[GLYPH_IDS[s.kind][s.variant % GLYPH_IDS[s.kind].length]];
+      const k = s.size / g.w;
+      const x0 = s.x - g.ax * k;
+      const y0 = s.y - g.ay * k;
+      const w = g.w * k;
+      const h = g.h * k;
+      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
+      if (d) {
+        const hit = (x: number, y: number, bw: number, bh: number) => x < x0 + w && x + bw > x0 && y < y0 + h && y + bh > y0;
+        if (this.layers.title && hit(d.title.x, d.title.y, d.title.w, d.title.h)) continue;
+        if (this.layers.decorations && hit(d.compass.x - d.compass.r * 1.3, d.compass.y - d.compass.r * 1.3, d.compass.r * 2.6, d.compass.r * 2.6)) continue;
+        if (this.layers.decorations && hit(d.scale.x, d.scale.y, d.scale.len, d.scale.h)) continue;
+      }
+      const a = getAtlas(this.style.id, style, TIERS[tierIndex(pxPerUnit * k)], 'big');
+      const r = g.id * 4;
+      if (s.flip) {
+        ctx.save();
+        ctx.translate(s.x, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], -g.ax * k, y0, w, h);
+        ctx.restore();
+      } else ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+    }
+    ctx.restore();
+  }
+
+  /**
    * Stamp glyph sprites, back to front. The level of detail and the atlas
    * resolution follow the zoom; glyphs that would cover a settlement or its
    * label (`symbolKeepOut`, in cells) are skipped.
@@ -704,7 +865,7 @@ export class Renderer {
     const atlasFor = (big: boolean, need: number): Atlas => {
       const ti = tierIndex(need);
       const k = ti * 2 + (big ? 1 : 0);
-      return (atlases[k] ??= getAtlas(this.style.id, style, TIERS[ti], big));
+      return (atlases[k] ??= getAtlas(this.style.id, style, TIERS[ti], big ? 'big' : 'small'));
     };
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
@@ -873,12 +1034,31 @@ export class Renderer {
     }
     if (this.previewing) return [];
     if (L.labels && L.political) avoid.push(...drawKingdomLabels(ctx, world, this.kingdoms, this.style, view));
-    if (!L.settlements && !L.labels) return [];
-    return drawSettlements(ctx, world, this.style, view, {
-      icons: L.settlements,
-      labels: L.labels,
-      avoid,
-      highlight: this.highlight,
-    });
+    this.overlayFeatures = [];
+    if (!L.settlements && !L.labels && !L.places) return [];
+    const placed =
+      L.settlements || L.labels
+        ? drawSettlements(ctx, world, this.style, view, {
+            icons: L.settlements,
+            labels: L.labels,
+            avoid,
+            highlight: this.highlight,
+          })
+        : [];
+    // Region names go last and keep clear of every town, its picture and its name.
+    if (L.places && this.features) {
+      const taken = [...avoid];
+      for (const p of placed) {
+        taken.push({ x0: p.sx - p.r, y0: p.sy - p.r, x1: p.sx + p.r, y1: p.sy + p.r });
+        if (p.label) taken.push(p.label);
+      }
+      this.overlayFeatures = drawFeatureLabels(ctx, world, this.features, this.style, view, taken);
+    }
+    return placed;
   }
+}
+
+/** Everything about the settlements that the road network depends on. */
+function settlementKey(w: World): string {
+  return w.political.settlements.map((s) => `${s.id}:${s.x},${s.y}:${s.kind[0]}`).join('|') + `#${w.params.width}x${w.params.height}`;
 }

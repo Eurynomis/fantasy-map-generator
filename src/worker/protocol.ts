@@ -1,4 +1,5 @@
 import type { MapParams } from '../gen/params';
+import type { Roads } from '../gen/roads';
 import type { World } from '../gen/world';
 import type { RenderBuild } from '../render/build';
 import type { LandColoring } from '../render/style';
@@ -15,7 +16,17 @@ export type WorkerRequest =
   | (Base & { op: 'rederive'; world: World })
   | (Base & { op: 'render'; world: World });
 
-export type WorkerResponse = { id: number; ok: true; build: RenderBuild } | { id: number; ok: false; error: string };
+/** Just the roads, after settlements were added, moved or deleted. */
+export interface RoadsRequest {
+  id: number;
+  op: 'roads';
+  world: World;
+}
+
+export type WorkerResponse =
+  | { id: number; ok: true; build: RenderBuild }
+  | { id: number; ok: true; roads: Roads }
+  | { id: number; ok: false; error: string };
 
 /** A request without its id (the client assigns one). */
 export type WorldJob = WorkerRequest extends infer R ? (R extends WorkerRequest ? Omit<R, 'id'> : never) : never;

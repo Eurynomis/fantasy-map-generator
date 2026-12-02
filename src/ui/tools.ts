@@ -22,6 +22,7 @@ export interface ToolHost {
   inspectSettlement(id: number, sx: number, sy: number): void;
   inspectKingdom(id: number, sx: number, sy: number): void;
   inspectTitle(sx: number, sy: number): void;
+  inspectFeature(id: number, sx: number, sy: number): void;
   closeInspector(): void;
 }
 
@@ -407,6 +408,13 @@ export class Tools {
     if (renderer.decor && renderer.layers.title && hitTitle(renderer.decor, wx, wy)) {
       this.host.inspectTitle(p.x, p.y);
       return;
+    }
+    // A mountain range, wood, desert, lake or sea name.
+    for (const f of renderer.placedFeatures) {
+      if (f.boxes.some((b) => p.x >= b.x0 - 2 && p.x <= b.x1 + 2 && p.y >= b.y0 - 2 && p.y <= b.y1 + 2)) {
+        this.host.inspectFeature(f.id, p.x, p.y);
+        return;
+      }
     }
     const { width: W, height: H } = doc.world.params;
     const x = Math.round(wx);

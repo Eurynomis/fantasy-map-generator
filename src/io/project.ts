@@ -1,4 +1,5 @@
 import { BIOMES, NO_OVERRIDE } from '../gen/biomes';
+import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
 import type { MapParams } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
@@ -26,6 +27,8 @@ export interface ProjectFile {
   lakeSeeds?: number[];
   settlements: Settlement[];
   kingdoms: Kingdom[];
+  /** Names the user gave to mountain ranges, woods, seas… (optional). */
+  featureNames?: FeatureName[];
 }
 
 export class ProjectError extends Error {
@@ -55,6 +58,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
     kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
+    ...(world.featureNames?.length ? { featureNames: world.featureNames.map((n) => ({ ...n })) } : {}),
   };
 }
 
@@ -94,7 +98,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, title, political },
+    world: { ...natural, title, political, featureNames: readFeatureNames(o.featureNames, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
@@ -184,6 +188,26 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
   });
   repairCapitals(settlements, kingdoms);
   return { settlements, kingdoms };
+}
+
+const FEATURE_KINDS: readonly FeatureKind[] = ['range', 'forest', 'desert', 'lake', 'ocean', 'sea', 'bay'];
+
+/** Optional; entries that do not make sense are dropped rather than failing the whole file. */
+function readFeatureNames(v: unknown, params: MapParams): FeatureName[] {
+  if (!Array.isArray(v)) return [];
+  const out: FeatureName[] = [];
+  for (const e of v.slice(0, 5000)) {
+    if (!e || typeof e !== 'object') continue;
+    const n = e as Obj;
+    const kind = n.kind as FeatureKind;
+    if (!FEATURE_KINDS.includes(kind) || typeof n.name !== 'string' || !n.name.trim()) continue;
+    if (!Number.isInteger(n.x) || !Number.isInteger(n.y)) continue;
+    const x = n.x as number;
+    const y = n.y as number;
+    if (x < 0 || y < 0 || x >= params.width || y >= params.height) continue;
+    out.push({ kind, x, y, name: n.name.trim().slice(0, 80) });
+  }
+  return out;
 }
 
 /** Every kingdom needs a capital settlement; every capital belongs to exactly one kingdom. */

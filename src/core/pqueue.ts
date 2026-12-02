@@ -27,6 +27,10 @@ export class MinHeap {
     this.pri[i] = priority;
   }
 
+  clear(): void {
+    this.n = 0;
+  }
+
   /** Priority of the top element (undefined behaviour when empty). */
   peekPriority(): number {
     return this.pri[0];

@@ -1,4 +1,5 @@
-import { blankWorld, generateWorld, rederiveWorld } from '../gen/world';
+import { buildRoads, type Roads } from '../gen/roads';
+import { blankWorld, generateWorld, rederiveWorld, type World } from '../gen/world';
 import { buildRender, type RenderBuild } from '../render/build';
 import { styleById } from '../render/style';
 import type { WorkerResponse, WorldJob } from './protocol';
@@ -10,7 +11,8 @@ import type { WorkerResponse, WorldJob } from './protocol';
  */
 let worker: Worker | null | undefined;
 let seq = 0;
-const pending = new Map<number, { resolve: (b: RenderBuild) => void; reject: (e: Error) => void }>();
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const pending = new Map<number, { resolve: (b: any) => void; reject: (e: Error) => void }>();
 
 function getWorker(): Worker | null {
   if (worker !== undefined) return worker;
@@ -21,8 +23,8 @@ function getWorker(): Worker | null {
       const p = pending.get(r.id);
       if (!p) return;
       pending.delete(r.id);
-      if (r.ok) p.resolve(r.build);
-      else p.reject(new Error(r.error));
+      if (!r.ok) p.reject(new Error(r.error));
+      else p.resolve('build' in r ? r.build : r.roads);
     };
     worker.onerror = (e) => {
       // A broken worker (e.g. failed to load): fail what's pending, work on the page from now on.
@@ -50,5 +52,16 @@ export function runWorldJob(job: WorldJob): Promise<RenderBuild> {
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
     w.postMessage({ ...job, id });
+  });
+}
+
+/** Recompute the road network for `world` off the page. */
+export function runRoadsJob(world: World): Promise<Roads> {
+  const w = getWorker();
+  if (!w) return Promise.resolve().then(() => buildRoads(world));
+  const id = ++seq;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    w.postMessage({ op: 'roads', world, id });
   });
 }

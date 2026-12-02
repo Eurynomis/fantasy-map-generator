@@ -125,6 +125,16 @@ describe.each([
     expect(at(4)).toBeGreaterThan(at(1.8));
   });
 
+  it('draws ripple lines that stand out from the water by the shore', () => {
+    // The ripple colour laid over the shore band of the sea, against the bare sea there.
+    const sea = style.waterColor(0.05).map((v) => v * (1 - style.shoreTint * 0.6));
+    const m = style.ripples.color.match(/rgba\(([^)]+)\)/)!;
+    const [r, g, b, a] = m[1].split(',').map(Number);
+    const over = [r * a + sea[0] * (1 - a), g * a + sea[1] * (1 - a), b * a + sea[2] * (1 - a)];
+    expect(Math.abs(luma(over as [number, number, number]) - luma(sea as [number, number, number]))).toBeGreaterThan(0.12);
+    expect(style.ripples.count).toBe(4);
+  });
+
   it('rings the coast with 3–4 ripple lines', () => {
     expect(style.ripples.count).toBeGreaterThanOrEqual(3);
     expect(style.ripples.count).toBeLessThanOrEqual(4);

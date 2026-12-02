@@ -175,7 +175,8 @@ export const VIVID: MapStyle = {
   coastShadow: 0.12,
   shoreTint: 0.2,
   coast: { color: '#14202c', width: 0.55 },
-  ripples: { color: 'rgba(24, 52, 80, 0.42)', width: 0.2, count: 3 },
+  // Light lines on the darker shore band read like the white wash of waves.
+  ripples: { color: 'rgba(226, 240, 248, 0.62)', width: 0.2, count: 4 },
   river: { color: '#3d8fc4', minWidth: 0.35, maxWidth: 2.6 },
   symbols: {
     ink: '#1d1a17',

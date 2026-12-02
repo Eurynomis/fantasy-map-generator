@@ -688,7 +688,7 @@ export class Renderer {
     if (L.coastline && vec.ripples.length) {
       ctx.strokeStyle = style.ripples.color;
       vec.ripples.forEach((p, i) => {
-        ctx.globalAlpha = 1 - i * 0.25;
+        ctx.globalAlpha = [1, 0.7, 0.45, 0.25][i] ?? 0.2;
         ctx.lineWidth = Math.max(style.ripples.width, minLine * 0.7);
         ctx.stroke(p);
       });
@@ -733,7 +733,8 @@ export class Renderer {
 
     if (L.coastline) {
       ctx.strokeStyle = style.coast.color;
-      ctx.lineWidth = Math.max(style.coast.width, minLine);
+      // Heavy ink: never thinner than ~1.6 device pixels, even zoomed out.
+      ctx.lineWidth = Math.max(style.coast.width, minLine * 1.6);
       ctx.stroke(vec.coast);
     }
 
@@ -793,7 +794,7 @@ export class Renderer {
     }
     ctx.strokeStyle = rs.color;
     ctx.lineWidth = major;
-    ctx.setLineDash([major * 3.6, major * 2.4]);
+    ctx.setLineDash([major * rs.dash[0], major * rs.dash[1]]);
     ctx.stroke(r.major);
     ctx.setLineDash([]);
     // Bridges: a short deck with two rails, across the river, along the road.

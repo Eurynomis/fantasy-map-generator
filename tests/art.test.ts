@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { LAND } from '../src/gen/hydrology';
 import type { MapParams } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
+import { hexToRgb } from '../src/render/color';
 import { type MapStyle, VINTAGE, VIVID } from '../src/render/style';
+import { buildVectorData } from '../src/render/vectors';
 import { prepareTerrain, rasterTerrain } from '../src/render/terrain';
 
 const params: MapParams = { seed: 'ember-vale-5894', width: 288, height: 192, waterRatio: 0.55, continents: 3, riverDensity: 1, kingdoms: 5, settlementDensity: 1 };
@@ -86,5 +88,42 @@ describe.each([
       }
     expect(mean(rim)).toBeLessThan(0.96);
     expect(mean(mid)).toBeGreaterThan(0.995);
+  });
+});
+
+/** CSS colour (hex or rgba) to [r, g, b]. */
+const rgb = (css: string): [number, number, number] => {
+  const m = css.match(/rgba?\(([^)]+)\)/);
+  if (m) {
+    const [r, g, b] = m[1].split(',').map(Number);
+    return [r, g, b];
+  }
+  return hexToRgb(css) as [number, number, number];
+};
+const luma = ([r, g, b]: [number, number, number]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+describe.each([
+  ['Vintage', VINTAGE],
+  ['Vivid', VIVID],
+] as const)('%s linework', (_name, style) => {
+  it('inks the coast heavily', () => {
+    expect(style.coast.width).toBeGreaterThanOrEqual(0.55);
+    expect(luma(rgb(style.coast.color))).toBeLessThan(0.2);
+  });
+
+  it('rings the coast with 3–4 ripple lines', () => {
+    expect(style.ripples.count).toBeGreaterThanOrEqual(3);
+    expect(style.ripples.count).toBeLessThanOrEqual(4);
+    expect(buildVectorData(world, style).ripples).toHaveLength(style.ripples.count);
+  });
+
+  it('tells roads and borders apart at a glance', () => {
+    const road = rgb(style.roads.color);
+    const border = rgb(style.political.border.color);
+    expect(Math.hypot(road[0] - border[0], road[1] - border[1], road[2] - border[2])).toBeGreaterThan(110);
+    // Roads are plain dashes, borders dash-dot, and darker.
+    expect(style.roads.dash).toHaveLength(2);
+    expect(style.political.border.dash.length).toBeGreaterThanOrEqual(4);
+    expect(luma(border)).toBeLessThan(luma(road) - 0.1);
   });
 });

@@ -40,7 +40,7 @@ export function buildVectors(world: World, style: MapStyle): VectorLayers {
 
 export function buildVectorData(world: World, style: MapStyle): VectorData {
   const field = shorelineField(world);
-  const levels = [-0.016, -0.042, -0.08].slice(0, style.ripples.count);
+  const levels = [-0.014, -0.034, -0.062, -0.1].slice(0, style.ripples.count);
   return {
     coast: contourData(world, field, 0, 4),
     ripples: levels.map((level) => contourData(world, field, level, 6)),

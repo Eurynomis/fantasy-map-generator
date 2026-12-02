@@ -89,8 +89,8 @@ export interface MapStyle {
     waterHalo: string;
   };
   settlement: { fill: string; stroke: string; capital: string };
-  /** Roads: dashed major roads, dotted minor ones, plank bridges. */
-  roads: { color: string; minor: string; bridge: string; casing: string };
+  /** Roads: dashed major roads (dash and gap in road widths), dotted minor ones, plank bridges. */
+  roads: { color: string; minor: string; bridge: string; casing: string; dash: [number, number] };
   decor: {
     ink: string;
     paper: string;
@@ -171,8 +171,8 @@ export const VIVID: MapStyle = {
   vignette: 0.22,
   coastShadow: 0.12,
   shoreTint: 0.2,
-  coast: { color: 'rgba(20, 40, 60, 0.75)', width: 0.3 },
-  ripples: { color: 'rgba(255, 255, 255, 0.22)', width: 0.22, count: 2 },
+  coast: { color: '#14202c', width: 0.55 },
+  ripples: { color: 'rgba(24, 52, 80, 0.42)', width: 0.2, count: 3 },
   river: { color: '#3d8fc4', minWidth: 0.35, maxWidth: 2.6 },
   symbols: {
     ink: '#1d1a17',
@@ -209,7 +209,8 @@ export const VIVID: MapStyle = {
     fillAlpha: 0.22,
     bandAlpha: 0.5,
     bandWidth: 3,
-    border: { color: 'rgba(40, 20, 20, 0.8)', width: 0.45, dash: [1.6, 0.9] },
+    // Borders: a near-black dash-dot line over a band of the kingdom's colour (roads are red dashes).
+    border: { color: 'rgba(28, 26, 36, 0.88)', width: 0.42, dash: [2.2, 0.8, 0.35, 0.8] },
   },
   labels: {
     font: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
@@ -222,7 +223,7 @@ export const VIVID: MapStyle = {
     waterHalo: 'rgba(230, 244, 252, 0.55)',
   },
   settlement: { fill: '#fdfaf2', stroke: '#2a2118', capital: '#c0392b' },
-  roads: { color: '#b2382a', minor: '#8c3a2c', bridge: '#f3ead2', casing: 'rgba(255, 248, 230, 0.55)' },
+  roads: { color: '#b8402c', minor: '#a3483a', bridge: '#f3ead2', casing: 'rgba(255, 248, 230, 0.55)', dash: [2.2, 1.9] },
   decor: {
     ink: '#1f2a36',
     paper: 'rgba(250, 247, 238, 0.92)',
@@ -279,8 +280,8 @@ export const VINTAGE: MapStyle = {
   vignette: 0.3,
   coastShadow: 0.12,
   shoreTint: 0.14,
-  coast: { color: '#3a2a1c', width: 0.5 },
-  ripples: { color: 'rgba(70, 55, 35, 0.32)', width: 0.22, count: 3 },
+  coast: { color: '#2a1a0e', width: 0.7 },
+  ripples: { color: 'rgba(62, 46, 28, 0.5)', width: 0.2, count: 4 },
   river: { color: '#5e6f74', minWidth: 0.3, maxWidth: 1.9 },
   symbols: {
     ink: '#3b2414',
@@ -316,7 +317,7 @@ export const VINTAGE: MapStyle = {
     fillAlpha: 0.1,
     bandAlpha: 0.38,
     bandWidth: 2.4,
-    border: { color: 'rgba(90, 40, 28, 0.85)', width: 0.4, dash: [1.4, 0.7, 0.3, 0.7] },
+    border: { color: 'rgba(42, 26, 16, 0.9)', width: 0.4, dash: [2.2, 0.8, 0.35, 0.8] },
   },
   labels: {
     font: '"IM Fell English", Georgia, "Times New Roman", serif',
@@ -329,7 +330,7 @@ export const VINTAGE: MapStyle = {
     waterHalo: 'rgba(214, 214, 186, 0.5)',
   },
   settlement: { fill: '#efe3c2', stroke: '#2b1d12', capital: '#8e2a1c' },
-  roads: { color: '#6e3a20', minor: '#7a4a2a', bridge: '#efe2c2', casing: 'rgba(240, 228, 196, 0.5)' },
+  roads: { color: '#ad4a2e', minor: '#9a5434', bridge: '#efe2c2', casing: 'rgba(240, 228, 196, 0.5)', dash: [2.2, 1.9] },
   decor: {
     ink: '#3a2a1c',
     paper: 'rgba(240, 228, 196, 0.95)',

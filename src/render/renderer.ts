@@ -5,7 +5,7 @@ import type { World } from '../gen/world';
 import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
-import { drawKingdomLabels, drawSettlements, type PlacedSettlement, type ScreenView } from './labels';
+import { drawKingdomLabels, drawSettlements, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
@@ -103,6 +103,10 @@ export class Renderer {
   private roadsPending = 0;
   private overlayFeatures: PlacedFeature[] = [];
   /** Cell rectangles that symbols must not cover (settlements and their labels). */
+  /** Realm and region name boxes (screen px) from the last overlay layout. */
+  private overlayNameBoxes: Box[] = [];
+  /** Cells that landmarks keep clear of: towns, their names, and realm and region names. */
+  private landmarkKeepOut: CellRect[] = [];
   private symbolKeepOut: { x0: number; y0: number; x1: number; y1: number }[] = [];
   private scratch?: HTMLCanvasElement;
   /** Sprites stamped in the last frame (for diagnostics). */
@@ -931,7 +935,7 @@ export class Renderer {
   /** Windmills, churches, towers and ruins (once zoomed in a little), kept off every name. */
   private drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
     const sym = this.style.symbols!;
-    const keep = this.symbolKeepOut;
+    const keep = this.landmarkKeepOut;
     const S = 1.6;
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
@@ -1080,6 +1084,7 @@ export class Renderer {
       this.symbolKeepOut.push(toCells(p.sx - r, p.sy - r, p.sx + r, p.sy + r));
       if (p.label) this.symbolKeepOut.push(toCells(p.label.x0, p.label.y0, p.label.x1, p.label.y1));
     }
+    this.landmarkKeepOut = [...this.symbolKeepOut, ...this.overlayNameBoxes.map((b) => toCells(b.x0, b.y0, b.x1, b.y1))];
   }
 
   /**
@@ -1171,7 +1176,9 @@ export class Renderer {
       }
     }
     if (this.previewing) return [];
-    if (L.labels && L.political) avoid.push(...drawKingdomLabels(ctx, world, this.kingdoms, this.style, view));
+    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view) : [];
+    avoid.push(...realmBoxes);
+    this.overlayNameBoxes = [...realmBoxes];
     this.overlayFeatures = [];
     if (!L.settlements && !L.labels && !L.places) return [];
     const placed =
@@ -1191,6 +1198,7 @@ export class Renderer {
         if (p.label) taken.push(p.label);
       }
       this.overlayFeatures = drawFeatureLabels(ctx, world, this.features, this.style, view, taken);
+      for (const f of this.overlayFeatures) this.overlayNameBoxes.push(...f.boxes);
     }
     return placed;
   }

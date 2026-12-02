@@ -42,7 +42,7 @@ export const MAX_PROJECT_BYTES = 80 * 1024 * 1024;
 const MIN_SIDE = 64;
 const MAX_SIDE = 2048;
 const PALETTE = 10;
-const KINDS: readonly SettlementKind[] = ['capital', 'town', 'village'];
+const KINDS: readonly SettlementKind[] = ['capital', 'town', 'village', 'fort'];
 
 export async function serializeProject(world: World, style?: string): Promise<ProjectFile> {
   return {

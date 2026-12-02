@@ -5,11 +5,11 @@ import type { World } from '../gen/world';
 import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
-import { drawKingdomLabels, drawSettlements, pictureBoxes, type Box, type PlacedSettlement, type ScreenView } from './labels';
+import { drawKingdomLabels, drawSettlements, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
-import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
+import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
 import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
 import { containZoom, fitCamera, type FitInsets } from './fit';
 import { LANDMARK_SCALE } from './scale';
@@ -288,6 +288,12 @@ export class Renderer {
     if (!this.world) return;
     this.kingdoms = buildKingdomShapes(this.world);
     this.refreshRoads();
+    // Draw the pictures of this map's settlements while the page is idle, before anyone zooms in.
+    const sym = this.style.symbols;
+    if (sym && typeof document !== 'undefined') {
+      const w = this.world;
+      warmAtlas(this.style.id, sym, [...w.political.settlements.map((s) => settlementGlyph(w, s)), GLYPH_IDS.anchor[0], ...GLYPH_IDS.pier]);
+    }
     this.requestDraw();
   }
 
@@ -990,6 +996,7 @@ export class Renderer {
       const h = g.h * S;
       if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
       if (keep.some((k) => k.x0 < x0 + w && k.x1 > x0 && k.y0 < y0 + h && k.y1 > y0)) continue;
+      a.ensure(g.id);
       const r = g.id * 4;
       ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
     }

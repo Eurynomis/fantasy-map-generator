@@ -72,7 +72,7 @@ export class Tools {
   spines: Point[][] = [];
   strength = 0.5;
   biome: number = B.TEMPERATE_FOREST;
-  cityKind: 'town' | 'village' = 'town';
+  cityKind: 'town' | 'village' | 'fort' = 'town';
   /** Level tool: the height picked with Alt+click (null until one is picked), and the cell it came from. */
   levelTarget: number | null = null;
   private levelCell = -1;
@@ -233,9 +233,9 @@ export class Tools {
     if (t === 'city') {
       const g = document.createElement('div');
       g.className = 'chip-group';
-      for (const k of ['town', 'village'] as const) {
+      for (const k of ['town', 'village', 'fort'] as const) {
         const b = document.createElement('button');
-        b.textContent = k === 'town' ? 'Town' : 'Village';
+        b.textContent = { town: 'Town', village: 'Village', fort: 'Fort' }[k];
         b.setAttribute('aria-pressed', String(this.cityKind === k));
         b.addEventListener('click', () => {
           this.cityKind = k;
@@ -261,7 +261,7 @@ export class Tools {
       river: 'Drag from the source towards the sea — a channel is carved if needed',
       lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
-      city: 'Click on land to found a settlement',
+      city: 'Click on land to found a town or village, or build a fort',
       select: '',
     }[t];
     o.append(hint);

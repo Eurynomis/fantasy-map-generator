@@ -462,7 +462,7 @@ function nearestTownName(world: World, x: number, y: number, maxD: number): stri
   let best: string | null = null;
   let bd = maxD * maxD;
   for (const s of world.political.settlements) {
-    if (s.kind === 'village') continue;
+    if (s.kind === 'village' || s.kind === 'fort') continue;
     const d = (s.x - x) ** 2 + (s.y - y) ** 2;
     if (d < bd) {
       bd = d;

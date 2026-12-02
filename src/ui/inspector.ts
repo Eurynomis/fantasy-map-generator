@@ -105,7 +105,7 @@ export class Inspector {
       if (!s) return this.close();
       this.renderer.highlight = s.id;
       this.renderer.requestDraw();
-      el.append(header(s.kind === 'capital' ? 'Capital' : s.kind === 'town' ? 'Town' : 'Village', () => this.close()));
+      el.append(header({ capital: 'Capital', town: 'Town', village: 'Village', fort: 'Fort' }[s.kind], () => this.close()));
       el.append(
         nameRow(s.name, (v) => this.edit(`Rename ${s.name}`, () => (findSettlement(this.doc.world, t.id)!.name = v)), () => suggestName(w, s.y * w.params.width + s.x)),
       );
@@ -113,6 +113,7 @@ export class Inspector {
         ['capital', 'Capital'],
         ['town', 'Town'],
         ['village', 'Village'],
+        ['fort', 'Fort'],
       ];
       const g = document.createElement('div');
       g.className = 'chip-group row';

@@ -38,7 +38,14 @@ export interface SymbolStyle {
   water: string;
   /** Settlement pictures. */
   /** Settlement pictures: two wall colours (grey, cream) and two roof colours (red, brown). */
-  town: { ink: string; wall: string; wall2: string; wallShade: string; roof: string; roofShade: string; roof2: string; roofShade2: string; dark: string };
+  town: {
+    ink: string; wall: string; wall2: string; wallShade: string; roof: string; roofShade: string; roof2: string; roofShade2: string; dark: string;
+    /** Roof palettes [lit, shaded] by realm culture: red, purple slate, blue slate, brown. */
+    roofs: [string, string][];
+    /** Sandstone of castles and town walls, grey stone of forts: [lit, shaded]. */
+    castle: [string, string];
+    stone: [string, string];
+  };
   /** Ships and sea serpents. */
   sea: { hull: string; hullShade: string; sail: string; sailShade: string; flag: string; serpent: string; serpentShade: string; belly: string; wave: string };
 }
@@ -205,7 +212,12 @@ export const VIVID: MapStyle = {
     slope: 'rgba(50, 44, 32, 0.5)',
     reed: '#3c4a2c',
     water: 'rgba(40, 100, 150, 0.6)',
-    town: { ink: '#14110f', wall: '#cfccc5', wall2: '#efe5c9', wallShade: '#8f8b84', roof: '#b83d2c', roofShade: '#7a2419', roof2: '#8a5634', roofShade2: '#5a361f', dark: '#2e2622' },
+    town: {
+      ink: '#14110f', wall: '#cfccc5', wall2: '#efe5c9', wallShade: '#8f8b84', roof: '#b83d2c', roofShade: '#7a2419', roof2: '#8a5634', roofShade2: '#5a361f', dark: '#2e2622',
+      roofs: [['#cf4a30', '#7e2617'], ['#7462a8', '#3d3266'], ['#4f7fb4', '#284a73'], ['#a4703f', '#5f3f1e']],
+      castle: ['#e2c88f', '#94754a'],
+      stone: ['#cfcfca', '#76777c'],
+    },
     sea: { hull: '#7a4e2c', hullShade: '#4b2e19', sail: '#f6f1e3', sailShade: '#cfc5ad', flag: '#c0392b', serpent: '#3f9a7c', serpentShade: '#1f5d4b', belly: '#d8d08a', wave: 'rgba(255,255,255,0.85)' },
   },
   political: {
@@ -314,7 +326,12 @@ export const VINTAGE: MapStyle = {
     slope: 'rgba(70, 46, 24, 0.55)',
     reed: '#4e3e24',
     water: 'rgba(70, 85, 90, 0.55)',
-    town: { ink: '#3b2414', wall: '#e8dcbc', wall2: '#f3e9cf', wallShade: '#bea47a', roof: '#9b4d33', roofShade: '#6a3020', roof2: '#86643f', roofShade2: '#5c4228', dark: '#4a2e18' },
+    town: {
+      ink: '#3b2414', wall: '#e8dcbc', wall2: '#f3e9cf', wallShade: '#bea47a', roof: '#9b4d33', roofShade: '#6a3020', roof2: '#86643f', roofShade2: '#5c4228', dark: '#4a2e18',
+      roofs: [['#a9533a', '#6b3021'], ['#7c6582', '#4a3a52'], ['#62798a', '#3b4c59'], ['#8f6c46', '#5a4129']],
+      castle: ['#e9d6a6', '#a98c5e'],
+      stone: ['#c9c2b0', '#7d7668'],
+    },
     sea: { hull: '#8a6038', hullShade: '#5a3a1e', sail: '#f3e8cc', sailShade: '#cdb98e', flag: '#8e2a1c', serpent: '#9c9562', serpentShade: '#615a35', belly: '#e3d4a2', wave: 'rgba(59, 36, 20, 0.7)' },
   },
   political: {

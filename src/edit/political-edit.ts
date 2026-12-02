@@ -53,13 +53,13 @@ export function addSettlement(world: World, x: number, y: number, kind: Exclude<
   if (x < 0 || y < 0 || x >= W || y >= world.params.height || world.hydro.water[c] !== LAND) return null;
   const s: Settlement = {
     id: nextSettlementId(world),
-    name: suggestName(world, c),
+    name: kind === 'fort' ? `Fort ${suggestName(world, c)}` : suggestName(world, c),
     kind,
     x,
     y,
     kingdom: world.political.territory[c],
     port: false,
-    population: kind === 'town' ? 6000 : 600,
+    population: kind === 'town' ? 6000 : kind === 'fort' ? 300 : 600,
   };
   world.political.settlements.push(s);
   return s;
@@ -91,9 +91,7 @@ export function deleteSettlement(world: World, id: number): void {
   if (s.kind === 'capital') {
     const k = pol.kingdoms.find((kk) => kk.capital === id);
     if (k) {
-      const heir = pol.settlements
-        .filter((o) => o.kingdom === k.id && o.kind !== 'capital')
-        .sort((a, b) => (a.kind === b.kind ? b.population - a.population : a.kind === 'town' ? -1 : 1))[0];
+      const heir = heirOf(world, k.id, id);
       if (heir) {
         heir.kind = 'capital';
         k.capital = heir.id;
@@ -103,6 +101,15 @@ export function deleteSettlement(world: World, id: number): void {
     }
   }
   refreshTerritory(world);
+}
+
+const HEIR_RANK = { capital: 0, town: 0, village: 1, fort: 2 } as const;
+
+/** Who takes over a realm's seat: its biggest town, else its biggest village, a fort only as a last resort. */
+function heirOf(world: World, kingdom: number, not: number): Settlement | undefined {
+  return world.political.settlements
+    .filter((o) => o.kingdom === kingdom && o.id !== not && o.kind !== 'capital')
+    .sort((a, b) => HEIR_RANK[a.kind] - HEIR_RANK[b.kind] || b.population - a.population)[0];
 }
 
 /** Change a settlement's rank. Making a settlement a capital moves its kingdom's capital (or founds a kingdom). */
@@ -128,7 +135,7 @@ export function setSettlementKind(world: World, id: number, kind: SettlementKind
     const k = pol.kingdoms.find((kk) => kk.capital === s.id);
     s.kind = kind;
     if (k) {
-      const heir = pol.settlements.filter((o) => o.kingdom === k.id && o.id !== s.id).sort((a, b) => b.population - a.population)[0];
+      const heir = heirOf(world, k.id, s.id);
       if (heir) {
         heir.kind = 'capital';
         k.capital = heir.id;

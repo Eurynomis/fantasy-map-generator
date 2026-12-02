@@ -2,9 +2,10 @@ import type { Settlement } from '../gen/political';
 import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
 import type { KingdomShape } from './political';
-import { GLYPH_IDS, GLYPHS, type GlyphKind } from './glyphs';
+import { GLYPH_IDS, GLYPHS } from './glyphs';
 import { drawGlyphDirect, getAtlas, tierIndex, TIERS } from './sprites';
 import { PLACE_CELLS } from './scale';
+import { DESIGNS, roofOfCulture } from './sprites-oblique';
 import type { MapStyle } from './style';
 
 /** Maps world coordinates to the target context's pixel space. */
@@ -42,7 +43,22 @@ export interface PlacedSettlement {
   label?: Box;
 }
 
-const KIND_ORDER: Record<Settlement['kind'], number> = { capital: 0, town: 1, village: 2 };
+const KIND_ORDER: Record<Settlement['kind'], number> = { capital: 0, town: 1, fort: 2, village: 3 };
+
+/** The picture of each kind of settlement. */
+const PICTURE: Record<Settlement['kind'], 'castle' | 'walled' | 'village' | 'fort'> = { capital: 'castle', town: 'walled', village: 'village', fort: 'fort' };
+
+/**
+ * The glyph of a settlement: a design picked from its id, in the roof colours
+ * of its realm's culture (red, purple, blue or brown).
+ */
+export function settlementGlyph(world: World, s: Settlement): number {
+  const kind = PICTURE[s.kind];
+  const designs = DESIGNS[kind];
+  const k = s.kingdom >= 0 ? world.political.kingdoms.find((q) => q.id === s.kingdom) : undefined;
+  const roof = roofOfCulture(k?.culture);
+  return GLYPH_IDS[kind][pickVariant(world.params.seed, s.id, designs) + roof * designs];
+}
 
 /**
  * Kingdom names: large, letter-spaced capitals centred in each realm, sized
@@ -167,6 +183,7 @@ const GLYPH_W: Record<Settlement['kind'], number> = {
   capital: GLYPHS[GLYPH_IDS.castle[0]].w,
   town: GLYPHS[GLYPH_IDS.walled[0]].w,
   village: GLYPHS[GLYPH_IDS.village[0]].w,
+  fort: GLYPHS[GLYPH_IDS.fort[0]].w,
 };
 
 /**
@@ -187,7 +204,7 @@ export function pictureBoxes(world: World, view: ScreenView): Box[] {
   if (view.zoomRatio < 0.75) return out;
   for (const s of world.political.settlements) {
     if (s.kind === 'village') continue;
-    const g = GLYPHS[GLYPH_IDS[s.kind === 'capital' ? 'castle' : 'walled'][0]];
+    const g = GLYPHS[GLYPH_IDS[PICTURE[s.kind]][0]];
     const unit = settlementUnit(s.kind, view.scale);
     const sx = s.x * view.scale + view.ox;
     const sy = s.y * view.scale + view.oy;
@@ -260,7 +277,7 @@ export function portSide(world: World, s: { x: number; y: number }): number | nu
 }
 
 /** Label font size per kind, in px at ui = 1, at the zoom villages appear. */
-export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, town: 12.5, village: 11.5 };
+export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, town: 12.5, village: 11.5, fort: 11.5 };
 
 /**
  * Font size (CSS px) of a settlement name: grows gently once zoomed in past
@@ -305,7 +322,7 @@ export function drawSettlements(
   const sym = style.symbols;
   for (const s of list) {
     if (s.kind === 'village' && !showVillages) continue;
-    if (s.kind === 'town' && !showTowns) continue;
+    if ((s.kind === 'town' || s.kind === 'fort') && !showTowns) continue;
     const sx = s.x * view.scale + view.ox;
     const sy = s.y * view.scale + view.oy;
     if (sx < -150 || sy < -100 || sx > view.width + 150 || sy > view.height + 100) continue;
@@ -315,9 +332,7 @@ export function drawSettlements(
     let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
     if (sym) {
       // A picture from the sprite atlas: castle, walled town or a few houses (plus a jetty and anchor for ports).
-      const kind: GlyphKind = s.kind === 'capital' ? 'castle' : s.kind === 'town' ? 'walled' : 'village';
-      const ids = GLYPH_IDS[kind];
-      const g = GLYPHS[ids[pickVariant(seed, s.id, ids.length)]];
+      const g = GLYPHS[settlementGlyph(world, s)];
       const unit = settlementUnit(s.kind, view.scale);
       const x0 = sx - g.ax * unit;
       const y0 = sy - g.ay * unit;
@@ -357,6 +372,7 @@ export function drawSettlements(
         }
         if (s.port && side !== null) {
           const a = getAtlas(style.id, sym, TIERS[tierIndex(pu)], 'town');
+          a.ensure(pierG.id);
           const j = pierG.id * 4;
           ctx.save();
           ctx.translate(px0, py0);
@@ -369,11 +385,13 @@ export function drawSettlements(
         if (unit > TIERS[TIERS.length - 1] * 1.15) drawGlyphDirect(ctx, sym, g, x0, y0, unit);
         else {
           const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
+          a.ensure(g.id);
           const k = g.id * 4;
           ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
         }
         if (s.port) {
           const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
+          b.ensure(anc.id);
           const j = anc.id * 4;
           const bx = side === null ? iconBox.x1 - anc.w * au * 0.6 : ax;
           const byy = side === null ? iconBox.y1 - anc.h * au * 0.8 : ay;
@@ -409,9 +427,10 @@ export function drawSettlements(
       }
     }
   }
+  // Pictures are painted from the top of the screen down, so a nearer town overlaps one behind it.
+  if (opts.icons) for (const it of [...items].sort((a, b) => a.sy - b.sy)) if (!hidden.has(it.s.id)) it.draw();
   for (const it of items) {
     if (hidden.has(it.s.id)) continue;
-    if (opts.icons) it.draw();
     const ps: PlacedSettlement = { id: it.s.id, sx: it.sx, sy: it.sy, r: it.r };
     const l = labels.get(it.s.id);
     if (l) ps.label = l.box;

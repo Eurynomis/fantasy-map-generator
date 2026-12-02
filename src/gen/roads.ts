@@ -231,7 +231,7 @@ export function buildRoads(world: World): Roads {
   };
 
   // ---- major roads: capitals and towns
-  const hubs = settlements.filter((s) => s.kind !== 'village');
+  const hubs = settlements.filter((s) => s.kind === 'capital' || s.kind === 'town');
   const hubEdges: [Settlement, Settlement, number][] = [];
   const byMass = new Map<number, Settlement[]>();
   for (const s of hubs) {
@@ -379,8 +379,8 @@ export function buildRoads(world: World): Roads {
     }
   }
 
-  // ---- minor roads: every village to the nearest road or settlement
-  const villages = settlements.filter((s) => s.kind === 'village').sort((a, b) => b.population - a.population);
+  // ---- minor roads: every village and fort to the nearest road or settlement
+  const villages = settlements.filter((s) => s.kind === 'village' || s.kind === 'fort').sort((a, b) => b.population - a.population);
   for (const v of villages) {
     const cv = cellOf(v, W, H);
     if (road[cv]) continue;

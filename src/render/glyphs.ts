@@ -23,6 +23,7 @@ export type GlyphKind =
   | 'castle'
   | 'walled'
   | 'village'
+  | 'fort'
   | 'anchor'
   | 'pier'
   | 'windmill'
@@ -64,9 +65,11 @@ export const VARIANTS: Record<GlyphKind, number> = {
   reed: 3,
   stipple: 4,
   slope: 4,
-  castle: 4,
-  walled: 4,
-  village: 5,
+  // Settlement designs × roof palettes (see sprites-oblique: DESIGNS, ROOF_COUNT).
+  castle: 4 * 4,
+  walled: 4 * 4,
+  village: 5 * 4,
+  fort: 3 * 4,
   anchor: 1,
   pier: 2,
   windmill: 2,
@@ -92,9 +95,10 @@ const BOX: Record<GlyphKind, [number, number, number, number]> = {
   stipple: [1.4, 1.0, 0.7, 0.6],
   slope: [1.6, 1.1, 0.8, 0.7],
   // Settlements: centred on their point (anchor mid-height), sized in screen units.
-  castle: [5.4, 4.7, 2.7, 3.0],
-  walled: [4.2, 3.0, 2.1, 1.85],
-  village: [3.0, 1.9, 1.5, 1.2],
+  castle: [5.4, 4.5, 2.7, 3.0],
+  walled: [4.4, 3.1, 2.2, 2.15],
+  village: [3.0, 1.9, 1.5, 1.15],
+  fort: [3.3, 2.75, 1.65, 1.95],
   anchor: [1.2, 1.3, 0.6, 0.65],
   // A jetty starting at its anchor (left middle) and running out to the right.
   pier: [2.0, 1.0, 0, 0.55],
@@ -116,6 +120,7 @@ const SHEET: Partial<Record<GlyphKind, Sheet>> = {
   castle: 'town',
   walled: 'town',
   village: 'town',
+  fort: 'town',
   anchor: 'town',
   pier: 'town',
   windmill: 'town',

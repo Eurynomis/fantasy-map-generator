@@ -7,7 +7,7 @@ import { LAKE, LAND, OCEAN, type Hydrology } from './hydrology';
 import { CULTURES, NameBook, cultureById, type Culture } from './names';
 import type { MapParams } from './params';
 
-export type SettlementKind = 'capital' | 'town' | 'village';
+export type SettlementKind = 'capital' | 'town' | 'village' | 'fort';
 
 export interface Settlement {
   id: number;
@@ -246,7 +246,8 @@ export function generatePolitical(input: PoliticalInput): Political {
     expansion: rng.range(0.8, 1.25),
   }));
 
-  const territory = computeTerritory(input, kingdoms, settlements);
+  const travel = new Float64Array(W * params.height);
+  const territory = computeTerritory(input, kingdoms, settlements, travel);
   assignColors(kingdoms, territory, W, params.height);
 
   // --- names ---
@@ -268,7 +269,74 @@ export function generatePolitical(input: PoliticalInput): Political {
     s.name = book.name(culture);
   }
 
+  // --- forts, named last so every other name stays as it was before forts existed ---
+  for (const f of placeForts(input, settlements, territory, travel, rng.fork('forts'))) {
+    const c = f.y * W + f.x;
+    const culture = f.kingdom >= 0 ? cultureById(kingdoms[f.kingdom].culture) : cultureFor(input, c, rng);
+    f.name = `Fort ${book.name(culture)}`;
+    settlements.push(f);
+  }
+
   return { settlements, kingdoms, territory };
+}
+
+/**
+ * Forts guard the way between neighbouring realms: where the cheapest route
+ * from one capital to the other crosses their border (in mountains that is
+ * the pass). One per pair of neighbours, a second on a long border if its
+ * best crossing is far from the first. Never on water, never crowding a town.
+ */
+export function placeForts(
+  input: PoliticalInput,
+  settlements: Settlement[],
+  territory: Int16Array,
+  travel: Float64Array,
+  rng: Rng,
+): Settlement[] {
+  const { params, hydro } = input;
+  const { width: W, height: H } = params;
+  const sz = sizeFactor(params);
+  const gap = 6 * sz;
+  // Best crossing per pair of realms: cost from one capital to the border plus from the other.
+  const pairs = new Map<string, { cells: [number, number][] }>();
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const c = y * W + x;
+      const a = territory[c];
+      if (a < 0 || hydro.water[c] !== LAND || hydro.riverId[c] >= 0) continue;
+      for (let k = 0; k < 4; k++) {
+        const n = (y + DY8[k]) * W + x + DX8[k];
+        const b = territory[n];
+        if (b < 0 || b === a || hydro.water[n] !== LAND) continue;
+        const key = a < b ? `${a}/${b}` : `${b}/${a}`;
+        let e = pairs.get(key);
+        if (!e) pairs.set(key, (e = { cells: [] }));
+        e.cells.push([c, travel[c] + travel[n]]);
+      }
+    }
+  }
+  const forts: Settlement[] = [];
+  // Clear of every settlement, and well apart from other forts (one guards each way through).
+  const clear = (x: number, y: number) =>
+    settlements.every((s) => (s.x - x) ** 2 + (s.y - y) ** 2 >= gap * gap) && forts.every((s) => (s.x - x) ** 2 + (s.y - y) ** 2 >= (24 * sz) ** 2);
+  let id = settlements.reduce((m, s) => Math.max(m, s.id), -1) + 1;
+  for (const key of [...pairs.keys()].sort()) {
+    const cells = pairs.get(key)!.cells;
+    // Too short a border (a corner touching) needs no fort.
+    if (cells.length < 12 * sz) continue;
+    cells.sort((p, q) => p[1] - q[1] || p[0] - q[0]);
+    const want = cells.length > 140 * sz ? 2 : 1;
+    let placed = 0;
+    for (const [c] of cells) {
+      if (placed >= want) break;
+      const x = c % W;
+      const y = (c - x) / W;
+      if (!clear(x, y)) continue;
+      placed++;
+      forts.push({ id: id++, name: '', kind: 'fort', x, y, kingdom: territory[c], port: false, population: Math.round(rng.range(120, 600)) });
+    }
+  }
+  return forts;
 }
 
 /**
@@ -277,7 +345,7 @@ export function generatePolitical(input: PoliticalInput): Political {
  * so borders settle along mountain ridges, rivers and straits. Land too far
  * from any capital stays unclaimed.
  */
-export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], settlements: Settlement[]): Int16Array {
+export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], settlements: Settlement[], costOut?: Float64Array): Int16Array {
   const { params, heights, hydro, biome } = input;
   const { width: W, height: H } = params;
   const N = W * H;
@@ -332,6 +400,7 @@ export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], set
       }
     }
   }
+  if (costOut) costOut.set(cost);
   return territory;
 }
 

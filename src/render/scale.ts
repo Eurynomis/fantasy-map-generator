@@ -10,7 +10,7 @@
  */
 
 /** Width of each settlement picture, in cells. */
-export const PLACE_CELLS = { capital: 18, town: 12, village: 6 } as const;
+export const PLACE_CELLS = { capital: 18, town: 12, village: 6, fort: 9 } as const;
 
 /** Width of a ship and of a sea serpent, in cells. */
 export const SEA_CELLS = { ship: 6, serpent: 7 } as const;

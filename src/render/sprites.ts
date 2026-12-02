@@ -1,7 +1,8 @@
 import { createRng, type Rng } from '../core/random';
 import { GLYPHS, type GlyphDef, type Sheet } from './glyphs';
 import type { SymbolStyle } from './style';
-import { anchor, castle, chapel, pier, ruin, serpent, ship, village, walledTown, watchtower, windmill } from './sprites-places';
+import { anchor, chapel, pier, ruin, serpent, ship, watchtower, windmill } from './sprites-places';
+import { capital3, fort3, town3, village3 } from './sprites-oblique';
 
 /**
  * Sprite atlas: every glyph variant is drawn once with vector strokes into a
@@ -29,6 +30,14 @@ export interface Atlas {
   tier: number;
   /** Source rectangle of glyph id i: [sx, sy, sw, sh] at 4i. Empty for glyphs not in this atlas. */
   rects: Float32Array;
+  /**
+   * Make sure glyph `id` is drawn. The settlement sheet is filled on demand (and
+   * ahead of time when the page is idle, see warmAtlas): its ¾-view pictures are
+   * slow to draw, and drawing all of them at once would stall the first zoom.
+   */
+  ensure(id: number): void;
+  /** True once glyph `id` is drawn. */
+  has(id: number): boolean;
 }
 
 const cache = new Map<string, Atlas>();
@@ -37,7 +46,7 @@ export function getAtlas(styleId: string, sym: SymbolStyle, tier: number, sheet:
   const key = `${styleId}/${tier}/${sheet}`;
   let a = cache.get(key);
   if (!a) {
-    a = buildAtlas(sym, tier, GLYPHS.filter((g) => g.sheet === sheet));
+    a = buildAtlas(sym, tier, GLYPHS.filter((g) => g.sheet === sheet), sheet === 'town');
     cache.set(key, a);
   }
   return a;
@@ -46,7 +55,7 @@ export function getAtlas(styleId: string, sym: SymbolStyle, tier: number, sheet:
 const PAD = 2;
 const MAX_W = 4096;
 
-function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[]): Atlas {
+function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[], lazy = false): Atlas {
   // Shelf packing, tallest first.
   const items = glyphs
     .map((g) => ({ g, w: Math.ceil(g.w * tier) + PAD * 2, h: Math.ceil(g.h * tier) + PAD * 2 }))
@@ -72,7 +81,10 @@ function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[]): Atlas {
   canvas.height = Math.max(1, y + shelf);
   const ctx = canvas.getContext('2d')!;
   const rects = new Float32Array(GLYPHS.length * 4);
-  for (const p of pos) {
+  const at = new Map<number, { g: GlyphDef; x: number; y: number }>();
+  const drawn = new Uint8Array(GLYPHS.length);
+  const draw = (p: { g: GlyphDef; x: number; y: number }) => {
+    drawn[p.g.id] = 1;
     ctx.save();
     ctx.translate(p.x + PAD, p.y + PAD);
     ctx.scale(tier, tier);
@@ -83,9 +95,49 @@ function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[]): Atlas {
     ctx.lineCap = 'round';
     drawGlyph({ ctx, tier, sym }, p.g, createRng(`glyph/${p.g.kind}/${p.g.variant}`));
     ctx.restore();
+  };
+  for (const p of pos) {
     rects.set([p.x + PAD, p.y + PAD, p.g.w * tier, p.g.h * tier], p.g.id * 4);
+    at.set(p.g.id, p);
+    if (!lazy) draw(p);
   }
-  return { canvas, tier, rects };
+  return {
+    canvas,
+    tier,
+    rects,
+    ensure: (id) => {
+      if (drawn[id]) return;
+      const p = at.get(id);
+      if (p) draw(p);
+    },
+    has: (id) => drawn[id] === 1 || !at.has(id),
+  };
+}
+
+let warmToken = 0;
+
+/**
+ * Draw these settlement-sheet glyphs into every tier's atlas while the page is
+ * idle, a few milliseconds at a time, finest tiers last; a new call replaces
+ * the previous one. Whatever isn't ready when needed is drawn on demand.
+ */
+export function warmAtlas(styleId: string, sym: SymbolStyle, ids: number[]): void {
+  const token = ++warmToken;
+  const todo: [number, number][] = [];
+  const uniq = [...new Set(ids)];
+  for (const t of TIERS) for (const id of uniq) todo.push([t, id]);
+  const idle: (cb: () => void) => void =
+    typeof requestIdleCallback === 'function' ? (cb) => requestIdleCallback(cb, { timeout: 1500 }) : (cb) => setTimeout(cb, 40);
+  const step = () => {
+    if (token !== warmToken) return;
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < 6) {
+      const [t, id] = todo.shift()!;
+      getAtlas(styleId, sym, t, 'town').ensure(id);
+    }
+    if (todo.length) idle(step);
+  };
+  idle(step);
 }
 
 /**
@@ -143,11 +195,13 @@ function drawGlyph(p: Pen, g: GlyphDef, rng: Rng): void {
     case 'slope':
       return slopeHatch(p, g, rng);
     case 'castle':
-      return castle(p, g, rng);
+      return capital3(p, g, rng);
     case 'walled':
-      return walledTown(p, g, rng);
+      return town3(p, g, rng);
     case 'village':
-      return village(p, g, rng);
+      return village3(p, g, rng);
+    case 'fort':
+      return fort3(p, g, rng);
     case 'anchor':
       return anchor(p, g);
     case 'pier':

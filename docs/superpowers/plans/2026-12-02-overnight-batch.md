@@ -91,3 +91,17 @@ Use `frontend-design` (+ `design:design-critique` after).
 ## Rulings (decisions taken on the user's behalf)
 
 Kept in the final summary; added to as work goes on.
+
+- **Task 1:** the Level tool's key is **E** (L, the obvious letter, was already Lower). A drag with
+  nothing picked levels to the height where it starts. Picking on water is refused (toast). When the
+  levelled ground ends up below the ground round it (a closed bowl), a narrow outlet is cut through the
+  lowest point of the rim, so the water drains out as a river and no lake forms; the flat itself is left
+  at the target.
+- **Task 2:** roof colours by culture: imperial/eastern → red, sylvan/dark → purple slate,
+  nordic/dwarven → blue slate, saxon/desert/unclaimed → brown. A quarter of town roofs and 40% of village
+  roofs use a second colour (brown, or red for brown realms) for variety. Forts: one per pair of
+  neighbouring realms at the cheapest crossing between their capitals (two on a border longer than 140
+  cells × size), never within 6 cells of a settlement or 24 of another fort, named "Fort …", connected by
+  minor roads, never chosen as a realm's new seat while it has a town or village. On small maps, where
+  realms often don't touch, there may be no forts. The pictures are drawn into the sprite sheet on demand
+  and in idle time, as drawing all ¾ pictures at once cost up to 160 ms.

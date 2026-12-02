@@ -11,7 +11,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | 1 — Terrain | ✅ | Seeded heightmap (same seed → same map), map size, water ratio, continent count, elevation bands (deep sea → peaks), rivers that always flow downhill to the sea, lakes |
 | 2 — Biomes & details | ✅ | Temperature/rainfall climate model, 13 biomes, capitals / towns / villages placed by rivers and coasts, fantasy names from 8 cultures, kingdoms with borders and colours |
 | 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth/level brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
-| Map dressing | ✅ | Roads between capitals, towns and villages (major roads dashed, minor ones dotted, bridges over rivers); castles, walled towns and village houses as town pictures, with an anchor for ports; curved names for mountain ranges, woods, deserts, lakes, seas, bays and oceans (click to rename); ships and sea serpents in open water |
+| Map dressing | ✅ | Roads between capitals, towns and villages (major roads dashed, minor ones dotted, bridges over rivers); settlements drawn in a ¾ view (front and side walls, lit and shaded roof slopes, soft ground shadows): a walled castle with round towers and conical roofs for capitals, houses round a tower or church for towns, three to five houses for villages, and grey stone **forts** with four corner towers where realms meet (on the cheapest way between two capitals, so in mountains that is the pass); roof colours follow the realm's culture (red, purple slate, blue slate or brown), several designs per rank, pictures painted back to front; an anchor for ports; curved names for mountain ranges, woods, deserts, lakes, seas, bays and oceans (click to rename); ships and sea serpents in open water |
 | 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, save / open project `.json`, autosave + restore, unsaved-changes warning |
 
 ## Getting started
@@ -57,7 +57,7 @@ npm run preview    # serve the production build
 | River | <kbd>I</kbd> | Drag from a source towards the sea. Terrain along the line is forced downhill: where the line goes up, a gorge is carved |
 | Lake | <kbd>K</kbd> | Click a lake to drain it (its basin is filled level). Click or drag on land to dig a lake there; hand-made lakes always hold water |
 | Paint biome | <kbd>B</kbd> | Paint forest, desert, tundra, … over the climate's choice; ⌫ swatch restores the natural biome. Like every terrain edit, the painted map is re-derived in the worker when you let go (trees appear, realm borders follow the new forest) |
-| Add settlement | <kbd>C</kbd> | Click on land to add a town or village, named in the local culture |
+| Add settlement | <kbd>C</kbd> | Click on land to add a town, village or fort, named in the local culture (the inspector can turn any settlement into a fort and back) |
 
 The inspector that opens on click lets you:
 - rename anything (🎲 suggests a name),

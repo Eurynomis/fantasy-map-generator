@@ -126,12 +126,18 @@ describe.each([
   });
 
   it('draws ripple lines that stand out from the water by the shore', () => {
-    // The ripple colour laid over the shore band of the sea, against the bare sea there.
+    // The ripple colour laid over the shore band of the sea, against the bare sea there (WCAG ratio).
     const sea = style.waterColor(0.05).map((v) => v * (1 - style.shoreTint * 0.6));
-    const m = style.ripples.color.match(/rgba\(([^)]+)\)/)!;
-    const [r, g, b, a] = m[1].split(',').map(Number);
+    const [r, g, b, a] = style.ripples.color.match(/rgba\(([^)]+)\)/)![1].split(',').map(Number);
     const over = [r * a + sea[0] * (1 - a), g * a + sea[1] * (1 - a), b * a + sea[2] * (1 - a)];
-    expect(Math.abs(luma(over as [number, number, number]) - luma(sea as [number, number, number]))).toBeGreaterThan(0.12);
+    const lin = (v: number) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    const L = (c: number[]) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    const [hi, lo] = [L(over), L(sea)].sort((p, q) => q - p);
+    // Vivid's old dark ripples were 1.57 (lost in the blue); Vintage's read well at 2.3.
+    expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(2);
     expect(style.ripples.count).toBe(4);
   });
 

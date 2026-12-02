@@ -243,8 +243,10 @@ function houseRow(p: Pen, x0: number, x1: number, by: number, size: number, rng:
   for (let x = x0; x < x1; i++) {
     const w = size * rng.range(0.5, 0.68);
     const h = size * rng.range(0.42, 0.56);
+    // The last house must fit with its shaded side wall, or it is cut off at the picture's edge.
+    if (x + w + size * 0.18 > x1) break;
     const c = houseColours(p, i, rng);
-    if (rng.next() < 0.22 && x + w * 1.6 < x1) {
+    if (rng.next() < 0.22 && x + w * 1.6 + 0.06 < x1) {
       longHouse(p, x + w * 0.8, by + rng.range(-0.04, 0.04), w * 1.6, h * 0.85, h * 0.55, c);
       x += w * 1.6 + 0.08;
     } else {

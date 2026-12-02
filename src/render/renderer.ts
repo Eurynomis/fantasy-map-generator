@@ -11,6 +11,7 @@ import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
 import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
+import { LANDMARK_SCALE } from './scale';
 import { buildSymbols, lodFor, LOD_PX, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
 import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
@@ -942,7 +943,7 @@ export class Renderer {
   private drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
     const sym = this.style.symbols!;
     const keep = this.landmarkKeepOut;
-    const S = 1.6;
+    const S = LANDMARK_SCALE;
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
     const a = getAtlas(this.style.id, sym, TIERS[tierIndex(pxPerUnit * S)], 'town');

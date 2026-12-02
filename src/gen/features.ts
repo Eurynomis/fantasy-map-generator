@@ -3,6 +3,7 @@ import { createRng, type Rng } from '../core/random';
 import { B } from './biomes';
 import { LAKE, LAND, OCEAN } from './hydrology';
 import type { World } from './world';
+import { SEA_CELLS } from '../render/scale';
 
 /**
  * Named geographic features: mountain ranges, large woods, deserts, big lakes
@@ -481,7 +482,7 @@ function placeDecor(world: World, dist: Float32Array, features: MapFeature[], sf
   const { width: W, height: H, seed } = world.params;
   const rng = createRng(`${seed}/sea-decor`);
   const minDist = 11 * Math.sqrt(sf);
-  const size = 13 * Math.pow(sf, 0.35);
+  const size = SEA_CELLS.ship;
   const cand: number[] = [];
   const margin = Math.round(size * 1.2);
   for (let y = margin; y < H - margin; y += 3)
@@ -507,7 +508,7 @@ function placeDecor(world: World, dist: Float32Array, features: MapFeature[], sf
     if (!clear) continue;
     const deep = dist[c] >= minDist * 1.5;
     const kind: SeaDecorKind = deep && rng.next() < 0.4 ? 'serpent' : 'ship';
-    out.push({ kind, variant: Math.floor(rng.next() * 2), x, y, size: kind === 'ship' ? size : size * 1.15, flip: rng.next() < 0.5 });
+    out.push({ kind, variant: Math.floor(rng.next() * 2), x, y, size: kind === 'ship' ? SEA_CELLS.ship : SEA_CELLS.serpent, flip: rng.next() < 0.5 });
   }
   return out;
 }

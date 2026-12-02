@@ -88,6 +88,25 @@ function buildAtlas(sym: SymbolStyle, tier: number, glyphs: GlyphDef[]): Atlas {
   return { canvas, tier, rects };
 }
 
+/**
+ * Draw one glyph with vector strokes straight onto `ctx`, its box at (x0, y0)
+ * and `unit` pixels per glyph unit. Used for the few pictures shown larger
+ * than the finest atlas tier (a castle seen up close), so they stay sharp;
+ * same strokes and same random details as the atlas copy.
+ */
+export function drawGlyphDirect(ctx: CanvasRenderingContext2D, sym: SymbolStyle, g: GlyphDef, x0: number, y0: number, unit: number): void {
+  ctx.save();
+  ctx.translate(x0, y0);
+  ctx.scale(unit, unit);
+  ctx.beginPath();
+  ctx.rect(0, 0, g.w, g.h);
+  ctx.clip();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  drawGlyph({ ctx, tier: unit, sym }, g, createRng(`glyph/${g.kind}/${g.variant}`));
+  ctx.restore();
+}
+
 export interface Pen {
   ctx: CanvasRenderingContext2D;
   tier: number;

@@ -3,7 +3,8 @@ import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
 import type { KingdomShape } from './political';
 import { GLYPH_IDS, GLYPHS, type GlyphKind } from './glyphs';
-import { getAtlas, tierIndex, TIERS } from './sprites';
+import { drawGlyphDirect, getAtlas, tierIndex, TIERS } from './sprites';
+import { PLACE_CELLS } from './scale';
 import type { MapStyle } from './style';
 
 /** Maps world coordinates to the target context's pixel space. */
@@ -110,23 +111,21 @@ function drawSpaced(ctx: CanvasRenderingContext2D, text: string, cx: number, cy:
   ctx.textAlign = prevAlign;
 }
 
-/** Glyph units (screen px at ui = 1) per kind at "whole map fits"; pictures grow with the zoom from there. */
-const UNIT_BASE: Record<Settlement['kind'], number> = { capital: 4.8, town: 4.3, village: 3.9 };
+/** Width in glyph units of each settlement picture's glyph box. */
+const GLYPH_W: Record<Settlement['kind'], number> = {
+  capital: GLYPHS[GLYPH_IDS.castle[0]].w,
+  town: GLYPHS[GLYPH_IDS.walled[0]].w,
+  village: GLYPHS[GLYPH_IDS.village[0]].w,
+};
 
 /**
- * Screen pixels per glyph unit for a settlement picture. Pictures grow with
- * the zoom (∝ zoom^0.68, so a capital is about 88 px wide at 6×) and shrink
- * only gently below the fit zoom.
+ * Pixels per glyph unit for a settlement picture, given the pixels per cell of
+ * the view: pictures have a fixed size in cells (see scale.ts), so they grow
+ * with the zoom at exactly the rate of the map and everything on it.
  */
-export function settlementUnit(kind: Settlement['kind'], zoomRatio: number, ui: number, fitCellPx = FULL_FIT_CELL_PX): number {
-  const z = Math.min(14, Math.max(0.2, zoomRatio));
-  // On a small screen the whole map is small: pictures shrink with it (down to about half).
-  const small = Math.min(1, Math.max(0.45, fitCellPx / FULL_FIT_CELL_PX));
-  return UNIT_BASE[kind] * small * (z >= 1 ? Math.pow(z, 0.68) : Math.pow(z, 0.3)) * ui;
+export function settlementUnit(kind: Settlement['kind'], pxPerCell: number): number {
+  return (PLACE_CELLS[kind] / GLYPH_W[kind]) * pxPerCell;
 }
-
-/** CSS pixels per cell of a fitted map on a desktop screen; smaller fits get smaller pictures. */
-export const FULL_FIT_CELL_PX = 1.7;
 
 /** A stable, well-mixed choice among `n` designs for settlement `id` (so neighbours rarely match). */
 export function pickVariant(seed: string, id: number, n: number): number {
@@ -231,7 +230,7 @@ export function drawSettlements(
       const kind: GlyphKind = s.kind === 'capital' ? 'castle' : s.kind === 'town' ? 'walled' : 'village';
       const ids = GLYPH_IDS[kind];
       const g = GLYPHS[ids[pickVariant(seed, s.id, ids.length)]];
-      const unit = settlementUnit(s.kind, view.zoomRatio, u, view.scale / u / Math.max(1e-6, view.zoomRatio));
+      const unit = settlementUnit(s.kind, view.scale);
       const x0 = sx - g.ax * unit;
       const y0 = sy - g.ay * unit;
       const w = g.w * unit;
@@ -278,9 +277,12 @@ export function drawSettlements(
           ctx.drawImage(a.canvas, a.rects[j], a.rects[j + 1], a.rects[j + 2], a.rects[j + 3], 0, -pierG.ay * pu, plen, pierG.h * pu);
           ctx.restore();
         }
-        const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
-        const k = g.id * 4;
-        ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
+        if (unit > TIERS[TIERS.length - 1] * 1.15) drawGlyphDirect(ctx, sym, g, x0, y0, unit);
+        else {
+          const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
+          const k = g.id * 4;
+          ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
+        }
         if (s.port) {
           const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
           const j = anc.id * 4;

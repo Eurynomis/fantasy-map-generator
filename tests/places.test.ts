@@ -9,6 +9,9 @@ import { B } from '../src/gen/biomes';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
 import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
+import { LANDMARK_SCALE } from '../src/render/scale';
+import { buildSymbols } from '../src/render/symbols';
+import { MOUNTAIN_BASE } from '../src/render/glyphs';
 import { drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
 import { VINTAGE } from '../src/render/style';
 
@@ -175,25 +178,40 @@ describe('settlement and sea pictures', () => {
 });
 
 describe('settlement pictures on the map', () => {
-  const width = (kind: 'capital' | 'town' | 'village', z: number) =>
-    settlementUnit(kind, z, 1) * GLYPHS[GLYPH_IDS[kind === 'capital' ? 'castle' : kind === 'town' ? 'walled' : 'village'][0]].w;
-
-  it('makes the capital the biggest picture, and grows them all with the zoom', () => {
-    for (const z of [0.6, 1, 2.5, 6, 12]) {
-      expect(width('capital', z)).toBeGreaterThan(width('town', z));
-      expect(width('town', z)).toBeGreaterThan(width('village', z));
-    }
-    expect(width('capital', 6)).toBeGreaterThanOrEqual(60);
-    expect(width('capital', 6)).toBeLessThanOrEqual(90);
-    expect(width('capital', 6)).toBeGreaterThan(width('capital', 1) * 2);
-    expect(width('village', 6)).toBeGreaterThan(width('village', 2) * 1.5);
+  it('keeps every picture to one scale: castle > town > mountain > village ≈ ship > windmill, church > tree', () => {
+    const cells = (kind: 'capital' | 'town' | 'village') =>
+      settlementUnit(kind, 1) * GLYPHS[GLYPH_IDS[kind === 'capital' ? 'castle' : kind === 'town' ? 'walled' : 'village'][0]].w;
+    const sym = buildSymbols(world);
+    const mountains: number[] = [];
+    const l2 = sym.lod(2);
+    for (let i = 0; i < l2.n; i++) if (GLYPHS[l2.g[i]].big) mountains.push(l2.s[i] * MOUNTAIN_BASE);
+    mountains.sort((a, b) => a - b);
+    const mountain = mountains[Math.floor(mountains.length / 2)];
+    const feats = buildFeatures(world);
+    const ship = feats.decor.find((d) => d.kind === 'ship')!.size;
+    const landmark = Math.max(...(['windmill', 'church'] as const).map((k) => GLYPHS[GLYPH_IDS[k][0]].w * LANDMARK_SCALE));
+    // Widest tree at the levels of detail where landmarks show (1 and 2).
+    const tree = Math.max(...[1, 2].map((li) => {
+      const l = sym.lod(li as 1 | 2);
+      let m = 0;
+      for (let i = 0; i < l.n; i++) if (['conifer', 'broadleaf', 'jungle', 'acacia'].includes(GLYPHS[l.g[i]].kind)) m = Math.max(m, GLYPHS[l.g[i]].w * l.s[i]);
+      return m;
+    }));
+    expect(cells('capital')).toBeGreaterThan(cells('town'));
+    expect(cells('town')).toBeGreaterThan(mountain);
+    expect(mountain).toBeGreaterThan(cells('village'));
+    expect(ship / cells('village')).toBeGreaterThan(0.8);
+    expect(ship / cells('village')).toBeLessThan(1.25);
+    expect(cells('village')).toBeGreaterThan(landmark);
+    expect(landmark).toBeGreaterThan(tree);
   });
 
-  it('shrinks the pictures on a small screen, where the whole map is small', () => {
-    const phone = settlementUnit('capital', 1, 1, 0.6);
-    expect(phone).toBeLessThan(settlementUnit('capital', 1, 1) * 0.6);
-    expect(phone).toBeGreaterThanOrEqual(settlementUnit('capital', 1, 1) * 0.45);
-    expect(settlementUnit('capital', 1, 1, 2.5)).toBe(settlementUnit('capital', 1, 1));
+  it('grows every picture with the zoom at the same rate as the map', () => {
+    for (const kind of ['capital', 'town', 'village'] as const) {
+      // Pixels per glyph unit are proportional to pixels per cell: the size in cells never changes.
+      const k = settlementUnit(kind, 1);
+      for (const pxPerCell of [0.6, 1.8, 6, 11, 25]) expect(settlementUnit(kind, pxPerCell) / pxPerCell).toBeCloseTo(k, 9);
+    }
   });
 
   it('gives neighbouring settlements different pictures', () => {

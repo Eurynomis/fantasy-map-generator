@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PARAMS } from '../src/gen/params';
+import { blankWorld, generateWorld } from '../src/gen/world';
+import { applySketch, type Sketch } from '../src/gen/sketch';
+
+const W = 288;
+const H = 192;
+const params = { ...DEFAULT_PARAMS, seed: 'sketch-test', width: W, height: H };
+type P = [number, number];
+
+const circle = (cx: number, cy: number, r: number, n = 64): P[] => Array.from({ length: n }, (_, i) => [cx + Math.cos((i / n) * Math.PI * 2) * r, cy + Math.sin((i / n) * Math.PI * 2) * r]);
+const triangle: P[] = [
+  [60, 160],
+  [144, 28],
+  [228, 160],
+];
+/** A thick C opening to the right. */
+const cShape = (() => {
+  const pts: P[] = [];
+  const a0 = (40 * Math.PI) / 180;
+  const a1 = (320 * Math.PI) / 180;
+  for (let i = 0; i <= 40; i++) {
+    const a = a0 + ((a1 - a0) * i) / 40;
+    pts.push([144 + Math.cos(a) * 75, 96 + Math.sin(a) * 75]);
+  }
+  for (let i = 40; i >= 0; i--) {
+    const a = a0 + ((a1 - a0) * i) / 40;
+    pts.push([144 + Math.cos(a) * 38, 96 + Math.sin(a) * 38]);
+  }
+  return pts;
+})();
+
+const sketch = (points: P[], extra: Partial<Sketch> = {}): Sketch => ({ points, mode: 'add', roughness: 0.5, spines: [], ...extra });
+
+const inside = (poly: P[], x: number, y: number) => {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
+};
+const distToPoly = (poly: P[], x: number, y: number) => {
+  let d = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[j];
+    const [bx, by] = poly[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+    d = Math.min(d, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return d;
+};
+
+/** Distance (cells, 4-connected steps) from each land cell to the nearest sea cell. */
+function shoreDistance(h: Float32Array): Int32Array {
+  const d = new Int32Array(W * H).fill(-1);
+  const q: number[] = [];
+  for (let c = 0; c < W * H; c++) if (h[c] < 0) (d[c] = 0), q.push(c);
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i];
+    const x = c % W;
+    for (const n of [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, c - W, c + W]) if (n >= 0 && n < W * H && d[n] < 0) (d[n] = d[c] + 1), q.push(n);
+  }
+  return d;
+}
+/** Land/sea boundary length (edges between 4-neighbours). */
+const shoreLength = (h: Float32Array) => {
+  let n = 0;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const c = y * W + x;
+      if (x < W - 1 && h[c] >= 0 !== h[c + 1] >= 0) n++;
+      if (y < H - 1 && h[c] >= 0 !== h[c + W] >= 0) n++;
+    }
+  return n;
+};
+const blankHeights = () => blankWorld(params).heights.slice();
+
+describe('sketching land', () => {
+  it.each([
+    ['triangle', triangle],
+    ['circle', circle(144, 96, 70)],
+    ['C shape', cShape],
+  ] as const)('fills a drawn %s with land, and nothing far outside it', (_name, shape) => {
+    const h = blankHeights();
+    expect(applySketch(h, W, H, sketch(shape as P[]), 'seed-a')).not.toBeNull();
+    let inN = 0;
+    let inLand = 0;
+    let outN = 0;
+    let outLand = 0;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const d = distToPoly(shape as P[], x, y);
+        if (inside(shape as P[], x, y) && d >= 3) {
+          inN++;
+          if (h[y * W + x] >= 0) inLand++;
+        } else if (!inside(shape as P[], x, y) && d >= 6) {
+          outN++;
+          if (h[y * W + x] >= 0) outLand++;
+        }
+      }
+    expect(inLand / inN).toBeGreaterThanOrEqual(0.85);
+    expect(outLand / outN).toBeLessThanOrEqual(0.03);
+  });
+
+  it('makes a natural coast with bays and capes, smoother when asked', () => {
+    const rough = blankHeights();
+    const smooth = blankHeights();
+    applySketch(rough, W, H, sketch(circle(144, 96, 70), { roughness: 0.6 }), 'seed-a');
+    applySketch(smooth, W, H, sketch(circle(144, 96, 70), { roughness: 0 }), 'seed-a');
+    expect(shoreLength(smooth)).toBeGreaterThan(300);
+    expect(shoreLength(rough)).toBeGreaterThanOrEqual(shoreLength(smooth) * 1.2);
+  });
+
+  it('puts the mountains inland, high on a big shape', () => {
+    const h = blankHeights();
+    applySketch(h, W, H, sketch(circle(144, 96, 70)), 'seed-a');
+    const d = shoreDistance(h);
+    let deep = 0;
+    let deepN = 0;
+    let coast = 0;
+    let coastN = 0;
+    let max = 0;
+    for (let c = 0; c < W * H; c++) {
+      if (h[c] < 0) continue;
+      max = Math.max(max, h[c]);
+      if (d[c] >= 8) (deep += h[c]), deepN++;
+      else if (d[c] <= 2) (coast += h[c]), coastN++;
+    }
+    expect(deep / deepN).toBeGreaterThan(2 * (coast / coastN));
+    expect(max).toBeGreaterThan(0.45);
+  });
+
+  it('raises the main range along a drawn spine', () => {
+    const shape = circle(144, 96, 70);
+    const h = blankHeights();
+    applySketch(h, W, H, sketch(shape, { spines: [[[100, 110], [190, 80]]] }), 'seed-a');
+    let on = 0;
+    let onN = 0;
+    let off = 0;
+    let offN = 0;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        if (!inside(shape, x, y) || h[y * W + x] < 0) continue;
+        const d = distToPoly([[100, 110], [190, 80], [190, 80]], x, y);
+        if (d <= 2) (on += h[y * W + x]), onN++;
+        else if (d > 12) (off += h[y * W + x]), offN++;
+      }
+    expect(on / onN).toBeGreaterThan(1.5 * (off / offN));
+  });
+
+  it('cuts sea out of existing land', () => {
+    const world = generateWorld(params);
+    // The middle of the biggest stretch of land.
+    let best: P = [0, 0];
+    let bestN = -1;
+    for (let y = 30; y < H - 30; y += 4)
+      for (let x = 30; x < W - 30; x += 4) {
+        let n = 0;
+        for (let dy = -20; dy <= 20; dy += 2) for (let dx = -20; dx <= 20; dx += 2) if (world.heights[(y + dy) * W + x + dx] >= 0) n++;
+        if (n > bestN) (bestN = n), (best = [x, y]);
+      }
+    const shape = circle(best[0], best[1], 18);
+    const h = world.heights.slice();
+    applySketch(h, W, H, sketch(shape, { mode: 'cut' }), 'seed-a');
+    let n = 0;
+    let wet = 0;
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++)
+        if (inside(shape, x, y) && distToPoly(shape, x, y) >= 3) {
+          n++;
+          if (h[y * W + x] < 0) wet++;
+        }
+    expect(wet / n).toBeGreaterThanOrEqual(0.85);
+  });
+
+  it('gives the same land for the same shape and seed', () => {
+    const a = blankHeights();
+    const b = blankHeights();
+    applySketch(a, W, H, sketch(triangle), 'seed-a');
+    applySketch(b, W, H, sketch(triangle), 'seed-a');
+    expect(Array.from(a)).toEqual(Array.from(b));
+    const c = blankHeights();
+    applySketch(c, W, H, sketch(triangle), 'seed-b');
+    expect(Array.from(c)).not.toEqual(Array.from(a));
+  });
+
+  it('copes with shapes off the map, scribbles and dots', () => {
+    for (const pts of [circle(5, 5, 40), circle(W + 10, H / 2, 30), [[10, 10], [12, 11], [11, 12]], [[50, 50], [100, 100], [100, 50], [50, 100]], [[30, 30]], []] as P[][]) {
+      const h = blankHeights();
+      expect(() => applySketch(h, W, H, sketch(pts), 'seed-a')).not.toThrow();
+      for (const v of h) expect(Number.isFinite(v) && v >= -1 && v <= 1).toBe(true);
+    }
+  });
+
+  it('never lowers land with a second Add over the first', () => {
+    const h = blankHeights();
+    applySketch(h, W, H, sketch(circle(120, 96, 60)), 'seed-a');
+    const before = h.slice();
+    expect(before.filter((v) => v >= 0).length).toBeGreaterThan(5000);
+    applySketch(h, W, H, sketch(circle(170, 96, 60)), 'seed-b');
+    for (let c = 0; c < h.length; c++) if (before[c] >= 0) expect(h[c]).toBeGreaterThanOrEqual(before[c]);
+  });
+});

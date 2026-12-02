@@ -10,6 +10,7 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
+import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
 import { buildSymbols, lodFor, LOD_PX, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
 import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
@@ -682,6 +683,8 @@ export class Renderer {
     const L = this.layers;
     const minLine = 1 / pxPerUnit; // one device pixel in world units
     const stale = this.previewing;
+    // Device pixels per CSS pixel on screen (1 when drawing elsewhere, e.g. the world cache).
+    const dpr = this.cssW && ctx.canvas.width === this.canvas.width ? this.canvas.width / this.cssW : 1;
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -696,7 +699,7 @@ export class Renderer {
       ctx.strokeStyle = style.ripples.color;
       vec.ripples.forEach((p, i) => {
         ctx.globalAlpha = [1, 0.7, 0.45, 0.25][i] ?? 0.2;
-        ctx.lineWidth = Math.max(style.ripples.width, minLine * 0.7);
+        ctx.lineWidth = clampedWidth(style.ripples.width, pxPerUnit, RIPPLE_PX.min * dpr, RIPPLE_PX.max * dpr);
         ctx.stroke(p);
       });
       ctx.globalAlpha = 1;
@@ -740,8 +743,8 @@ export class Renderer {
 
     if (L.coastline) {
       ctx.strokeStyle = style.coast.color;
-      // Heavy ink: never thinner than ~1.6 device pixels, even zoomed out.
-      ctx.lineWidth = Math.max(style.coast.width, minLine * 1.6);
+      // Heavy ink, but a firm stroke rather than a black band when zoomed right in.
+      ctx.lineWidth = clampedWidth(style.coast.width, pxPerUnit, COAST_PX.min * dpr, COAST_PX.max * dpr);
       ctx.stroke(vec.coast);
     }
 

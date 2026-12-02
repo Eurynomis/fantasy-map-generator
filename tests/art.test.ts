@@ -5,6 +5,7 @@ import { generateWorld } from '../src/gen/world';
 import { hexToRgb } from '../src/render/color';
 import { type MapStyle, VINTAGE, VIVID } from '../src/render/style';
 import { buildVectorData } from '../src/render/vectors';
+import { clampedWidth, COAST_PX } from '../src/render/lines';
 import { prepareTerrain, rasterTerrain } from '../src/render/terrain';
 
 const params: MapParams = { seed: 'ember-vale-5894', width: 288, height: 192, waterRatio: 0.55, continents: 3, riverDensity: 1, kingdoms: 5, settlementDensity: 1 };
@@ -109,6 +110,19 @@ describe.each([
   it('inks the coast heavily', () => {
     expect(style.coast.width).toBeGreaterThanOrEqual(0.55);
     expect(luma(rgb(style.coast.color))).toBeLessThan(0.2);
+  });
+
+  it('keeps the coastline between a hairline and a firm stroke at every zoom', () => {
+    for (const dpr of [1, 2]) {
+      for (const pxPerUnit of [0.8, 1.8, 4, 11, 25, 50].map((p) => p * dpr)) {
+        const px = clampedWidth(style.coast.width, pxPerUnit, COAST_PX.min * dpr, COAST_PX.max * dpr) * pxPerUnit;
+        expect(px).toBeGreaterThanOrEqual(COAST_PX.min * dpr - 1e-9);
+        expect(px).toBeLessThanOrEqual(COAST_PX.max * dpr + 1e-9);
+      }
+    }
+    // It still thickens a little between the overview and a close view.
+    const at = (p: number) => clampedWidth(style.coast.width, p, COAST_PX.min, COAST_PX.max) * p;
+    expect(at(4)).toBeGreaterThan(at(1.8));
   });
 
   it('rings the coast with 3–4 ripple lines', () => {

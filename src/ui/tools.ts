@@ -6,8 +6,9 @@ import { hitTitle } from '../render/decorations';
 import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
+import type { Sketch } from '../gen/sketch';
 
-export type ToolId = 'select' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
+export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -16,6 +17,8 @@ export interface ToolHost {
   busy(text: string, fn: () => void | Promise<unknown>): void;
   /** Record the pending terrain edit and re-derive rivers, climate and borders off the page. */
   commitTerrain(label: string, text: string): void;
+  /** Build land (or cut sea) inside a drawn outline, off the page, as one undo step. */
+  commitSketch(sketch: Sketch): void;
   /** True while a queued slow step is running (editing is paused). */
   isBusy(): boolean;
   toast(msg: string): void;
@@ -31,6 +34,7 @@ const svg = (body: string) =>
 
 const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
   { id: 'select', key: 'V', label: 'Select & move — click a city, realm or the title to edit', icon: svg('<path d="M5 3l14 8-6 1.5L10 19z"/>') },
+  { id: 'sketch', key: 'D', label: 'Sketch land — draw an outline, get a continent', icon: svg('<path d="M6 17c-2-3-1-8 3-10s9-2 10 2-1 7-4 9-7 2-9-1z"/><path d="M9 14l2-3 2 2 2-3" opacity=".6"/>') },
   { id: 'raise', key: 'R', label: 'Raise land', icon: svg('<path d="M12 4v12M7 9l5-5 5 5"/><path d="M4 20h16"/>') },
   { id: 'lower', key: 'L', label: 'Lower land / dig sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
   { id: 'smooth', key: 'S', label: 'Smooth terrain', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
@@ -42,7 +46,7 @@ const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
 ];
 
 const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'biome']);
-const STROKE_TOOLS = new Set<ToolId>(['ridge', 'river', 'lake']);
+const STROKE_TOOLS = new Set<ToolId>(['sketch', 'ridge', 'river', 'lake']);
 
 const PAINTABLE = [
   B.GRASSLAND, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TAIGA, B.STEPPE, B.SAVANNA,
@@ -58,6 +62,11 @@ const PAINTABLE = [
 export class Tools {
   tool: ToolId = 'select';
   size = 8;
+  /** Sketch tool: add land or cut sea, coast roughness 0…1, spine lines waiting for the next outline. */
+  sketchMode: 'add' | 'cut' = 'add';
+  roughness = 0.5;
+  spineMode = false;
+  spines: Point[][] = [];
   strength = 0.5;
   biome: number = B.TEMPERATE_FOREST;
   cityKind: 'town' | 'village' = 'town';
@@ -140,7 +149,41 @@ export class Tools {
       return;
     }
     o.hidden = false;
-    if (BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t)) {
+    if (t === 'sketch') {
+      const g = document.createElement('div');
+      g.className = 'chip-group';
+      const chip = (label: string, pressed: boolean, on: () => void, title = '') => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (title) b.title = title;
+        b.setAttribute('aria-pressed', String(pressed));
+        b.addEventListener('click', () => {
+          on();
+          this.buildOptions();
+          this.host.renderer.requestOverlay();
+        });
+        return b;
+      };
+      g.append(
+        chip('Add land', this.sketchMode === 'add' && !this.spineMode, () => ((this.sketchMode = 'add'), (this.spineMode = false))),
+        chip('Cut sea', this.sketchMode === 'cut' && !this.spineMode, () => ((this.sketchMode = 'cut'), (this.spineMode = false))),
+        chip('Mountain spine', this.spineMode, () => (this.spineMode = !this.spineMode), 'Draw the main range first; the next outline puts its mountains along it'),
+      );
+      o.append(g);
+      o.append(slider('Coast roughness', 0, 100, 5, Math.round(this.roughness * 100), (v) => (this.roughness = v / 100), '%'));
+      if (this.spines.length) {
+        const clear = document.createElement('button');
+        clear.className = 'btn';
+        clear.textContent = `Clear spines (${this.spines.length})`;
+        clear.addEventListener('click', () => {
+          this.spines = [];
+          this.buildOptions();
+          this.host.renderer.requestOverlay();
+        });
+        o.append(clear);
+      }
+    }
+    if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t)) && t !== 'sketch') {
       o.append(
         slider(t === 'river' ? 'Valley' : 'Size', 1, 40, 1, this.size, (v) => {
           this.size = v;
@@ -197,6 +240,11 @@ export class Tools {
       raise: 'Drag to raise land · [ ] resize',
       lower: 'Drag to lower land into sea · [ ] resize',
       smooth: 'Drag to soften terrain',
+      sketch: this.spineMode
+        ? 'Drag lines where the main ranges should run, then switch back and draw the outline'
+        : this.sketchMode === 'add'
+          ? 'Drag round the shape of a continent or island; let go to build it'
+          : 'Drag round the water to cut: a bay, a strait, an inland sea',
       ridge: 'Drag a line to raise a mountain range',
       river: 'Drag from the source towards the sea — a channel is carved if needed',
       lake: 'Click a lake to drain it · click or drag on land to make one',
@@ -365,6 +413,10 @@ export class Tools {
       this.lake(stroke);
       return;
     }
+    if (tool === 'sketch') {
+      this.finishSketch(stroke);
+      return;
+    }
     if (stroke.length < 2) return;
     const w = doc.world;
     const { width: W, height: H } = w.params;
@@ -392,6 +444,25 @@ export class Tools {
       w.springs.push(carved.spring);
       this.host.commitTerrain('Draw river', 'Carving the river…');
     }
+  }
+
+  /** A spine line is kept for the next outline; an outline closes itself and is built. */
+  private finishSketch(stroke: Point[]): void {
+    if (this.spineMode) {
+      if (stroke.length >= 2) this.spines.push(stroke);
+      this.buildOptions();
+      this.host.renderer.requestOverlay();
+      return;
+    }
+    let area = 0;
+    for (let i = 0, j = stroke.length - 1; i < stroke.length; j = i++) area += (stroke[j][0] + stroke[i][0]) * (stroke[j][1] - stroke[i][1]);
+    if (stroke.length < 3 || Math.abs(area / 2) < 9) {
+      this.host.toast('Draw a bigger outline — drag all the way round the shape.');
+      return;
+    }
+    this.host.commitSketch({ points: stroke.map(([x, y]) => [x, y]), mode: this.sketchMode, roughness: this.roughness, spines: this.sketchMode === 'add' ? this.spines : [] });
+    if (this.sketchMode === 'add') this.spines = [];
+    this.buildOptions();
   }
 
   private click(wx: number, wy: number, e: PointerEvent): void {
@@ -521,13 +592,51 @@ export class Tools {
   private drawOverlay(ctx: CanvasRenderingContext2D): void {
     const r = this.host.renderer;
     const { x, y, zoom } = r.camera;
+    const line = (pts: Point[]) => {
+      ctx.beginPath();
+      pts.forEach(([wx, wy], i) => (i ? ctx.lineTo(wx * zoom + x, wy * zoom + y) : ctx.moveTo(wx * zoom + x, wy * zoom + y)));
+    };
+    if (this.tool === 'sketch' && this.spines.length) {
+      // Spines waiting for the next outline.
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const sp of this.spines) {
+        line(sp);
+        ctx.strokeStyle = 'rgba(120, 85, 50, 0.35)';
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(60, 40, 20, 0.95)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([7, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
     if (this.stroke.length > 1) {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      this.stroke.forEach(([wx, wy], i) => (i ? ctx.lineTo(wx * zoom + x, wy * zoom + y) : ctx.moveTo(wx * zoom + x, wy * zoom + y)));
-      if (this.tool === 'ridge') {
+      line(this.stroke);
+      if (this.tool === 'sketch' && !this.spineMode) {
+        // The outline closes itself: show the shape it will make.
+        ctx.closePath();
+        ctx.fillStyle = this.sketchMode === 'add' ? 'rgba(214, 190, 130, 0.35)' : 'rgba(70, 140, 200, 0.35)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.strokeStyle = this.sketchMode === 'add' ? '#fff2cc' : '#cfe9ff';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([8, 5]);
+        ctx.stroke();
+      } else if (this.tool === 'sketch') {
+        ctx.strokeStyle = 'rgba(60, 40, 20, 0.95)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 5]);
+        ctx.stroke();
+      } else if (this.tool === 'ridge') {
         ctx.strokeStyle = 'rgba(120, 85, 50, 0.35)';
         ctx.lineWidth = Math.max(4, this.size * 2 * zoom * 0.6);
         ctx.stroke();

@@ -266,6 +266,14 @@ describe('towns and realms after a sketch', () => {
     expect(s.every((q) => q.name.length > 1)).toBe(true);
   });
 
+  it('gives a first island on an empty sea realms in proportion to a full map, not all of them', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    // About a seventh of the land a whole map would have: one realm, perhaps two, not all five.
+    const next = sketchWorld(blankWorld(params), sketch(circle(144, 96, 45)));
+    expect(next.political.kingdoms.length).toBeGreaterThanOrEqual(1);
+    expect(next.political.kingdoms.length).toBeLessThanOrEqual(2);
+  });
+
   it('adds towns on new land next to old land without crowding the old ones', async () => {
     const { sketchWorld } = await import('../src/gen/sketch');
     const world = generateWorld(params);

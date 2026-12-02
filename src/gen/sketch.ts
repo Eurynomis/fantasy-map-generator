@@ -236,7 +236,10 @@ export function sketchWorld(world: World, sketch: Sketch): World {
         for (const n of [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, c - W, c + W]) if (n >= 0 && n < fresh.length && !fresh[n] && next.hydro.water[n] === LAND) touches = true;
       }
     }
-    const share = Math.round(next.params.kingdoms * (freshN / Math.max(1, landN)));
+    // Measured against a full map's worth of land, so the first island drawn on an
+    // empty sea gets its share of the realms, not all of them.
+    const fullLand = W * H * (1 - next.params.waterRatio);
+    const share = Math.round(next.params.kingdoms * (freshN / Math.max(1, landN, fullLand)));
     // A piece joined to existing land joins its realms unless it is big; a separate island gets one.
     const realms = share > 0 ? share : touches ? 0 : 1;
     const key = `${world.params.seed}#sketch/${sketch.mode}/${sketch.points.length}/${Math.round(sketch.points[0]?.[0] ?? 0)},${Math.round(sketch.points[0]?.[1] ?? 0)}`;

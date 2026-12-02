@@ -14,6 +14,7 @@ import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
+import type { Sketch } from './gen/sketch';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
@@ -107,7 +108,7 @@ function busy(text: string, fn: () => void | Promise<unknown>): void {
 /** Render data computed with a world in the worker, picked up by the renderer when the doc switches to that world. */
 const builds = new WeakMap<World, RenderBuild>();
 
-async function worldJob(job: { op: 'generate' | 'blank'; params: MapParams } | { op: 'rederive'; world: World }): Promise<World> {
+async function worldJob(job: { op: 'generate' | 'blank'; params: MapParams } | { op: 'rederive'; world: World } | { op: 'sketch'; world: World; sketch: Sketch }): Promise<World> {
   const b = await runWorldJob({ ...job, styleId: renderer.style.id, mode: renderer.landMode });
   builds.set(b.world, b);
   return b.world;
@@ -142,6 +143,11 @@ const tools = new Tools(
     busy,
     toast,
     commitTerrain: (label, text) => busy(text, () => doc.commitAsync(label, deriveInWorker)),
+    commitSketch: (sketch) =>
+      busy(sketch.mode === 'add' ? 'Shaping the land…' : 'Letting the sea in…', async () => {
+        const world = await worldJob({ op: 'sketch', world: doc.world, sketch });
+        doc.replace(world, sketch.mode === 'add' ? 'Sketch land' : 'Cut sea', { edited: true });
+      }),
     isBusy: () => busyDepth > 0,
     inspectSettlement: (id, x, y) => inspector.settlement(id, x, y),
     inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),

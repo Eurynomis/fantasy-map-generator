@@ -2,7 +2,7 @@ import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findSettlement, moveSettlement, refreshTerritory } from '../edit/political-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
-import { METERS_PER_UNIT_LAND } from '../gen/params';
+import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
 import { LAND } from '../gen/hydrology';
 import { hitTitle } from '../render/decorations';
 import type { Renderer } from '../render/renderer';
@@ -37,21 +37,43 @@ export interface ToolHost {
 const svg = (body: string) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
-const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
-  { id: 'select', key: 'V', label: 'Select & move — click a city, realm or the title to edit', icon: svg('<path d="M5 3l14 8-6 1.5L10 19z"/>') },
-  { id: 'sketch', key: 'D', label: 'Sketch land — draw an outline, get a continent', icon: svg('<path d="M6 17c-2-3-1-8 3-10s9-2 10 2-1 7-4 9-7 2-9-1z"/><path d="M9 14l2-3 2 2 2-3" opacity=".6"/>') },
-  { id: 'raise', key: 'R', label: 'Raise land', icon: svg('<path d="M12 4v12M7 9l5-5 5 5"/><path d="M4 20h16"/>') },
-  { id: 'lower', key: 'L', label: 'Lower land / dig sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
-  { id: 'smooth', key: 'S', label: 'Smooth terrain', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
-  { id: 'level', key: 'E', label: 'Level ground — Alt+click to pick a height, then drag to flatten towards it', icon: svg('<path d="M3 17h18"/><path d="M5 13l4-6 3 4 2-2 3 4" opacity=".45"/><path d="M8 20h8"/>') },
-  { id: 'ridge', key: 'M', label: 'Mountain range — drag a line', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
-  { id: 'river', key: 'I', label: 'Draw a river — drag from source to sea', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
-  { id: 'lake', key: 'K', label: 'Lake — click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
-  { id: 'biome', key: 'B', label: 'Paint biome', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
-  { id: 'city', key: 'C', label: 'Add settlement', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
-  { id: 'pin', key: 'P', label: 'Pin — mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
-  { id: 'text', key: 'T', label: 'Area name — drag a curve, then type the name of a plain, a march, a sea route…', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
-  { id: 'measure', key: 'U', label: 'Ruler — click points to measure a route in km and days of travel', icon: svg('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>') },
+export type ToolGroup = 'select' | 'terrain' | 'water' | 'climate' | 'realms' | 'notes';
+
+/** Tool groups in the order of the rail, with the name shown above each group. */
+export const TOOL_GROUPS: { id: Exclude<ToolGroup, 'select'>; name: string; title: string }[] = [
+  { id: 'terrain', name: 'Terrain', title: 'Shape the land' },
+  { id: 'water', name: 'Water', title: 'Rivers and lakes' },
+  { id: 'climate', name: 'Climate', title: 'Biomes' },
+  { id: 'realms', name: 'Settlements', title: 'Settlements and realms' },
+  { id: 'notes', name: 'Worldbuilding', title: 'Pins, area names and the ruler' },
+];
+
+export interface ToolDef {
+  id: ToolId;
+  /** Keyboard shortcut (a letter). */
+  key: string;
+  group: ToolGroup;
+  name: string;
+  /** One sentence: what the tool does and how to use it. */
+  desc: string;
+  icon: string;
+}
+
+export const TOOLS: ToolDef[] = [
+  { id: 'select', key: 'V', group: 'select', name: 'Select and move', desc: 'Click a town, realm, pin or name to edit it; drag a town or pin to move it', icon: svg('<path d="M5 3l14 8-6 1.5L10 19z"/>') },
+  { id: 'sketch', key: 'D', group: 'terrain', name: 'Sketch land', desc: 'Draw an outline and let go: it becomes land with a natural coast (or cut it out as sea)', icon: svg('<path d="M6 17c-2-3-1-8 3-10s9-2 10 2-1 7-4 9-7 2-9-1z"/><path d="M9 14l2-3 2 2 2-3" opacity=".6"/>') },
+  { id: 'raise', key: 'R', group: 'terrain', name: 'Raise land', desc: 'Drag to lift the ground; out of the sea it makes new land', icon: svg('<path d="M12 4v12M7 9l5-5 5 5"/><path d="M4 20h16"/>') },
+  { id: 'lower', key: 'L', group: 'terrain', name: 'Lower land', desc: 'Drag to sink the ground; below sea level it becomes sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
+  { id: 'smooth', key: 'S', group: 'terrain', name: 'Smooth', desc: 'Drag to soften bumps and sharp edges', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
+  { id: 'level', key: 'E', group: 'terrain', name: 'Level ground', desc: 'Alt+click to pick a height, then drag to bring the ground to it', icon: svg('<path d="M3 17h18"/><path d="M5 13l4-6 3 4 2-2 3 4" opacity=".45"/><path d="M8 20h8"/>') },
+  { id: 'ridge', key: 'M', group: 'terrain', name: 'Mountain range', desc: 'Drag a line and a ridge of peaks rises along it', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
+  { id: 'river', key: 'I', group: 'water', name: 'River', desc: 'Drag from the source towards the sea; a channel is carved where needed', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
+  { id: 'lake', key: 'K', group: 'water', name: 'Lake', desc: 'Click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
+  { id: 'biome', key: 'B', group: 'climate', name: 'Paint biome', desc: 'Paint forest, desert, tundra and more over what the climate chose', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
+  { id: 'city', key: 'C', group: 'realms', name: 'Add settlement', desc: 'Click on land to found a town or village, or build a fort', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
+  { id: 'pin', key: 'P', group: 'notes', name: 'Pin', desc: 'Mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
+  { id: 'text', key: 'T', group: 'notes', name: 'Area name', desc: 'Drag a curve along a plain, a march or a sea route, then name it', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
+  { id: 'measure', key: 'U', group: 'notes', name: 'Ruler', desc: 'Click the points of a route to see its length and travel time', icon: svg('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>') },
 ];
 
 const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'level', 'biome']);
@@ -126,30 +148,98 @@ export class Tools {
   // ------------------------------------------------------------------ UI
 
   private buildToolbar(): void {
-    for (const t of TOOLS) {
+    const tb = this.toolbar;
+    const grid = (cls = '') => {
+      const g = document.createElement('div');
+      g.className = `rail-grid ${cls}`.trim();
+      return g;
+    };
+    const add = (g: HTMLElement, t: ToolDef) => {
       const b = document.createElement('button');
       b.innerHTML = t.icon;
-      b.title = `${t.label} (${t.key})`;
-      b.setAttribute('aria-label', t.label);
+      b.setAttribute('aria-label', `${t.name} (${t.key})`);
+      b.setAttribute('aria-keyshortcuts', t.key);
       b.setAttribute('aria-pressed', 'false');
       b.addEventListener('click', () => this.setTool(t.id));
-      this.toolbar.append(b);
+      this.tip(b, () => ({ name: t.name, key: t.key, desc: t.desc }));
+      g.append(b);
       this.buttons.set(t.id, b);
-      if (t.id === 'select') this.toolbar.append(sep());
+    };
+    const top = grid();
+    add(top, TOOLS[0]);
+    tb.append(top);
+    for (const grp of TOOL_GROUPS) {
+      const head = document.createElement('div');
+      head.className = 'rail-group';
+      head.textContent = grp.name;
+      head.title = grp.title;
+      const g = grid();
+      g.setAttribute('role', 'group');
+      g.setAttribute('aria-label', grp.title);
+      for (const t of TOOLS) if (t.group === grp.id) add(g, t);
+      tb.append(head, g);
     }
-    this.toolbar.append(sep());
-    this.undoBtn = iconButton(svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>'), 'Undo (Ctrl+Z)', this.onUndo);
-    this.redoBtn = iconButton(svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'), 'Redo (Ctrl+Shift+Z)', this.onRedo);
-    this.toolbar.append(this.undoBtn, this.redoBtn);
+    this.undoBtn = iconButton(svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>'), 'Undo', this.onUndo);
+    this.redoBtn = iconButton(svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'), 'Redo', this.onRedo);
+    const d = this.host.doc;
+    this.tip(this.undoBtn, () => ({ name: d.canUndo ? `Undo: ${d.undoLabel}` : 'Nothing to undo', key: 'Ctrl+Z', desc: 'Every edit can be undone, one step at a time' }));
+    this.tip(this.redoBtn, () => ({ name: d.canRedo ? `Redo: ${d.redoLabel}` : 'Nothing to redo', key: 'Ctrl+Shift+Z', desc: 'Puts back what you undid' }));
+    const foot = grid('rail-foot');
+    foot.append(this.undoBtn, this.redoBtn);
+    tb.append(foot);
     this.refreshHistory();
+  }
+
+  /** Show a tooltip (name, shortcut, what it does) beside a rail button on hover or keyboard focus. */
+  private tip(el: HTMLElement, content: () => { name: string; key: string; desc: string }): void {
+    const tipEl = document.getElementById('tooltip');
+    if (!tipEl) return;
+    const show = () => {
+      const c = content();
+      tipEl.replaceChildren();
+      const head = document.createElement('div');
+      head.className = 'tip-head';
+      const n = document.createElement('strong');
+      n.textContent = c.name;
+      head.append(n);
+      if (c.key) {
+        const k = document.createElement('kbd');
+        k.textContent = c.key;
+        head.append(k);
+      }
+      const p = document.createElement('p');
+      p.textContent = c.desc;
+      tipEl.append(head, p);
+      tipEl.hidden = false;
+      const r = el.getBoundingClientRect();
+      const host = tipEl.parentElement!.getBoundingClientRect();
+      if (window.matchMedia('(max-width: 640px), (max-height: 500px)').matches) {
+        // Docked at the bottom on a phone: above the button.
+        tipEl.style.left = `${Math.max(8, Math.min(host.width - tipEl.offsetWidth - 8, r.left - host.left + r.width / 2 - tipEl.offsetWidth / 2))}px`;
+        tipEl.style.top = `${r.top - host.top - tipEl.offsetHeight - 10}px`;
+      } else {
+        tipEl.style.left = `${r.right - host.left + 10}px`;
+        tipEl.style.top = `${Math.max(8, Math.min(host.height - tipEl.offsetHeight - 8, r.top - host.top + r.height / 2 - tipEl.offsetHeight / 2))}px`;
+      }
+    };
+    const hide = () => (tipEl.hidden = true);
+    el.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse') show();
+    });
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('focus', () => {
+      if (el.matches(':focus-visible')) show();
+    });
+    el.addEventListener('blur', hide);
+    el.addEventListener('click', hide);
   }
 
   refreshHistory(): void {
     const d = this.host.doc;
     this.undoBtn.disabled = !d.canUndo;
     this.redoBtn.disabled = !d.canRedo;
-    this.undoBtn.title = d.canUndo ? `Undo ${d.undoLabel} (Ctrl+Z)` : 'Nothing to undo';
-    this.redoBtn.title = d.canRedo ? `Redo ${d.redoLabel} (Ctrl+Shift+Z)` : 'Nothing to redo';
+    this.undoBtn.setAttribute('aria-label', d.canUndo ? `Undo ${d.undoLabel}` : 'Nothing to undo');
+    this.redoBtn.setAttribute('aria-label', d.canRedo ? `Redo ${d.redoLabel}` : 'Nothing to redo');
   }
 
   setTool(id: ToolId): void {
@@ -172,6 +262,31 @@ export class Tools {
       return;
     }
     o.hidden = false;
+    // Title: the tool's name and key, then how to use it (filled in below).
+    const def = TOOLS.find((x) => x.id === t)!;
+    const head = document.createElement('div');
+    head.className = 'opt-head';
+    const title = document.createElement('strong');
+    title.textContent = def.name;
+    const key = document.createElement('kbd');
+    key.textContent = def.key;
+    key.title = `Shortcut: ${def.key}`;
+    head.append(title, key);
+    // The title folds the card away (useful on a phone, where it covers the map).
+    head.setAttribute('role', 'button');
+    head.tabIndex = 0;
+    head.title = 'Fold or unfold these options';
+    const fold = () => o.classList.toggle('folded');
+    head.addEventListener('click', fold);
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fold();
+      }
+    });
+    const how = document.createElement('p');
+    how.className = 'hint';
+    o.append(head, how);
     if (t === 'sketch') {
       const g = document.createElement('div');
       g.className = 'chip-group';
@@ -192,8 +307,8 @@ export class Tools {
         chip('Cut sea', this.sketchMode === 'cut' && !this.spineMode, () => ((this.sketchMode = 'cut'), (this.spineMode = false))),
         chip('Mountain spine', this.spineMode, () => (this.spineMode = !this.spineMode), 'Draw the main range first; the next outline puts its mountains along it'),
       );
-      o.append(g);
-      o.append(slider('Coast roughness', 0, 100, 5, Math.round(this.roughness * 100), (v) => (this.roughness = v / 100), '%'));
+      o.append(optGroup('Mode', g, 'Spines are drawn before the outline; they set where the main range runs'));
+      o.append(slider('Coast roughness', 0, 100, 5, Math.round(this.roughness * 100), (v) => (this.roughness = v / 100), '%', 'Low keeps your line; high adds bays and capes'));
       if (this.spines.length) {
         const clear = document.createElement('button');
         clear.className = 'btn';
@@ -208,15 +323,31 @@ export class Tools {
     }
     if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t)) && t !== 'sketch') {
       o.append(
-        slider(t === 'river' ? 'Valley' : 'Size', 1, 40, 1, this.size, (v) => {
-          this.size = v;
-          this.host.renderer.requestOverlay();
-        }),
+        slider(
+          t === 'river' ? 'Valley' : t === 'text' ? 'Brush' : 'Size',
+          1,
+          40,
+          1,
+          this.size,
+          (v) => {
+            this.size = v;
+            this.host.renderer.requestOverlay();
+          },
+          '',
+          t === 'river' ? 'How wide a valley is softened round the river' : t === 'lake' ? 'Width of a lake you drag out' : `Brush radius in cells (${KM_PER_CELL} km each) · [ and ] change it`,
+        ),
       );
     }
     if (t === 'level') o.append(this.levelPanel());
     if (t === 'raise' || t === 'lower' || t === 'smooth' || t === 'level' || t === 'ridge') {
-      o.append(slider(t === 'ridge' ? 'Height' : 'Strength', 5, 100, 5, Math.round(this.strength * 100), (v) => (this.strength = v / 100), '%'));
+      const help = {
+        raise: 'How far one stroke lifts the ground',
+        lower: 'How far one stroke sinks the ground',
+        smooth: 'How strongly bumps are evened out',
+        level: 'How quickly the ground reaches the picked height',
+        ridge: 'How tall the peaks of the range are',
+      }[t];
+      o.append(slider(t === 'ridge' ? 'Height' : 'Strength', 5, 100, 5, Math.round(this.strength * 100), (v) => (this.strength = v / 100), '%', help));
     }
     if (t === 'biome') {
       const sw = document.createElement('div');
@@ -241,7 +372,7 @@ export class Tools {
         swatch(id, BIOMES[id].name, col);
       }
       swatch(NO_OVERRIDE, 'Eraser — back to the natural biome', '#2b333e', '⌫');
-      o.append(sw);
+      o.append(optGroup('Biome', sw, 'Hover a swatch for its name; the last one wipes your paint'));
     }
     if (t === 'pin') {
       const g = document.createElement('div');
@@ -256,7 +387,7 @@ export class Tools {
         });
         g.append(b);
       }
-      o.append(g);
+      o.append(optGroup('Kind', g, 'The icon on the map; you can change it later'));
     }
     if (t === 'measure') o.append(this.measurePanel());
     if (t === 'city') {
@@ -272,11 +403,9 @@ export class Tools {
         });
         g.append(b);
       }
-      o.append(g);
+      o.append(optGroup('Kind', g, 'A fort guards a border; towns and villages get names in the local culture'));
     }
-    const hint = document.createElement('span');
-    hint.className = 'hint';
-    hint.textContent = {
+    how.textContent = {
       raise: 'Drag to raise land · [ ] resize',
       lower: 'Drag to lower land into sea · [ ] resize',
       smooth: 'Drag to soften terrain',
@@ -296,7 +425,6 @@ export class Tools {
       measure: this.measureDone ? 'Click to start a new route · Esc clears' : 'Click each point of the route · double-click or Enter to finish · Esc clears',
       select: '',
     }[t];
-    o.append(hint);
   }
 
   // ------------------------------------------------------------------ keyboard
@@ -978,23 +1106,17 @@ export class Tools {
 
 }
 
-function sep(): HTMLElement {
-  const s = document.createElement('span');
-  s.className = 'sep';
-  return s;
-}
-
 function iconButton(icon: string, title: string, onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.innerHTML = icon;
-  b.title = title;
   b.setAttribute('aria-label', title);
   b.addEventListener('click', onClick);
   return b;
 }
 
-function slider(label: string, min: number, max: number, step: number, value: number, onInput: (v: number) => void, unit = ''): HTMLElement {
+function slider(label: string, min: number, max: number, step: number, value: number, onInput: (v: number) => void, unit = '', help = ''): HTMLElement {
   const l = document.createElement('label');
+  l.className = 'opt';
   const out = document.createElement('output');
   out.textContent = `${value}${unit}`;
   const input = document.createElement('input');
@@ -1007,8 +1129,32 @@ function slider(label: string, min: number, max: number, step: number, value: nu
     out.textContent = `${input.value}${unit}`;
     onInput(Number(input.value));
   });
-  l.append(label, input, out);
+  const name = document.createElement('span');
+  name.className = 'opt-name';
+  name.append(label, out);
+  l.append(name, input);
+  if (help) {
+    const h = document.createElement('small');
+    h.textContent = help;
+    l.append(h);
+  }
   return l;
+}
+
+/** A named group of options (chips, swatches) with a short explanation. */
+function optGroup(label: string, body: HTMLElement, help = ''): HTMLElement {
+  const g = document.createElement('div');
+  g.className = 'opt';
+  const name = document.createElement('span');
+  name.className = 'opt-name';
+  name.textContent = label;
+  g.append(name, body);
+  if (help) {
+    const h = document.createElement('small');
+    h.textContent = help;
+    g.append(h);
+  }
+  return g;
 }
 
 function biomeSwatch(style: Renderer['style'], world: MapDoc['world'], id: number): string {

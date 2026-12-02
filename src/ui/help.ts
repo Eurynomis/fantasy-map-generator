@@ -1,0 +1,205 @@
+import { TOOL_GROUPS, TOOLS } from './tools';
+
+/**
+ * The help dialog (every tool and shortcut) and the short first-run guide.
+ * Both are built from the tool catalogue, so a new tool shows up in them by itself.
+ */
+
+/** Shortcuts that are not tools. */
+export const GENERAL_KEYS: [string, string][] = [
+  ['G', 'Generate a new world'],
+  ['Ctrl+Z', 'Undo'],
+  ['Ctrl+Shift+Z or Ctrl+Y', 'Redo'],
+  ['Ctrl+S', 'Save the project'],
+  ['Delete', 'Remove the selected town, pin or area name'],
+  ['Esc', 'Close a card, or go back to Select'],
+  ['[ and ]', 'Smaller or bigger brush'],
+  ['Alt+click', 'Pick a height (Level ground)'],
+  ['Space+drag', 'Pan with any tool'],
+  ['Wheel, + and −', 'Zoom'],
+  ['Arrow keys', 'Pan'],
+  ['0', 'Fit the map to the screen'],
+  ['?', 'This help'],
+];
+
+export function buildHelp(dialog: HTMLDialogElement, onGuide: () => void): void {
+  dialog.replaceChildren();
+  const head = document.createElement('header');
+  const h = document.createElement('h2');
+  h.textContent = 'Tools and shortcuts';
+  const close = document.createElement('button');
+  close.className = 'close';
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => dialog.close());
+  head.append(h, close);
+  dialog.append(head);
+
+  const body = document.createElement('div');
+  body.className = 'help-body';
+  const toolCol = document.createElement('div');
+  const groups = [{ id: 'select', name: 'Select', title: '' }, ...TOOL_GROUPS];
+  for (const g of groups) {
+    const list = TOOLS.filter((t) => t.group === g.id);
+    if (!list.length) continue;
+    const h3 = document.createElement('h3');
+    // "Terrain: shape the land"; a title that already starts with the name stands alone.
+    h3.textContent = !g.title ? g.name : g.title.toLowerCase().startsWith(g.name.toLowerCase()) ? g.title : `${g.name}: ${g.title.toLowerCase()}`;
+    const dl = document.createElement('dl');
+    for (const t of list) {
+      const dt = document.createElement('dt');
+      const k = document.createElement('kbd');
+      k.textContent = t.key;
+      dt.append(k, ` ${t.name}`);
+      const dd = document.createElement('dd');
+      dd.textContent = t.desc;
+      dl.append(dt, dd);
+    }
+    toolCol.append(h3, dl);
+  }
+  const keyCol = document.createElement('div');
+  const h3 = document.createElement('h3');
+  h3.textContent = 'Everywhere';
+  const table = document.createElement('dl');
+  table.className = 'keys';
+  for (const [k, what] of GENERAL_KEYS) {
+    const dt = document.createElement('dt');
+    for (const [i, part] of k.split(' or ').entries()) {
+      if (i) dt.append(' or ');
+      const kb = document.createElement('kbd');
+      kb.textContent = part;
+      dt.append(kb);
+    }
+    const dd = document.createElement('dd');
+    dd.textContent = what;
+    table.append(dt, dd);
+  }
+  const again = document.createElement('button');
+  again.className = 'btn';
+  again.textContent = 'Show the getting-started tour';
+  again.addEventListener('click', () => {
+    dialog.close();
+    onGuide();
+  });
+  keyCol.append(h3, table, again);
+  body.append(toolCol, keyCol);
+  dialog.append(body);
+}
+
+// ------------------------------------------------------------------ first-run guide
+
+export interface GuideStep {
+  /** CSS selector of the thing the step points at. */
+  target: string;
+  title: string;
+  text: string;
+}
+
+export const GUIDE_STEPS: GuideStep[] = [
+  { target: '.lead', title: 'Make a world', text: 'Generate a new world, or start from a blank sea and sketch your own continents.' },
+  { target: '#toolbar', title: 'Edit with the tools', text: 'Tools are grouped by what they change. Hover one to see its name, its key and what it does; press ? for the full list.' },
+  { target: '#map', title: 'Click anything on the map', text: 'Click a town, a realm, a name or the title to rename or change it. Every edit can be undone.' },
+  { target: '[data-section="export"] summary', title: 'Keep your work', text: 'The map is kept in this browser as you go. Save a project file to keep it for good, or download a PNG.' },
+];
+
+export const GUIDE_KEY = 'fmg.guide';
+
+/** The guide shows once, until it is finished or skipped. */
+export function shouldShowGuide(get: (key: string) => string | null): boolean {
+  return get(GUIDE_KEY) !== 'done';
+}
+
+/**
+ * Show the guide: a card beside each step's target, with Back, Next and Skip.
+ * Finishing or skipping records it so it never shows again by itself.
+ */
+export function runGuide(card: HTMLElement, set: (key: string, value: string) => void): void {
+  let i = 0;
+  let ring: HTMLElement | null = null;
+  const end = () => {
+    card.hidden = true;
+    ring?.remove();
+    set(GUIDE_KEY, 'done');
+    document.removeEventListener('keydown', onKey, true);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      end();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  const show = () => {
+    const step = GUIDE_STEPS[i];
+    card.replaceChildren();
+    const count = document.createElement('p');
+    count.className = 'guide-count';
+    count.textContent = `${i + 1} of ${GUIDE_STEPS.length}`;
+    const h = document.createElement('h2');
+    h.textContent = step.title;
+    const p = document.createElement('p');
+    p.textContent = step.text;
+    const nav = document.createElement('div');
+    nav.className = 'guide-nav';
+    const skip = document.createElement('button');
+    skip.className = 'btn-link';
+    skip.textContent = 'Skip the tour';
+    skip.addEventListener('click', end);
+    nav.append(skip);
+    if (i > 0) {
+      const back = document.createElement('button');
+      back.className = 'btn';
+      back.textContent = 'Back';
+      back.addEventListener('click', () => {
+        i--;
+        show();
+      });
+      nav.append(back);
+    }
+    const next = document.createElement('button');
+    next.className = 'btn btn-go';
+    next.textContent = i === GUIDE_STEPS.length - 1 ? 'Start mapping' : 'Next';
+    next.addEventListener('click', () => {
+      if (i === GUIDE_STEPS.length - 1) end();
+      else {
+        i++;
+        show();
+      }
+    });
+    nav.append(next);
+    card.append(count, h, p, nav);
+    card.hidden = false;
+    // Point at the target: a ring round it, the card beside it (or below, if there is no room).
+    const target = document.querySelector(step.target) as HTMLElement | null;
+    // The card and the ring are fixed to the window (the target may be in the side panel).
+    const host = { left: 0, top: 0, right: window.innerWidth, width: window.innerWidth, height: window.innerHeight };
+    ring?.remove();
+    if (!target) return;
+    const r = target.getBoundingClientRect();
+    const big = r.width > host.width * 0.6;
+    if (!big) {
+      ring = document.createElement('div');
+      ring.className = 'guide-ring';
+      Object.assign(ring.style, { left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
+      document.body.append(ring);
+    }
+    const w = card.offsetWidth;
+    const h2 = card.offsetHeight;
+    let x: number;
+    let y: number;
+    if (big) {
+      x = (host.width - w) / 2;
+      y = (host.height - h2) / 2;
+    } else if (r.right + 14 + w < host.right) {
+      x = r.right + 14 - host.left;
+      y = r.top - host.top;
+    } else {
+      x = r.left - host.left;
+      y = r.bottom + 14 - host.top;
+    }
+    card.style.left = `${Math.max(8, Math.min(host.width - w - 8, x))}px`;
+    card.style.top = `${Math.max(8, Math.min(host.height - h2 - 8, y))}px`;
+    next.focus();
+  };
+  show();
+}

@@ -2,6 +2,9 @@ import '@fontsource/im-fell-english/400.css';
 import '@fontsource/im-fell-english/400-italic.css';
 import '@fontsource/cinzel/600.css';
 import '@fontsource/cinzel/700.css';
+import '@fontsource/alegreya-sans/400.css';
+import '@fontsource/alegreya-sans/500.css';
+import '@fontsource/alegreya-sans/700.css';
 import './styles.css';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
@@ -13,6 +16,7 @@ import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import { GRID_KM, notesOf, type GridType, type Notes } from './gen/notes';
+import { buildHelp, runGuide, shouldShowGuide } from './ui/help';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
@@ -700,10 +704,39 @@ panelBtn.addEventListener('click', () => setPanel(app.classList.contains('panel-
 // First visit on a phone: the map first, the panel folded away (a choice made before wins).
 if (!initialPanelOpen(store.get('fmg.panel'), window.innerWidth, window.innerHeight)) setPanel(false, false);
 
+// ---------- help, first-run guide, folding sections ----------
+const helpDialog = $('help') as HTMLDialogElement;
+const guideCard = $('guide');
+function openHelp(): void {
+  buildHelp(helpDialog, () => runGuide(guideCard, store.set));
+  helpDialog.showModal();
+}
+$('btn-help').addEventListener('click', openHelp);
+// Click outside the dialog's box closes it.
+helpDialog.addEventListener('click', (e) => {
+  if (e.target === helpDialog) helpDialog.close();
+});
+// Sections remember whether they were open.
+const sectionState = (() => {
+  try {
+    return JSON.parse(store.get('fmg.sections') ?? '{}') as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+})();
+for (const d of document.querySelectorAll<HTMLDetailsElement>('details[data-section]')) {
+  const id = d.dataset.section!;
+  if (typeof sectionState[id] === 'boolean') d.open = sectionState[id];
+  d.addEventListener('toggle', () => {
+    sectionState[id] = d.open;
+    store.set('fmg.sections', JSON.stringify(sectionState));
+  });
+}
+
 // ---------- keyboard ----------
 window.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  const typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA';
+  const typing = t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button'].includes((t as HTMLInputElement).type));
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 's' || e.key === 'S')) {
     e.preventDefault();
@@ -723,6 +756,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (typing || mod) return;
   if (e.key === 'g' || e.key === 'G') $('btn-generate').click();
+  if (e.key === '?') openHelp();
   if ((e.key === 'Delete' || e.key === 'Backspace') && inspector.open) {
     if (inspector.deleteSelected()) e.preventDefault();
   }
@@ -785,8 +819,10 @@ const updateFitInset = () => {
     renderer.fitInsets = { top: upright ? panelBtn.getBoundingClientRect().bottom + 6 : 10, bottom: toolbarWrap.offsetHeight + 16 };
     renderer.fillHeight = upright;
   } else {
+    // Wide screen: the tool rail stands on the left edge of the map.
     const s = statusBar.offsetHeight + 14;
-    renderer.fitInsets = { top: s, bottom: s };
+    const left = $('toolbar').getBoundingClientRect().right - canvas.getBoundingClientRect().left + 8;
+    renderer.fitInsets = { top: s, bottom: s, left: Math.max(0, left) };
     renderer.fillHeight = false;
   }
 };
@@ -802,6 +838,8 @@ busy('Shaping the world…', async () => {
   lastGenMs = performance.now() - t0;
   doc.reset(world);
   renderer.fit();
+  // First visit: a four-step tour (skippable; never again once finished or skipped).
+  if (shouldShowGuide(store.get)) window.setTimeout(() => runGuide(guideCard, store.set), 600);
 });
 syncControls();
 renderKingdomList();

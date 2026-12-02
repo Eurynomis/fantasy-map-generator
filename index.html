@@ -11,140 +11,166 @@
     <div id="app">
       <aside id="panel" aria-label="Map controls">
         <header class="panel-head">
-          <h1>Fantasy Map<br /><span>Generator</span></h1>
+          <h1 class="wordmark">Fantasy Map <span>Generator</span></h1>
         </header>
 
         <div class="panel-body">
-          <button id="btn-generate" class="btn-primary" title="Generate a brand-new world (G)">
-            <span aria-hidden="true">✦</span> Generate
-          </button>
-          <button id="btn-blank" class="btn btn-wide" title="Start from an empty ocean and draw your own continents">
-            Blank map — draw your own
-          </button>
-
-          <section class="group" data-group="style">
-            <h2>Style</h2>
-            <div class="segmented" id="style-switch" role="radiogroup" aria-label="Map style"></div>
-            <label class="field">
-              <span class="field-label">Map title</span>
-              <div class="seed-row">
-                <input id="in-title" type="text" spellcheck="false" autocomplete="off" />
-                <button id="btn-title-random" class="btn-icon" title="Random title">🎲</button>
-              </div>
-            </label>
-          </section>
-
-          <section class="group" data-group="world">
-            <h2>World</h2>
-            <label class="field">
-              <span class="field-label">Seed</span>
-              <div class="seed-row">
-                <input id="in-seed" type="text" spellcheck="false" autocomplete="off" />
-                <button id="btn-seed-apply" class="btn-icon" title="Rebuild with this seed (Enter)">↻</button>
-              </div>
-            </label>
-            <label class="field">
-              <span class="field-label">Map size</span>
-              <select id="in-size"></select>
-            </label>
-            <label class="field">
-              <span class="field-label">Water <output id="out-water"></output></span>
-              <input id="in-water" type="range" min="30" max="85" step="1" />
-            </label>
-            <label class="field">
-              <span class="field-label">Continents <output id="out-continents"></output></span>
-              <input id="in-continents" type="range" min="1" max="8" step="1" />
-            </label>
-            <label class="field">
-              <span class="field-label">Rivers <output id="out-rivers"></output></span>
-              <input id="in-rivers" type="range" min="0.3" max="3" step="0.1" />
-            </label>
-            <label class="check" title="When off, only lakes you make with the Lake tool (K) hold water">
-              <input id="in-autolakes" type="checkbox" checked /> Auto lakes
-            </label>
-          </section>
-
-          <section class="group" data-group="people">
-            <h2>Realms</h2>
-            <label class="field">
-              <span class="field-label">Kingdoms <output id="out-kingdoms"></output></span>
-              <input id="in-kingdoms" type="range" min="1" max="16" step="1" />
-            </label>
-            <label class="field">
-              <span class="field-label">Settlements <output id="out-settlements"></output></span>
-              <input id="in-settlements" type="range" min="0.2" max="2.5" step="0.1" />
-            </label>
-            <button id="btn-reroll" class="btn btn-wide" title="Keep the terrain, generate new kingdoms and settlements">
-              Re-roll realms on this terrain
+          <div class="lead">
+            <button id="btn-generate" class="btn-primary" title="Make a new world from a new seed (G)">
+              <span aria-hidden="true">✦</span> Generate a world
             </button>
-            <ul id="kingdom-list" class="kingdom-list"></ul>
-          </section>
+            <button id="btn-blank" class="btn btn-wide" title="Start from an empty ocean and draw your own continents">Start from a blank sea</button>
+          </div>
 
-          <section class="group" data-group="export">
-            <h2>Project &amp; export</h2>
-            <div class="btn-row">
-              <button id="btn-save" class="btn" title="Save the whole project as a .json file (Ctrl+S)">Save project</button>
-              <button id="btn-open" class="btn" title="Open a saved project (.json) — or drop the file on the page">Open…</button>
+          <details class="section" data-section="world" open>
+            <summary>World</summary>
+            <div class="section-body">
+              <label class="field">
+                <span class="field-label">Seed</span>
+                <span class="field-help">The same seed always makes the same world</span>
+                <div class="seed-row">
+                  <input id="in-seed" type="text" spellcheck="false" autocomplete="off" />
+                  <button id="btn-seed-apply" class="btn-icon" title="Rebuild with this seed (Enter)" aria-label="Rebuild with this seed">↻</button>
+                </div>
+              </label>
+              <label class="field">
+                <span class="field-label">Map size</span>
+                <select id="in-size"></select>
+              </label>
+              <details class="more">
+                <summary>More options</summary>
+                <label class="field">
+                  <span class="field-label">Water <output id="out-water"></output></span>
+                  <span class="field-help">How much of the map is sea</span>
+                  <input id="in-water" type="range" min="30" max="85" step="1" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Continents <output id="out-continents"></output></span>
+                  <span class="field-help">Number of large landmasses</span>
+                  <input id="in-continents" type="range" min="1" max="8" step="1" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Rivers <output id="out-rivers"></output></span>
+                  <span class="field-help">More means smaller streams are drawn too</span>
+                  <input id="in-rivers" type="range" min="0.3" max="3" step="0.1" />
+                </label>
+                <label class="check" title="When off, only lakes you make with the Lake tool (K) hold water">
+                  <input id="in-autolakes" type="checkbox" checked /> Lakes form in hollows by themselves
+                </label>
+              </details>
             </div>
-            <input id="file-open" type="file" accept=".json,application/json" hidden />
-            <p id="autosave-note" class="note"></p>
+          </details>
 
-            <label class="field">
-              <span class="field-label">Image size</span>
-              <select id="in-png-size">
-                <option value="2400">Standard — 2400 px wide</option>
-                <option value="4800" selected>High — 4800 px wide</option>
-                <option value="9600">Ultra — 9600 px wide</option>
-              </select>
-            </label>
-            <label class="check"><input id="in-png-villages" type="checkbox" checked /> Include village labels</label>
-            <button id="btn-png" class="btn btn-wide">Download PNG</button>
+          <details class="section" data-section="people" open>
+            <summary>Realms</summary>
+            <div class="section-body">
+              <ul id="kingdom-list" class="kingdom-list"></ul>
+              <button id="btn-reroll" class="btn btn-wide" title="Keep the terrain, generate new kingdoms and settlements">Re-roll realms on this terrain</button>
+              <details class="more">
+                <summary>More options</summary>
+                <label class="field">
+                  <span class="field-label">Kingdoms <output id="out-kingdoms"></output></span>
+                  <span class="field-help">How many realms a new map or re-roll gets</span>
+                  <input id="in-kingdoms" type="range" min="1" max="16" step="1" />
+                </label>
+                <label class="field">
+                  <span class="field-label">Settlements <output id="out-settlements"></output></span>
+                  <span class="field-help">How many towns and villages</span>
+                  <input id="in-settlements" type="range" min="0.2" max="2.5" step="0.1" />
+                </label>
+              </details>
+            </div>
+          </details>
 
-            <label class="field field-gap">
-              <span class="field-label">Heightmap range</span>
-              <select id="in-hm-range">
-                <option value="full">Full — sea floor to peak (sea = 32768)</option>
-                <option value="land">Land only (sea = 0)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">Heightmap resolution</span>
-              <select id="in-hm-scale">
-                <option value="1">Native grid</option>
-                <option value="2">2× smoothed</option>
-                <option value="4">4× smoothed</option>
-              </select>
-            </label>
-            <button id="btn-height" class="btn btn-wide">Download 16-bit heightmap</button>
-          </section>
+          <details class="section" data-section="style" open>
+            <summary>Look</summary>
+            <div class="section-body">
+              <div class="segmented" id="style-switch" role="radiogroup" aria-label="Map style"></div>
+              <label class="field">
+                <span class="field-label">Map title</span>
+                <div class="seed-row">
+                  <input id="in-title" type="text" spellcheck="false" autocomplete="off" />
+                  <button id="btn-title-random" class="btn-icon" title="Suggest another title" aria-label="Suggest another title">🎲</button>
+                </div>
+              </label>
+            </div>
+          </details>
 
-          <section class="group" data-group="notes">
-            <h2>Map notes</h2>
-            <label class="field" title="A grid over the map for travel and wargames; its size is the width of one square, or of one hex across its flat sides">
-              <span class="field-label">Grid</span>
-              <span class="row-fields">
-                <select id="in-grid">
-                  <option value="none">None</option>
-                  <option value="square">Squares</option>
-                  <option value="hex">Hexes</option>
+          <details class="section" data-section="notes">
+            <summary>Grid and legend</summary>
+            <div class="section-body">
+              <label class="field" title="A grid over the map for travel and wargames">
+                <span class="field-label">Grid</span>
+                <span class="field-help">Size is the width of a square, or of a hex across its flat sides</span>
+                <span class="row-fields">
+                  <select id="in-grid">
+                    <option value="none">None</option>
+                    <option value="square">Squares</option>
+                    <option value="hex">Hexes</option>
+                  </select>
+                  <input id="in-grid-km" type="number" min="10" max="1000" step="10" aria-label="Grid size in km" /> <span class="unit">km</span>
+                </span>
+              </label>
+              <label class="check" title="A key to the symbols on the map, in a free corner; it goes into the PNG too">
+                <input id="in-legend" type="checkbox" /> Show a legend on the map
+              </label>
+            </div>
+          </details>
+
+          <details class="section" data-section="layers">
+            <summary>Layers</summary>
+            <div class="section-body">
+              <p class="field-help">What is drawn on screen and in the PNG</p>
+              <div class="checks" id="layer-checks"></div>
+            </div>
+          </details>
+
+          <details class="section" data-section="export">
+            <summary>Save and export</summary>
+            <div class="section-body">
+              <div class="btn-row">
+                <button id="btn-save" class="btn" title="Save the whole project as a .json file (Ctrl+S)">Save project</button>
+                <button id="btn-open" class="btn" title="Open a saved project (.json) — or drop the file on the page">Open…</button>
+              </div>
+              <input id="file-open" type="file" accept=".json,application/json" hidden />
+              <p id="autosave-note" class="note"></p>
+
+              <label class="field">
+                <span class="field-label">Picture size</span>
+                <select id="in-png-size">
+                  <option value="2400">Standard — 2400 px wide</option>
+                  <option value="4800" selected>High — 4800 px wide</option>
+                  <option value="9600">Print — 9600 px wide</option>
                 </select>
-                <input id="in-grid-km" type="number" min="10" max="1000" step="10" aria-label="Grid size in km" /> <span class="unit">km</span>
-              </span>
-            </label>
-            <label class="check" title="A key to the symbols on the map, in a free corner; it is part of the map and goes into the PNG">
-              <input id="in-legend" type="checkbox" /> Legend
-            </label>
-            <p class="note">Pins (P), area names (T) and the ruler (U) are in the toolbar.</p>
-          </section>
+              </label>
+              <label class="check"><input id="in-png-villages" type="checkbox" checked /> Include village names</label>
+              <button id="btn-png" class="btn btn-wide">Download PNG</button>
 
-          <section class="group" data-group="layers">
-            <h2>Layers</h2>
-            <div class="checks" id="layer-checks"></div>
-          </section>
+              <details class="more">
+                <summary>Heightmap for game engines</summary>
+                <label class="field">
+                  <span class="field-label">Range</span>
+                  <select id="in-hm-range">
+                    <option value="full">Full — sea floor to peak (sea = 32768)</option>
+                    <option value="land">Land only (sea = 0)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">Resolution</span>
+                  <select id="in-hm-scale">
+                    <option value="1">Native grid</option>
+                    <option value="2">2× smoothed</option>
+                    <option value="4">4× smoothed</option>
+                  </select>
+                </label>
+                <button id="btn-height" class="btn btn-wide">Download 16-bit heightmap</button>
+              </details>
+            </div>
+          </details>
         </div>
 
         <footer class="panel-foot">
-          <p>Scroll to zoom · drag to pan · <kbd>Space</kbd>+drag pans with any tool · <kbd>0</kbd> fit</p>
+          <button id="btn-help" class="btn-link" title="Every tool and shortcut (?)">Shortcuts and help <kbd>?</kbd></button>
         </footer>
       </aside>
 
@@ -157,10 +183,10 @@
 
         <div class="toolbar-wrap">
           <div id="toolbar" class="toolbar" role="toolbar" aria-label="Map tools"></div>
-          <div id="tool-options" class="tool-options" hidden></div>
+          <div id="tool-options" class="tool-options slip" hidden></div>
         </div>
 
-        <div id="inspector" class="inspector" hidden></div>
+        <div id="inspector" class="inspector slip" hidden></div>
         <div id="toast" class="toast" hidden></div>
         <div id="restore" class="banner" role="alertdialog" aria-label="Restore previous session" hidden>
           <span id="restore-text"></span>
@@ -168,12 +194,15 @@
           <button id="btn-discard" class="btn">Discard</button>
         </div>
         <div id="busy" hidden><div class="spinner"></div><span id="busy-text">Shaping the world…</span></div>
+        <div id="tooltip" class="tooltip slip" role="tooltip" hidden></div>
+        <div id="guide" class="guide slip" role="dialog" aria-label="Getting started" hidden></div>
         <div id="status">
           <span id="status-hover"></span>
           <span id="status-info"></span>
         </div>
       </main>
     </div>
+    <dialog id="help" class="help slip" aria-label="Shortcuts and help"></dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

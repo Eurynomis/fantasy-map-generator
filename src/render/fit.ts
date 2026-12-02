@@ -8,12 +8,15 @@
 export interface FitInsets {
   top: number;
   bottom: number;
+  /** CSS px kept clear on the left (the tool rail on a wide screen). */
+  left?: number;
 }
 
 /** Zoom at which the whole map fits between the insets. */
 export function containZoom(cssW: number, cssH: number, W: number, H: number, insets: FitInsets): number {
   const avail = Math.max(40, cssH - insets.top - insets.bottom);
-  return Math.min(cssW / (W + 8), avail / (H + 8)) * 0.96;
+  const availW = Math.max(40, cssW - (insets.left ?? 0));
+  return Math.min(availW / (W + 8), avail / (H + 8)) * 0.96;
 }
 
 export function fitCamera(cssW: number, cssH: number, W: number, H: number, insets: FitInsets, fillHeight: boolean): { zoom: number; x: number; y: number } {
@@ -23,7 +26,7 @@ export function fitCamera(cssW: number, cssH: number, W: number, H: number, inse
   if (fillHeight && H * zoom < avail * 0.8) zoom = (avail / (H + 2)) * 0.99;
   return {
     zoom,
-    x: (cssW - W * zoom) / 2 + 0.5 * zoom,
+    x: (insets.left ?? 0) + (cssW - (insets.left ?? 0) - W * zoom) / 2 + 0.5 * zoom,
     y: insets.top + (avail - H * zoom) / 2 + 0.5 * zoom,
   };
 }

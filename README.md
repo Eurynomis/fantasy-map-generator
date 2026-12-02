@@ -42,10 +42,19 @@ npm run preview    # serve the production build
 | Zoom | mouse wheel / pinch / <kbd>+</kbd> <kbd>−</kbd> |
 | Pan | drag (Select tool), right/middle-drag or <kbd>Space</kbd>+drag (any tool), arrow keys |
 | Fit map to screen | <kbd>0</kbd> |
-| Grid and legend | **Map notes** in the side panel: grid (none, squares or hexes) and its size in km, legend on or off |
+| Grid and legend | **Grid and legend** in the side panel: grid (none, squares or hexes) and its size in km, legend on or off |
 | Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> (or <kbd>Ctrl</kbd>+<kbd>Y</kbd>) |
 
-### Tools (toolbar above the map)
+### Tools (the rail on the left of the map)
+
+Tools are grouped by what they change: **Terrain**, **Water**, **Climate**, **Settlements** and **Worldbuilding**.
+Hover a tool (or tab to it) for its name, its key and what it does; the card that opens beside the rail
+names the tool, says how to use it and explains every setting (click its title to fold it away). Press
+<kbd>?</kbd> or *Shortcuts and help* at the foot of the panel for every tool and shortcut. On the first
+visit a four-step tour shows where things are (skip it any time; *Show the getting-started tour* in the
+help brings it back). The side panel's sections fold, remember whether they were open, and keep the
+less-used settings under *More options*.
+
 
 | Tool | Key | What it does |
 | --- | --- | --- |
@@ -74,7 +83,7 @@ Every action is a single undo step. **Re-roll realms** keeps your terrain and re
 
 The current seed, settings and map style are kept in the URL hash (e.g. `#seed=ember-vale-5894&size=medium&…&style=vivid`), so you can bookmark or share a map link and it opens in the same style. Editing the hash by hand takes effect at once: a new `style=` repaints, a new seed or setting makes that map.
 
-## Saving and exporting (panel → *Project & export*)
+## Saving and exporting (panel → *Save and export*)
 
 | Action | Result |
 | --- | --- |
@@ -103,7 +112,7 @@ Derived layers (climate, rivers, biomes, borders, roads, region names) are recom
 ## Touch screens
 
 The main tools respond to touch (one-finger pan, pinch zoom, tools via the toolbar, inspector, undo/redo). It was **not** designed for phones yet, and some things don't work well. Known gaps found in an audit with emulated touch, none fixed yet:
-- On a phone (either way up) the side panel starts folded away on the first visit (the map comes first; after that it opens the way you left it). The toolbar is one compact row docked at the bottom, held upright the map fills the screen's height (swipe sideways for the rest; `0` fits again), and the status line sits top right (hidden sideways, where there is no room). Names are a little smaller there, where the whole map is small.
+- On a phone (either way up) the side panel starts folded away on the first visit (the map comes first; after that it opens the way you left it). The tool rail becomes one scrolling row of finger-sized buttons docked at the bottom (its options card folds away with a tap on its title), held upright the map fills the screen's height (swipe sideways for the rest; `0` fits again), and the status line sits top right (hidden sideways, where there is no room). Names are a little smaller there, where the whole map is small.
 - The **Add settlement** tool does nothing when tapped (placement relies on a mouse hover position).
 - Starting a pinch with a brush tool selected paints one stray dab, and a one-finger drag paints instead of panning (pan with two fingers).
 - Settlement touch targets are 19–22 px, so dragging a town or capital with a finger often misses it.
@@ -121,7 +130,7 @@ src/
   edit/      terrain tools, settlement/kingdom edits, undo/redo history (pure, DOM-free)
   io/        project file (validate / migrate), codec, 16-bit PNG writer, autosave, download
   render/    terrain raster, contours, rivers, borders, symbols, labels, decorations, styles, renderer
-  ui/        camera (pan/zoom), toolbar & tools, inspector
+  ui/        camera (pan/zoom), tool rail & tools, inspector, help and first-run tour
   worker/    Web Worker: world generation / re-derivation and render data off the page
   main.ts    wires panel, tools, document and renderer together
 tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools, history, project files, PNG)
@@ -141,7 +150,7 @@ tests/       vitest specs (determinism, rivers, biomes, kingdoms, editing tools,
 1. *Priority-Flood* (Barnes et al. 2014) fills every closed depression up to its spill point, so every cell can drain to the sea.
 2. Each cell drains to its steepest neighbour on the filled surface.
 3. Lakes: a basin holds water only if it is at least `LAKE_MIN_DEPTH` deep (≈ 190 m) and `lakeMinArea` cells large, or if it was dug with the Lake tool. Every other depression is drained on a working copy of the terrain: a shallow one gets a shallow outlet dug from its lowest point through the rim along the way out (*depression breaching*); a small deep one is filled. A second Priority-Flood then routes water over that surface. The saved heightmap is never changed by this, so undo stays exact.
-   With **Auto lakes** off (World panel; `lakes=0` in the URL), only hand-made lakes exist.
+   With **Lakes form in hollows by themselves** off (World → More options; `lakes=0` in the URL), only hand-made lakes exist.
 4. Flow accumulation follows rainfall; cells above a flux threshold are rivers.
 5. Rivers are traced so the larger branch is always the main stem, then smoothed (Chaikin) and given a slight meander.
 

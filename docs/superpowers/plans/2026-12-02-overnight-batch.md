@@ -113,3 +113,13 @@ Kept in the final summary; added to as work goes on.
   corner. Area names are drawn first and every other name makes way for them. Pins keep their exact spot;
   their names try right, left, above, below. A new **Map notes** panel section holds grid and legend
   (Task 4 may move it). Also fixed: tool shortcuts were ignored while a checkbox had focus.
+- **Task 4:** design tokens: leather chrome (#221c16, rule #463a2d, vellum text #efe4cf, brass #d4a24c)
+  and vellum slips for everything lying on the map (options card, tooltips, inspector, help, tour);
+  Alegreya Sans (self-hosted via @fontsource) for the UI in sentence case, Cinzel only for the wordmark.
+  Tools moved from a wrapping top strip to a two-column rail on the map's left (the map is fitted beside
+  it); group names: Terrain, Water, Climate, Settlements, Worldbuilding. Panel sections renamed for what
+  people do: World, Realms, Look (was Style), Grid and legend, Layers, Save and export; advanced settings
+  under "More options" (water, continents, rivers, auto lakes; kingdoms, settlements; heightmap export).
+  Tour: 4 steps, shown once after the first map appears; finishing, skipping or Esc ends it for good;
+  it can be replayed from the help. The options card folds by clicking its title (asked for by the design
+  critique, for phones). Panel buttons renamed: "Generate a world", "Start from a blank sea".

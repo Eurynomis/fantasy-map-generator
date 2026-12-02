@@ -28,4 +28,12 @@ describe('fitting the map to the screen', () => {
     const b = fitCamera(844, 390, W, H, { top: 10, bottom: 50 }, false);
     expect(a.zoom).toBeCloseTo(b.zoom, 6);
   });
+
+  it('keeps the whole map clear of the tool rail on the left', () => {
+    const W = 576, H = 384;
+    const c = fitCamera(1100, 900, W, H, { top: 30, bottom: 30, left: 110 }, false);
+    // The map's left edge (cell -0.5) is right of the rail, its right edge on screen.
+    expect(c.x - 0.5 * c.zoom).toBeGreaterThanOrEqual(110);
+    expect(c.x + (W - 0.5) * c.zoom).toBeLessThanOrEqual(1100);
+  });
 });

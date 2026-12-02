@@ -319,14 +319,31 @@ describe('hand-drawn ground marks', () => {
 
 describe('ranges and foothills', () => {
   const H = params.height;
-  // Distance from every cell to the nearest mountain cell (brute force over a coarse list).
-  const mountainCells: [number, number][] = [];
-  for (let c = 0; c < world.heights.length; c++) if (world.hydro.water[c] === LAND && world.heights[c] > MOUNTAIN_LEVEL) mountainCells.push([c % W, Math.floor(c / W)]);
-  const distToMountain = (x: number, y: number) => {
-    let d = Infinity;
-    for (const [mx, my] of mountainCells) d = Math.min(d, Math.hypot(mx - x, my - y));
-    return d;
-  };
+  // Distance from every cell to the nearest mountain cell (two-pass chamfer transform).
+  const dist = new Float32Array(W * H).fill(1e6);
+  for (let c = 0; c < dist.length; c++) if (world.hydro.water[c] === LAND && world.heights[c] > MOUNTAIN_LEVEL) dist[c] = 0;
+  const D = Math.SQRT2;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const c = y * W + x;
+      if (x > 0) dist[c] = Math.min(dist[c], dist[c - 1] + 1);
+      if (y > 0) {
+        dist[c] = Math.min(dist[c], dist[c - W] + 1);
+        if (x > 0) dist[c] = Math.min(dist[c], dist[c - W - 1] + D);
+        if (x < W - 1) dist[c] = Math.min(dist[c], dist[c - W + 1] + D);
+      }
+    }
+  for (let y = H - 1; y >= 0; y--)
+    for (let x = W - 1; x >= 0; x--) {
+      const c = y * W + x;
+      if (x < W - 1) dist[c] = Math.min(dist[c], dist[c + 1] + 1);
+      if (y < H - 1) {
+        dist[c] = Math.min(dist[c], dist[c + W] + 1);
+        if (x < W - 1) dist[c] = Math.min(dist[c], dist[c + W + 1] + D);
+        if (x > 0) dist[c] = Math.min(dist[c], dist[c + W - 1] + D);
+      }
+    }
+  const distToMountain = (x: number, y: number) => dist[Math.min(H - 1, Math.max(0, Math.round(y))) * W + Math.min(W - 1, Math.max(0, Math.round(x)))];
   const big: [number, number, number][] = [];
   const hills: [number, number, number][] = [];
   each(sym.lod(2), (x, y, s, g) => {

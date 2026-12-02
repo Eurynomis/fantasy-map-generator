@@ -724,8 +724,21 @@ function writeParamsToHash(p: MapParams): void {
 // ---------- boot ----------
 // Fit the map clear of the status bar in the bottom corner (it can wrap to two lines on a phone).
 const statusBar = $('status');
+const phoneQuery = window.matchMedia('(max-width: 640px), (max-height: 500px)');
+const toolbarWrap = document.querySelector('.toolbar-wrap') as HTMLElement;
 const updateFitInset = () => {
-  renderer.fitInset = statusBar.offsetHeight + 14;
+  if (phoneQuery.matches) {
+    // Phone: the panel button sits top left, the toolbar is docked at the bottom.
+    // Upright, the map spans the width, so it starts below the panel button; sideways the
+    // button sits beside the map and only a small margin is needed.
+    const upright = window.innerHeight > window.innerWidth;
+    renderer.fitInsets = { top: upright ? panelBtn.getBoundingClientRect().bottom + 6 : 10, bottom: toolbarWrap.offsetHeight + 16 };
+    renderer.fillHeight = upright;
+  } else {
+    const s = statusBar.offsetHeight + 14;
+    renderer.fitInsets = { top: s, bottom: s };
+    renderer.fillHeight = false;
+  }
 };
 updateFitInset();
 new ResizeObserver(() => {

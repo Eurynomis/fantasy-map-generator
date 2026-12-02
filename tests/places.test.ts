@@ -412,14 +412,42 @@ describe('realm names and town pictures', () => {
     const shapes = buildKingdomShapes(world);
     const ov = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
     let n = 0;
-    for (const zoom of [1, 2.5, 6]) {
-      const scale = 2 * zoom;
+    // A tiny map on a phone (0.9 px per cell), a desktop overview, and two close views.
+    for (const [zoom, scale] of [[1, 0.9], [1, 2], [2.5, 5], [6, 12]]) {
       const view = { scale, ox: 0, oy: 0, width: W * scale, height: params.height * scale, ui: 1, zoomRatio: zoom };
+      const bounds = { x0: 0, y0: 0, x1: W * scale, y1: params.height * scale };
       const pics = pictureBoxes(world, view);
-      const names = drawKingdomLabels(fake(), world, shapes, VINTAGE, view, pics);
+      // A title box in the top left corner, as on the map.
+      const title = { x0: 0, y0: 0, x1: W * scale * 0.5, y1: params.height * scale * 0.12 };
+      const names = drawKingdomLabels(fake(), world, shapes, VINTAGE, { ...view, bounds }, [...pics, title]);
       n += names.length;
-      for (const b of names) for (const p of pics) expect(ov(b, p)).toBe(false);
+      for (const b of names) {
+        for (const p of [...pics, title]) expect(ov(b, p)).toBe(false);
+        expect(b.y0).toBeGreaterThanOrEqual(bounds.y0);
+        expect(b.y1).toBeLessThanOrEqual(bounds.y1);
+      }
     }
     expect(n).toBeGreaterThan(3);
+  });
+
+  it('never pushes a realm name off the map to find room', () => {
+    const fake = () =>
+      new Proxy({} as Record<string, unknown>, {
+        get: (t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 6 }) : k in t ? t[k as string] : () => undefined),
+        set: (t, k, v) => ((t[k as string] = v), true),
+      }) as unknown as CanvasRenderingContext2D;
+    const scale = 0.9;
+    const view = { scale, ox: 0, oy: 0, width: W * scale, height: params.height * scale, ui: 1, zoomRatio: 1 };
+    const bounds = { x0: 0, y0: 0, x1: W * scale, y1: params.height * scale };
+    (globalThis as unknown as Record<string, unknown>).Path2D ??= function () {
+      return new Proxy({}, { get: () => () => undefined });
+    };
+    // Everything inside the map is taken: the only "free" spots would be outside it.
+    const full = { ...bounds };
+    const names = drawKingdomLabels(fake(), world, buildKingdomShapes(world), VINTAGE, { ...view, bounds }, [full]);
+    for (const b of names) {
+      expect(b.y0).toBeGreaterThanOrEqual(0);
+      expect(b.y1).toBeLessThanOrEqual(bounds.y1);
+    }
   });
 });

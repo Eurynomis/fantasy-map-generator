@@ -11,6 +11,7 @@ import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
 import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
+import { containZoom, fitCamera, type FitInsets } from './fit';
 import { LANDMARK_SCALE } from './scale';
 import { buildSymbols, lodFor, LOD_PX, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
@@ -429,24 +430,22 @@ export class Renderer {
   }
 
   /** Zoom level at which the whole map fits the view with a margin. */
-  /** Pixels kept clear above and below the map when it is fitted (the status bar sits at the bottom). */
-  fitInset = 0;
+  /** CSS px kept clear above and below the map when it is fitted (toolbar, status bar). */
+  fitInsets: FitInsets = { top: 0, bottom: 0 };
+  /** Fill the screen's height instead of showing the whole map (a phone held upright). */
+  fillHeight = false;
 
+  /** Zoom at which the whole map shows; zoom levels elsewhere are measured against it. */
   fitZoom(): number {
     if (!this.world) return 1;
     const { width: W, height: H } = this.world.params;
-    return Math.min(this.cssW / (W + 8), Math.max(40, this.cssH - 2 * this.fitInset) / (H + 8)) * 0.96;
+    return containZoom(this.cssW, this.cssH, W, H, this.fitInsets);
   }
 
   fit(): void {
     if (!this.world) return;
     const { width: W, height: H } = this.world.params;
-    const zoom = this.fitZoom();
-    this.camera = {
-      zoom,
-      x: (this.cssW - W * zoom) / 2 + 0.5 * zoom,
-      y: (this.cssH - H * zoom) / 2 + 0.5 * zoom,
-    };
+    this.camera = fitCamera(this.cssW, this.cssH, W, H, this.fitInsets, this.fillHeight);
     this.schedule();
   }
 
@@ -1184,7 +1183,8 @@ export class Renderer {
     }
     if (this.previewing) return [];
     const pictures = L.settlements ? pictureBoxes(world, view) : [];
-    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, pictures) : [];
+    // Realm names keep clear of the pictures and of the title, compass and scale bar too.
+    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, [...pictures, ...avoid]) : [];
     avoid.push(...realmBoxes);
     this.overlayNameBoxes = [...realmBoxes];
     this.overlayFeatures = [];

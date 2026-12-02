@@ -713,13 +713,47 @@ button {
   cursor: default;
 }
 
-@media (max-width: 640px) {
-  .toolbar button {
-    width: 32px;
-    height: 32px;
-  }
+/* Phones (either way up): the toolbar is one compact row docked at the bottom,
+   within thumb reach and off the map's title; the status line moves to the top right. */
+@media (max-width: 640px), (max-height: 500px) {
   .toolbar-wrap {
-    top: 64px;
+    top: auto;
+    bottom: 10px;
+    flex-direction: column-reverse;
+    max-width: calc(100% - 16px);
+  }
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: 1px;
+    padding: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .toolbar button {
+    flex: none;
+    width: 30px;
+    height: 30px;
+  }
+  .toolbar svg {
+    width: 18px;
+    height: 18px;
+  }
+  .toolbar .sep {
+    flex: none;
+    height: 20px;
+    margin: 0 2px;
+  }
+  #status {
+    top: 10px;
+    right: 10px;
+    bottom: auto;
+    left: auto;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  /* No hover on a touch screen. */
+  #status-hover {
+    display: none;
   }
 }
 
@@ -789,4 +823,12 @@ button {
 
 #status .unsaved {
   color: #e8b45a;
+}
+
+/* A phone held sideways has no room beside the map for the status line (map size,
+   settlement count, build time): leave the corners to the map. */
+@media (max-height: 500px) and (orientation: landscape) {
+  #status {
+    display: none;
+  }
 }

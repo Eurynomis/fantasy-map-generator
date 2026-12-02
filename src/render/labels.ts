@@ -91,6 +91,8 @@ export function drawKingdomLabels(
       const y = sy0 + dy * px;
       const b = { x0: sx - width / 2, y0: y - px * 0.6, x1: sx + width / 2, y1: y + px * 0.6 };
       if (boxes.some((o) => overlaps(o, b)) || pictures.some((o) => overlaps(o, b))) continue;
+      // Inside the map frame (top and bottom; sides are clamped above).
+      if (view.bounds && (b.y0 < view.bounds.y0 || b.y1 > view.bounds.y1)) continue;
       box = b;
       sy = y;
       break;

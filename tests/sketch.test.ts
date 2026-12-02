@@ -192,7 +192,7 @@ describe('sketching land', () => {
     for (const pts of [circle(5, 5, 40), circle(W + 10, H / 2, 30), [[10, 10], [12, 11], [11, 12]], [[50, 50], [100, 100], [100, 50], [50, 100]], [[30, 30]], []] as P[][]) {
       const h = blankHeights();
       expect(() => applySketch(h, W, H, sketch(pts), 'seed-a')).not.toThrow();
-      for (const v of h) expect(Number.isFinite(v) && v >= -1 && v <= 1).toBe(true);
+      expect(h.every((v) => Number.isFinite(v) && v >= -1 && v <= 1)).toBe(true);
     }
   });
 
@@ -321,7 +321,7 @@ describe('sketch speed', () => {
     });
     const t0 = performance.now();
     applySketch(h, HW, HH, sketch(pts, { spines: [[[300, 340], [700, 300]]] }), 'seed-a');
-    // About 1.3 s here; the limit leaves room for slower CI machines and still catches the old 6.6 s.
-    expect(performance.now() - t0).toBeLessThan(3000);
-  });
+    // About 1.3 s here (2-3 s on CI); the old per-cell polygon distance took 6.6 s here.
+    expect(performance.now() - t0).toBeLessThan(4500);
+  }, 20000);
 });

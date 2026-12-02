@@ -1,4 +1,5 @@
 import type { Settlement } from '../gen/political';
+import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
 import type { KingdomShape } from './political';
 import { GLYPH_IDS, GLYPHS, type GlyphKind } from './glyphs';
@@ -109,10 +110,85 @@ function drawSpaced(ctx: CanvasRenderingContext2D, text: string, cx: number, cy:
   ctx.textAlign = prevAlign;
 }
 
+/** Glyph units (screen px at ui = 1) per kind at "whole map fits"; pictures grow with the zoom from there. */
+const UNIT_BASE: Record<Settlement['kind'], number> = { capital: 4.8, town: 4.3, village: 3.9 };
+
 /**
- * Settlement icons and names in screen space with greedy collision avoidance:
- * capitals first, then towns, then villages; each label tries right, left,
- * above and below its icon and is skipped if nothing fits. Villages only show
+ * Screen pixels per glyph unit for a settlement picture. Pictures grow with
+ * the zoom (∝ zoom^0.68, so a capital is about 88 px wide at 6×) and shrink
+ * only gently below the fit zoom.
+ */
+export function settlementUnit(kind: Settlement['kind'], zoomRatio: number, ui: number): number {
+  const z = Math.min(14, Math.max(0.2, zoomRatio));
+  return UNIT_BASE[kind] * (z >= 1 ? Math.pow(z, 0.68) : Math.pow(z, 0.3)) * ui;
+}
+
+/** A stable, well-mixed choice among `n` designs for settlement `id` (so neighbours rarely match). */
+export function pickVariant(seed: string, id: number, n: number): number {
+  let h = 2166136261 ^ id;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  h = Math.imul(h ^ (id * 2654435761), 2246822507);
+  h ^= h >>> 13;
+  h = Math.imul(h, 3266489909);
+  h ^= h >>> 16;
+  return (h >>> 0) % n;
+}
+
+/**
+ * Where a label of size `text` goes beside a picture: right, left, above,
+ * then below it, `gap` px away, clear of every box in `avoid` and inside
+ * `bounds`. Null when no side is free.
+ */
+export function labelSpot(icon: Box, text: { w: number; h: number }, avoid: Box[], bounds?: Box, gap = 3): Box | null {
+  const midY = (icon.y0 + icon.y1) / 2;
+  const cx = (icon.x0 + icon.x1) / 2;
+  const half = text.h / 2;
+  const candidates: Box[] = [
+    { x0: icon.x1 + gap, y0: midY - half, x1: icon.x1 + gap + text.w, y1: midY + half },
+    { x0: icon.x0 - gap - text.w, y0: midY - half, x1: icon.x0 - gap, y1: midY + half },
+    { x0: cx - text.w / 2, y0: icon.y0 - gap - text.h, x1: cx + text.w / 2, y1: icon.y0 - gap },
+    { x0: cx - text.w / 2, y0: icon.y1 + gap, x1: cx + text.w / 2, y1: icon.y1 + gap + text.h },
+  ];
+  for (const box of candidates) {
+    if (bounds && (box.x0 < bounds.x0 || box.x1 > bounds.x1 || box.y0 < bounds.y0 || box.y1 > bounds.y1)) continue;
+    if (overlaps(box, icon) || avoid.some((b) => overlaps(b, box))) continue;
+    return box;
+  }
+  return null;
+}
+
+/** Direction (radians, screen axes) from a port to the nearest water within 4 cells, or null. */
+export function portSide(world: World, s: { x: number; y: number }): number | null {
+  const { width: W, height: H } = world.params;
+  for (let r = 1; r <= 4; r++) {
+    let best: number | null = null;
+    let bestD = Infinity;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const x = Math.round(s.x + Math.cos(a) * r);
+      const y = Math.round(s.y + Math.sin(a) * r);
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      if (world.hydro.water[y * W + x] === LAND) continue;
+      // Prefer east/west jetties when several directions are wet (they read best beside a picture).
+      const d = Math.abs(Math.sin(a)) * 0.3 + k * 1e-3;
+      if (d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    if (best !== null) return best;
+  }
+  return null;
+}
+
+/** Label font size per kind, in px at ui = 1. */
+export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, town: 12.5, village: 11.5 };
+
+/**
+ * Settlement pictures and names in screen space with greedy collision
+ * avoidance: capitals first, then towns, then villages. A label sits beside
+ * its picture (right, left, above, below) or is left out; a village whose
+ * name has no room is left out entirely while zoomed out. Villages only show
  * once zoomed in.
  */
 export function drawSettlements(
@@ -130,38 +206,53 @@ export function drawSettlements(
   const u = view.ui;
   const showVillages = view.zoomRatio >= 1.7;
   const showTowns = view.zoomRatio >= 0.75;
+  const seed = world.params.seed;
 
   ctx.save();
   ctx.lineJoin = 'round';
-  // Settlement pictures grow a little as you zoom in (they read as places, not dots).
-  const boost = Math.min(1.6, Math.max(0.85, Math.pow(view.zoomRatio, 0.3)));
   const sym = style.symbols;
   for (const s of list) {
     if (s.kind === 'village' && !showVillages) continue;
     if (s.kind === 'town' && !showTowns) continue;
     const sx = s.x * view.scale + view.ox;
     const sy = s.y * view.scale + view.oy;
-    if (sx < -100 || sy < -40 || sx > view.width + 100 || sy > view.height + 40) continue;
+    if (sx < -150 || sy < -100 || sx > view.width + 150 || sy > view.height + 100) continue;
     let r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
     let iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
     let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
     if (sym) {
-      // A picture from the sprite atlas: castle, walled town or a few houses (plus an anchor for ports).
+      // A picture from the sprite atlas: castle, walled town or a few houses (plus a jetty and anchor for ports).
       const kind: GlyphKind = s.kind === 'capital' ? 'castle' : s.kind === 'town' ? 'walled' : 'village';
       const ids = GLYPH_IDS[kind];
-      const g = GLYPHS[ids[s.id % ids.length]];
-      const unit = (s.kind === 'capital' ? 8 : s.kind === 'town' ? 6.2 : 4.8) * u * boost;
+      const g = GLYPHS[ids[pickVariant(seed, s.id, ids.length)]];
+      const unit = settlementUnit(s.kind, view.zoomRatio, u);
       const x0 = sx - g.ax * unit;
       const y0 = sy - g.ay * unit;
       const w = g.w * unit;
       const h = g.h * unit;
-      iconBox = { x0: x0 + w * 0.06, y0: y0 + h * 0.05, x1: x0 + w * 0.94, y1: y0 + h * 0.95 };
+      iconBox = { x0: x0 + w * 0.04, y0: y0 + h * 0.04, x1: x0 + w * 0.96, y1: y0 + h * 0.97 };
       r = Math.max(w, h) * 0.42;
       const anc = GLYPHS[GLYPH_IDS.anchor[0]];
-      const au = unit * (s.kind === 'village' ? 1.05 : s.kind === 'town' ? 0.95 : 0.8);
-      const ax0 = iconBox.x1 - anc.w * au * 0.45;
-      const ay0 = iconBox.y1 - anc.h * au * 0.75;
-      if (s.port) iconBox = { ...iconBox, x1: Math.max(iconBox.x1, ax0 + anc.w * au), y1: Math.max(iconBox.y1, ay0 + anc.h * au) };
+      const au = unit * (s.kind === 'village' ? 0.75 : s.kind === 'town' ? 0.62 : 0.5);
+      const side = s.port ? portSide(world, s) : null;
+      const pierG = GLYPHS[GLYPH_IDS.pier[pickVariant(seed, s.id + 7919, GLYPH_IDS.pier.length)]];
+      const pu = unit * (s.kind === 'village' ? 0.9 : 0.75);
+      // The jetty starts at the edge of the picture on the water side.
+      const ex = side === null ? 0 : Math.cos(side);
+      const ey = side === null ? 0 : Math.sin(side);
+      const px0 = sx + ex * (w * 0.42);
+      const py0 = sy + ey * (h * 0.3) + h * 0.12;
+      const plen = pierG.w * pu;
+      const ax = px0 + ex * plen * 0.75 - anc.w * au * 0.5;
+      const ay = py0 + ey * plen * 0.75 - anc.h * au * 1.15;
+      if (s.port) {
+        iconBox = {
+          x0: Math.min(iconBox.x0, px0 + Math.min(0, ex * plen), ax),
+          y0: Math.min(iconBox.y0, py0 + Math.min(0, ey * plen) - 0.3 * pu, ay),
+          x1: Math.max(iconBox.x1, px0 + Math.max(0, ex * plen), ax + anc.w * au),
+          y1: Math.max(iconBox.y1, py0 + Math.max(0, ey * plen) + 0.3 * pu, ay + anc.h * au),
+        };
+      }
       const highlight = s.id === opts.highlight;
       draw = () => {
         if (highlight) {
@@ -170,51 +261,60 @@ export function drawSettlements(
           ctx.fillStyle = 'rgba(255, 210, 90, 0.45)';
           ctx.fill();
         }
+        if (s.port && side !== null) {
+          const a = getAtlas(style.id, sym, TIERS[tierIndex(pu)], 'town');
+          const j = pierG.id * 4;
+          ctx.save();
+          ctx.translate(px0, py0);
+          // Rotate towards the water, keeping the jetty's top side up.
+          if (ex < 0) ctx.scale(-1, 1);
+          ctx.rotate(ex < 0 ? Math.atan2(ey, -ex) : side);
+          ctx.drawImage(a.canvas, a.rects[j], a.rects[j + 1], a.rects[j + 2], a.rects[j + 3], 0, -pierG.ay * pu, plen, pierG.h * pu);
+          ctx.restore();
+        }
         const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
         const k = g.id * 4;
         ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
         if (s.port) {
           const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
           const j = anc.id * 4;
-          ctx.drawImage(b.canvas, b.rects[j], b.rects[j + 1], b.rects[j + 2], b.rects[j + 3], ax0, ay0, anc.w * au, anc.h * au);
+          const bx = side === null ? iconBox.x1 - anc.w * au * 0.6 : ax;
+          const byy = side === null ? iconBox.y1 - anc.h * au * 0.8 : ay;
+          ctx.drawImage(b.canvas, b.rects[j], b.rects[j + 1], b.rects[j + 2], b.rects[j + 3], bx, byy, anc.w * au, anc.h * au);
         }
       };
     }
+    // A village never stands on another place's picture or name.
+    if (s.kind === 'village' && boxes.some((b) => overlaps(b, iconBox))) continue;
     const ps: PlacedSettlement = { id: s.id, sx, sy, r };
+    let label: Box | null = null;
+    let font = '';
+    if (opts.labels) {
+      const size = LABEL_SIZE[s.kind] * u;
+      const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
+      font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
+      ctx.font = font;
+      const tw = ctx.measureText(s.name).width;
+      label = labelSpot(iconBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
+      // Zoomed out, a village with no room for its name is left out altogether.
+      if (!label && s.kind === 'village' && view.zoomRatio < 3) continue;
+    }
     if (opts.icons) {
       draw();
       boxes.push(iconBox);
     }
-    if (opts.labels) {
-      const size = (s.kind === 'capital' ? 15 : s.kind === 'town' ? 12.5 : 10.5) * u;
-      const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
-      ctx.font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
-      const tw = ctx.measureText(s.name).width;
-      const gap = 3 * u;
-      const ib = opts.icons ? iconBox : { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
-      const midY = (ib.y0 + ib.y1) / 2;
-      const candidates: [number, number, CanvasTextAlign][] = [
-        [ib.x1 + gap, midY, 'left'],
-        [ib.x0 - gap, midY, 'right'],
-        [sx, ib.y0 - gap - size * 0.55, 'center'],
-        [sx, ib.y1 + gap + size * 0.55, 'center'],
-      ];
-      for (const [lx, ly, align] of candidates) {
-        const x0 = align === 'left' ? lx : align === 'right' ? lx - tw : lx - tw / 2;
-        const box = { x0: x0 - 2 * u, y0: ly - size * 0.6, x1: x0 + tw + 2 * u, y1: ly + size * 0.6 };
-        if (view.bounds && (box.x0 < view.bounds.x0 || box.x1 > view.bounds.x1 || box.y0 < view.bounds.y0 || box.y1 > view.bounds.y1)) continue;
-        if (boxes.some((b) => overlaps(b, box))) continue;
-        ctx.textAlign = align;
-        ctx.textBaseline = 'middle';
-        ctx.strokeStyle = style.labels.halo;
-        ctx.lineWidth = 3 * u;
-        ctx.strokeText(s.name, lx, ly);
-        ctx.fillStyle = style.labels.color;
-        ctx.fillText(s.name, lx, ly);
-        boxes.push(box);
-        ps.label = box;
-        break;
-      }
+    if (label) {
+      ctx.font = font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const ly = (label.y0 + label.y1) / 2;
+      ctx.strokeStyle = style.labels.halo;
+      ctx.lineWidth = 3 * u;
+      ctx.strokeText(s.name, label.x0 + 2 * u, ly);
+      ctx.fillStyle = style.labels.color;
+      ctx.fillText(s.name, label.x0 + 2 * u, ly);
+      boxes.push(label);
+      ps.label = label;
     }
     placed.push(ps);
   }

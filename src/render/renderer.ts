@@ -975,7 +975,9 @@ export class Renderer {
       y1: (y1 + pad - view.oy) / view.scale,
     });
     for (const p of placed) {
-      this.symbolKeepOut.push(toCells(p.sx - p.r, p.sy - p.r, p.sx + p.r, p.sy + p.r));
+      // Woods and mountains keep a clearing a little wider than the picture itself.
+      const r = p.r * 1.25;
+      this.symbolKeepOut.push(toCells(p.sx - r, p.sy - r, p.sx + r, p.sy + r));
       if (p.label) this.symbolKeepOut.push(toCells(p.label.x0, p.label.y0, p.label.x1, p.label.y1));
     }
   }

@@ -1,7 +1,7 @@
 import { createRng, type Rng } from '../core/random';
 import { GLYPHS, type GlyphDef, type Sheet } from './glyphs';
 import type { SymbolStyle } from './style';
-import { anchor, castle, serpent, ship, village, walledTown } from './sprites-places';
+import { anchor, castle, pier, serpent, ship, village, walledTown } from './sprites-places';
 
 /**
  * Sprite atlas: every glyph variant is drawn once with vector strokes into a
@@ -131,6 +131,8 @@ function drawGlyph(p: Pen, g: GlyphDef, rng: Rng): void {
       return village(p, g, rng);
     case 'anchor':
       return anchor(p, g);
+    case 'pier':
+      return pier(p, g, rng);
     case 'ship':
       return ship(p, g, rng);
     case 'serpent':

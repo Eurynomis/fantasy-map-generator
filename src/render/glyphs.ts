@@ -24,6 +24,7 @@ export type GlyphKind =
   | 'walled'
   | 'village'
   | 'anchor'
+  | 'pier'
   | 'ship'
   | 'serpent';
 
@@ -59,10 +60,11 @@ export const VARIANTS: Record<GlyphKind, number> = {
   reed: 3,
   stipple: 4,
   slope: 4,
-  castle: 3,
-  walled: 3,
-  village: 3,
+  castle: 4,
+  walled: 4,
+  village: 5,
   anchor: 1,
+  pier: 2,
   ship: 2,
   serpent: 2,
 };
@@ -82,10 +84,12 @@ const BOX: Record<GlyphKind, [number, number, number, number]> = {
   stipple: [1.4, 1.0, 0.7, 0.6],
   slope: [1.6, 1.1, 0.8, 0.7],
   // Settlements: centred on their point (anchor mid-height), sized in screen units.
-  castle: [3.6, 4.0, 1.8, 2.45],
-  walled: [3.6, 2.8, 1.8, 1.6],
-  village: [2.8, 1.8, 1.4, 1.05],
+  castle: [5.4, 4.7, 2.7, 3.0],
+  walled: [4.2, 3.0, 2.1, 1.85],
+  village: [3.0, 1.9, 1.5, 1.2],
   anchor: [1.2, 1.3, 0.6, 0.65],
+  // A jetty starting at its anchor (left middle) and running out to the right.
+  pier: [2.0, 1.0, 0, 0.55],
   // Sea decorations stand on the water line.
   ship: [4.4, 4.4, 2.2, 3.7],
   serpent: [5.6, 2.75, 2.8, 2.2],
@@ -100,6 +104,7 @@ const SHEET: Partial<Record<GlyphKind, Sheet>> = {
   walled: 'town',
   village: 'town',
   anchor: 'town',
+  pier: 'town',
 };
 
 /** Width of a mountain glyph's base at scale 1 (the main peak), in cells. */

@@ -7,6 +7,7 @@ import { buildRoads } from '../src/gen/roads';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
 import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
+import { labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
 
 const params: MapParams = {
   seed: 'places-test',
@@ -163,9 +164,73 @@ describe('named regions', () => {
 
 describe('settlement and sea pictures', () => {
   it('has sprites for every rank, ports and sea decorations', () => {
-    for (const kind of ['castle', 'walled', 'village', 'anchor', 'ship', 'serpent'] as const) {
+    for (const kind of ['castle', 'walled', 'village', 'anchor', 'pier', 'ship', 'serpent'] as const) {
       expect(GLYPH_IDS[kind].length, kind).toBeGreaterThan(0);
       for (const id of GLYPH_IDS[kind]) expect(GLYPHS[id].kind).toBe(kind);
+    }
+  });
+});
+
+describe('settlement pictures on the map', () => {
+  const width = (kind: 'capital' | 'town' | 'village', z: number) =>
+    settlementUnit(kind, z, 1) * GLYPHS[GLYPH_IDS[kind === 'capital' ? 'castle' : kind === 'town' ? 'walled' : 'village'][0]].w;
+
+  it('makes the capital the biggest picture, and grows them all with the zoom', () => {
+    for (const z of [0.6, 1, 2.5, 6, 12]) {
+      expect(width('capital', z)).toBeGreaterThan(width('town', z));
+      expect(width('town', z)).toBeGreaterThan(width('village', z));
+    }
+    expect(width('capital', 6)).toBeGreaterThanOrEqual(60);
+    expect(width('capital', 6)).toBeLessThanOrEqual(90);
+    expect(width('capital', 6)).toBeGreaterThan(width('capital', 1) * 2);
+    expect(width('village', 6)).toBeGreaterThan(width('village', 2) * 1.5);
+  });
+
+  it('gives neighbouring settlements different pictures', () => {
+    const villages = world.political.settlements.filter((s) => s.kind === 'village').slice(0, 30);
+    for (let i = 0; i + 10 <= villages.length; i += 10) {
+      const seen = new Set(villages.slice(i, i + 10).map((s) => pickVariant(params.seed, s.id, 5)));
+      expect(seen.size).toBeGreaterThanOrEqual(3);
+    }
+    expect(pickVariant(params.seed, 7, 4)).toBe(pickVariant(params.seed, 7, 4));
+  });
+
+  it('sets a label beside the picture, never on it or on another label', () => {
+    const icon: Box = { x0: 100, y0: 100, x1: 160, y1: 150 };
+    const text = { w: 70, h: 14 };
+    const free = labelSpot(icon, text, [])!;
+    expect(free.x0).toBeGreaterThanOrEqual(icon.x1); // right side first
+    const right: Box = { x0: 160, y0: 90, x1: 260, y1: 160 };
+    const left = labelSpot(icon, text, [right])!;
+    expect(left.x1).toBeLessThanOrEqual(icon.x0);
+    const boxed = [right, { x0: 0, y0: 90, x1: 100, y1: 160 }, { x0: 60, y0: 0, x1: 200, y1: 100 }, { x0: 60, y0: 150, x1: 200, y1: 260 }];
+    expect(labelSpot(icon, text, boxed)).toBeNull();
+    const ov = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    for (const avoid of [[], [right], boxed.slice(0, 2), boxed.slice(0, 3)]) {
+      const spot = labelSpot(icon, text, avoid);
+      if (!spot) continue;
+      expect(ov(spot, icon)).toBe(false);
+      for (const a of avoid) expect(ov(spot, a)).toBe(false);
+    }
+    // Kept inside the map.
+    const edge = labelSpot({ x0: 950, y0: 100, x1: 990, y1: 140 }, text, [], { x0: 0, y0: 0, x1: 1000, y1: 800 })!;
+    expect(edge.x1).toBeLessThanOrEqual(1000);
+  });
+
+  it('runs a jetty from each port towards the water', () => {
+    const ports = world.political.settlements.filter((s) => s.port);
+    expect(ports.length).toBeGreaterThan(3);
+    for (const s of ports) {
+      const a = portSide(world, s);
+      expect(a, s.name).not.toBeNull();
+      const x = Math.round(s.x + Math.cos(a!) * 2.5);
+      const y = Math.round(s.y + Math.sin(a!) * 2.5);
+      let wet = false;
+      for (let r = 1; r <= 4 && !wet; r++) {
+        const c = Math.round(s.y + Math.sin(a!) * r) * W + Math.round(s.x + Math.cos(a!) * r);
+        if (world.hydro.water[c] !== LAND) wet = true;
+      }
+      expect(wet, `${s.name} ${x},${y}`).toBe(true);
     }
   });
 });

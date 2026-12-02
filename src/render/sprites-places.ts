@@ -140,10 +140,30 @@ function wall(p: Pen, x0: number, x1: number, by: number, h: number, gate: boole
   }
 }
 
-/** A gabled house seen from the south-west: front gable, shaded side wall and roof. */
-function house(p: Pen, x: number, by: number, w: number, h: number, roofH: number, d: number): void {
-  const { ctx } = p;
+interface HouseColours {
+  wall: string;
+  wallShade: string;
+  roof: string;
+  roofShade: string;
+}
+
+/** Wall and roof colours for the i-th house of a group: roofs alternate red and brown, walls grey and cream. */
+function houseColours(p: Pen, i: number, rng: Rng): HouseColours {
   const t = p.sym.town;
+  const brown = (i + (rng.next() < 0.3 ? 1 : 0)) % 2 === 1;
+  const cream = rng.next() < 0.45;
+  return {
+    wall: cream ? t.wall2 : t.wall,
+    wallShade: t.wallShade,
+    roof: brown ? t.roof2 : t.roof,
+    roofShade: brown ? t.roofShade2 : t.roofShade,
+  };
+}
+
+/** A gabled house seen from the south-west: front gable, shaded side wall and roof. */
+function house(p: Pen, x: number, by: number, w: number, h: number, roofH: number, d: number, c?: HouseColours): void {
+  const { ctx } = p;
+  const t = c ?? p.sym.town;
   const top = by - h;
   const side = poly(ctx, [
     [x + w / 2, by],
@@ -177,93 +197,161 @@ function house(p: Pen, x: number, by: number, w: number, h: number, roofH: numbe
     [x - w / 2 + 0.02, top + 0.11],
   ]);
   fillInk(p, eave, t.roof, 0.04);
-  ctx.fillStyle = t.dark;
+  const dark = p.sym.town.dark;
+  ctx.fillStyle = dark;
   ctx.fillRect(x - w * 0.1, by - h * 0.55, w * 0.2, h * 0.55);
+}
+
+/** A long house seen side-on: wall with a long roof and a chimney. */
+function longHouse(p: Pen, x: number, by: number, w: number, h: number, roofH: number, c: HouseColours): void {
+  const { ctx } = p;
+  const top = by - h;
+  fillInk(p, poly(ctx, [[x - w / 2, by], [x - w / 2, top], [x + w / 2, top], [x + w / 2, by]]), c.wall, 0.05);
+  ctx.fillStyle = c.wallShade;
+  ctx.globalAlpha = 0.6;
+  ctx.fillRect(x + w * 0.2, top, w * 0.3, h);
+  ctx.globalAlpha = 1;
+  fillInk(p, poly(ctx, [[x - w / 2 - 0.06, top + 0.02], [x - w / 2 + roofH * 0.6, top - roofH], [x + w / 2 - roofH * 0.6, top - roofH], [x + w / 2 + 0.06, top + 0.02]]), c.roof, 0.05);
+  fillInk(p, poly(ctx, [[x + w * 0.05, top - roofH * 0.55], [x + w * 0.05, top - roofH * 1.25], [x + w * 0.05 + 0.09, top - roofH * 1.25], [x + w * 0.05 + 0.09, top - roofH * 0.55]]), c.wallShade, 0.035);
+  ctx.fillStyle = p.sym.town.dark;
+  ctx.fillRect(x - w * 0.3, by - h * 0.5, w * 0.1, h * 0.5);
+  ctx.fillRect(x + w * 0.05, by - h * 0.6, w * 0.08, h * 0.22);
+}
+
+/** A church: nave with a tall spire at its west end. */
+function church(p: Pen, x: number, by: number, s: number, rng: Rng): void {
+  const t = p.sym.town;
+  longHouse(p, x + 0.32 * s, by, 0.85 * s, 0.42 * s, 0.32 * s, { wall: t.wall2, wallShade: t.wallShade, roof: t.roof2, roofShade: t.roofShade2 });
+  tower(p, x - 0.2 * s, by, 0.34 * s, 0.95 * s, 0.75 * s, rng);
+}
+
+/** A pennant on a pole whose foot is at (x, y). */
+function pennant(p: Pen, x: number, y: number, len: number): void {
+  const { ctx } = p;
+  ctx.strokeStyle = p.sym.town.ink;
+  ctx.lineWidth = lw(p, 0.04, 0.6);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - len);
+  ctx.stroke();
+  fillInk(p, poly(ctx, [[x, y - len], [x + len * 0.95, y - len * 0.8], [x + len * 0.55, y - len * 0.68], [x, y - len * 0.58]]), p.sym.sea.flag, 0.03);
+}
+
+/** A row of houses from x0 to x1 along the base line `by` (back rows first). */
+function houseRow(p: Pen, x0: number, x1: number, by: number, size: number, rng: Rng, start = 0): void {
+  let i = start;
+  for (let x = x0; x < x1; i++) {
+    const w = size * rng.range(0.5, 0.68);
+    const h = size * rng.range(0.42, 0.56);
+    const c = houseColours(p, i, rng);
+    if (rng.next() < 0.22 && x + w * 1.6 < x1) {
+      longHouse(p, x + w * 0.8, by + rng.range(-0.04, 0.04), w * 1.6, h * 0.85, h * 0.55, c);
+      x += w * 1.6 + 0.08;
+    } else {
+      house(p, x + w / 2, by + rng.range(-0.05, 0.05), w, h, w * rng.range(0.5, 0.7), size * 0.16, c);
+      x += w + size * rng.range(0.1, 0.2);
+    }
+  }
 }
 
 // ------------------------------------------------------------------ settlements
 
+/**
+ * Capital: a castle (keep and two to four towers, pennants) behind its
+ * curtain wall, the town crowded round it inside and outside the walls.
+ * Four designs; the biggest picture on the map.
+ */
 export function castle(p: Pen, g: GlyphDef, rng: Rng): void {
-  const by = 3.85;
+  const by = g.h - 0.25;
   const cx = g.ax;
   const v = g.variant;
-  // Back: the keep (and a second keep in variant 2).
-  if (v === 2) tower(p, cx + 0.55, by - 0.6, 0.7, 1.6, 0.6, rng);
-  tower(p, cx - (v === 2 ? 0.2 : 0), by - 0.55, v === 1 ? 1.15 : 0.95, v === 1 ? 1.75 : 1.95, 0.85, rng, v === 1);
-  if (v === 1) tower(p, cx + 0.3, by - 2.2, 0.38, 0.5, 0.45, rng);
-  // Front: towers at the corners and the curtain wall with its gate.
-  wall(p, cx - 1.15, cx + 1.15, by, 0.85, true);
-  tower(p, cx - 1.25, by, 0.62, 1.35, 0.62, rng);
-  tower(p, cx + 1.25, by, 0.62, 1.35, 0.62, rng);
-  if (v !== 1) {
-    // A pennant on the keep.
-    const { ctx } = p;
-    const fx = cx - (v === 2 ? 0.2 : 0);
-    const fy = by - 0.55 - 1.95 - 0.85;
-    ctx.strokeStyle = p.sym.town.ink;
-    ctx.lineWidth = lw(p, 0.04, 0.6);
-    ctx.beginPath();
-    ctx.moveTo(fx, fy);
-    ctx.lineTo(fx, fy - 0.42);
-    ctx.stroke();
-    fillInk(
-      p,
-      poly(ctx, [
-        [fx, fy - 0.42],
-        [fx + 0.38, fy - 0.33],
-        [fx, fy - 0.24],
-      ]),
-      p.sym.sea.flag,
-      0.03,
-    );
+  // The town behind the castle.
+  houseRow(p, 0.3, g.w - 0.35, by - 1.55, 0.95, rng);
+  // Keep and inner towers, back to front.
+  const keepX = cx + [0, -0.25, 0.2, 0][v];
+  const keepH = [2.15, 2.4, 1.95, 2.25][v];
+  if (v === 1 || v === 3) tower(p, keepX + 0.7, by - 0.85, 0.62, 1.7, 0.7, rng);
+  if (v === 2) tower(p, keepX - 0.75, by - 0.9, 0.55, 1.55, 0.62, rng);
+  tower(p, keepX, by - 0.6, v === 2 ? 1.2 : 1.0, keepH, 0.95, rng, v === 2);
+  if (v === 0) tower(p, keepX + 0.42, by - 2.35, 0.36, 0.5, 0.45, rng);
+  if (v !== 2) pennant(p, keepX, by - 0.6 - keepH - 0.95, 0.55);
+  if (v === 1 || v === 3) pennant(p, keepX + 0.7, by - 0.85 - 1.7 - 0.7, 0.4);
+  // Curtain wall with its gate and corner towers.
+  wall(p, cx - 1.2, cx + 1.2, by, 0.85, true);
+  tower(p, cx - 1.3, by, 0.62, 1.3, 0.6, rng, v === 3);
+  tower(p, cx + 1.3, by, 0.62, 1.3, 0.6, rng, v === 3);
+  // Houses outside the walls, left and right.
+  houseRow(p, 0.05, cx - 1.7, by + 0.05, 0.8, rng, 1);
+  houseRow(p, cx + 1.72, g.w - 0.05, by + 0.05, 0.8, rng, 2);
+}
+
+/** Town: a crowd of houses inside a wall (or round a tower and a church). Four designs. */
+export function walledTown(p: Pen, g: GlyphDef, rng: Rng): void {
+  const by = g.h - 0.22;
+  const cx = g.ax;
+  const v = g.variant;
+  houseRow(p, 0.35, g.w - 0.35, by - 0.95, 0.85, rng);
+  if (v === 1 || v === 2) church(p, cx + (v === 1 ? -0.2 : 0.35), by - 0.45, 1.05, rng);
+  if (v === 0 || v === 3) tower(p, cx + (v === 0 ? 0.25 : -0.5), by - 0.45, 0.46, 1.45, 0.72, rng);
+  if (v === 2) tower(p, cx - 1.0, by - 0.3, 0.5, 1.2, 0.6, rng, true);
+  houseRow(p, 0.2, g.w - 0.2, by - 0.32, 0.8, rng, 1);
+  if (v !== 2) {
+    wall(p, cx - 1.45, cx + 1.45, by, 0.5, true);
+    tower(p, cx - 1.55, by, 0.46, 0.9, 0.45, rng);
+    tower(p, cx + 1.55, by, 0.46, 0.9, 0.45, rng);
+  } else {
+    houseRow(p, 0.5, g.w - 0.5, by + 0.02, 0.75, rng, 3);
   }
 }
 
-export function walledTown(p: Pen, g: GlyphDef, rng: Rng): void {
-  const by = 2.65;
-  const cx = g.ax;
-  const v = g.variant;
-  // Roofs inside the walls, back to front, with a church or hall in the middle.
-  const back: [number, number, number][] = [
-    [-0.95, 0.5, 0.55],
-    [-0.35, 0.55, 0.6],
-    [0.55, 0.5, 0.55],
-    [1.05, 0.45, 0.5],
-  ];
-  for (const [ox, w, h] of back) house(p, cx + ox + rng.range(-0.05, 0.05), by - 0.62, w, h + rng.range(0, 0.15), 0.35, 0.16);
-  if (v !== 1) tower(p, cx + 0.15 + (v === 2 ? -0.5 : 0), by - 0.45, 0.42, 1.35, 0.7, rng);
-  else house(p, cx + 0.15, by - 0.4, 0.75, 0.75, 0.5, 0.2);
-  for (const [ox, w, h] of [
-    [-0.65, 0.5, 0.5],
-    [0.6, 0.55, 0.45],
-  ] as const)
-    house(p, cx + ox, by - 0.38, w, h, 0.32, 0.15);
-  wall(p, cx - 1.3, cx + 1.3, by, 0.5, true);
-  tower(p, cx - 1.38, by, 0.46, 0.85, 0.45, rng);
-  tower(p, cx + 1.38, by, 0.46, 0.85, 0.45, rng);
+/** Village: two to four gabled houses, set at odd angles to each other. Five designs. */
+export function village(p: Pen, g: GlyphDef, rng: Rng): void {
+  const by = g.h - 0.3;
+  const n = [2, 3, 3, 4, 4][g.variant % 5];
+  const spots: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const row = n > 2 && i < n - 2 ? 1 : 0; // back row first
+    const x = (i - (n - 1) / 2) * (g.w / (n + 0.6)) + rng.range(-0.08, 0.08);
+    spots.push([g.ax + x, by - row * 0.42 + rng.range(-0.06, 0.06)]);
+  }
+  spots.sort((a, b) => a[1] - b[1]);
+  spots.forEach(([x, y], i) => {
+    const c = houseColours(p, i + g.variant, rng);
+    const w = rng.range(0.55, 0.72);
+    if (rng.next() < 0.3) longHouse(p, x, y, w * 1.5, w * 0.62, w * 0.42, c);
+    else house(p, x, y, w, w * rng.range(0.72, 0.86), w * rng.range(0.5, 0.68), 0.18, c);
+  });
 }
 
-export function village(p: Pen, g: GlyphDef, rng: Rng): void {
-  const by = 1.65;
-  const cx = g.ax;
-  const homes: [number, number, number, number][] =
-    g.variant === 0
-      ? [
-          [-0.55, -0.15, 0.62, 0.55],
-          [0.45, 0, 0.7, 0.6],
-        ]
-      : g.variant === 1
-        ? [
-            [-0.75, -0.2, 0.55, 0.5],
-            [0.55, -0.22, 0.55, 0.48],
-            [-0.05, 0, 0.68, 0.6],
-          ]
-        : [
-            [0.65, -0.18, 0.55, 0.5],
-            [-0.55, 0, 0.72, 0.62],
-            [0.3, 0.02, 0.5, 0.45],
-          ];
-  for (const [ox, oy, w, h] of homes) house(p, cx + ox + rng.range(-0.04, 0.04), by + oy, w, h, w * 0.6, 0.2);
+/** A wooden jetty running out to the right of its anchor (rotated towards the water when drawn). */
+export function pier(p: Pen, g: GlyphDef, rng: Rng): void {
+  const { ctx } = p;
+  const t = p.sym.town;
+  const y = g.ay;
+  const len = g.w - 0.15;
+  const deck = poly(ctx, [[0, y - 0.17], [len, y - 0.17], [len, y + 0.17], [0, y + 0.17]]);
+  fillInk(p, deck, t.wall2, 0.045);
+  ctx.strokeStyle = t.ink;
+  ctx.lineWidth = lw(p, 0.025, 0.5);
+  ctx.beginPath();
+  for (let x = 0.18; x < len; x += 0.17) {
+    ctx.moveTo(x, y - 0.13);
+    ctx.lineTo(x + rng.range(-0.01, 0.01), y + 0.13);
+  }
+  ctx.stroke();
+  // Posts under the deck.
+  ctx.fillStyle = t.dark;
+  for (let x = 0.3; x < len; x += 0.5) ctx.fillRect(x - 0.03, y + 0.13, 0.06, 0.12);
+  if (g.variant === 1) {
+    // An L-shaped head with a moored boat.
+    fillInk(p, poly(ctx, [[len - 0.26, y - 0.55], [len, y - 0.55], [len, y + 0.13], [len - 0.26, y + 0.13]]), t.wall2, 0.045);
+    const boat = new Path2D();
+    boat.moveTo(len - 0.95, y - 0.38);
+    boat.lineTo(len - 0.35, y - 0.38);
+    boat.quadraticCurveTo(len - 0.42, y - 0.2, len - 0.62, y - 0.2);
+    boat.quadraticCurveTo(len - 0.88, y - 0.2, len - 0.95, y - 0.38);
+    fillInk(p, boat, p.sym.sea.hull, 0.04);
+  }
 }
 
 export function anchor(p: Pen, g: GlyphDef): void {

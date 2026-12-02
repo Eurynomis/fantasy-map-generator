@@ -48,6 +48,32 @@ const KIND_ORDER: Record<Settlement['kind'], number> = { capital: 0, town: 1, vi
  * Kingdom names: large, letter-spaced capitals centred in each realm, sized
  * to the room available. These scale with the map (they are part of it).
  */
+/**
+ * Lines and font size for a realm name that must fit `budget` px wide: one
+ * line at the largest size up to `maxPx`; two lines broken at the space nearest
+ * the middle when one line would be below `minPx`, or small and two lines make
+ * it clearly bigger; and if even that
+ * is too wide, a smaller size (down to 70% of `minPx`) rather than spilling
+ * out of the realm. `measure(text, px)` is the spaced width at size px.
+ */
+export function realmLines(text: string, measure: (s: string, px: number) => number, budget: number, maxPx: number, minPx: number): { lines: string[]; px: number } {
+  const fit = (lines: string[]) => {
+    const w1 = Math.max(...lines.map((l) => measure(l, 1)));
+    return w1 > 0 ? budget / w1 : maxPx;
+  };
+  const one = Math.min(maxPx, fit([text]));
+  const spaces = [...text].flatMap((ch, i) => (ch === ' ' ? [i] : []));
+  if (!spaces.length) return { lines: [text], px: Math.max(minPx * 0.7, one) };
+  const mid = text.length / 2;
+  const at = spaces.reduce((a, b) => (Math.abs(b - mid) < Math.abs(a - mid) ? b : a));
+  const lines = [text.slice(0, at), text.slice(at + 1)];
+  const two = Math.min(maxPx, fit(lines));
+  // One line when it fits at a good size; two when that is the only way to fit, or
+  // when it makes a small name clearly bigger.
+  if (one >= minPx && (one >= minPx * 1.6 || two < one * 1.35)) return { lines: [text], px: one };
+  return { lines, px: Math.max(minPx * 0.7, two) };
+}
+
 export function drawKingdomLabels(
   ctx: CanvasRenderingContext2D,
   world: World,
@@ -72,24 +98,29 @@ export function drawKingdomLabels(
     const maxWorldWidth = sh.room * 3.4;
     let sizeWorld = Math.min(sh.room * 0.9, Math.sqrt(sh.area) * 0.075, (maxWorldWidth / w100) * 100);
     sizeWorld = Math.max(sizeWorld, 2.2);
-    let px = sizeWorld * view.scale;
-    // Keep them readable but not overwhelming on screen.
-    px = Math.max(10 * view.ui, Math.min(px, 36 * view.ui));
-    const width = (w100 / 100) * px;
+    // Keep them readable but not overwhelming on screen; a long name in a small realm
+    // goes on two lines (or a little smaller) rather than spilling into the sea.
+    const maxPx = Math.max(10 * view.ui, Math.min(sizeWorld * view.scale, 36 * view.ui));
+    const measure = (str: string, size: number) => (ctx.measureText(str).width + spacing * 100 * (str.length - 1)) * (size / 100);
+    // About the realm's own width (its free radius on each side, a little over): no further.
+    const { lines, px } = realmLines(text, measure, sh.room * 2.2 * view.scale, maxPx, 10 * view.ui);
+    const width = Math.max(...lines.map((l) => measure(l, px)));
+    const lineGap = px * 1.15;
+    const half = ((lines.length - 1) * lineGap) / 2 + px * 0.6;
     // Keep the name inside the map frame.
     const mapLeft = -0.5 * view.scale + view.ox;
     const mapRight = (world.params.width - 0.5) * view.scale + view.ox;
     let sx = sh.labelX * view.scale + view.ox;
     if (width < mapRight - mapLeft) sx = Math.min(Math.max(sx, mapLeft + width / 2 + 4 * view.ui), mapRight - width / 2 - 4 * view.ui);
     const sy0 = sh.labelY * view.scale + view.oy;
-    if (sx + width / 2 < 0 || sx - width / 2 > view.width || sy0 + px < 0 || sy0 - px > view.height) continue;
+    if (sx + width / 2 < 0 || sx - width / 2 > view.width || sy0 + half < 0 || sy0 - half > view.height) continue;
     // Clear of other realm names and of every castle and town picture: try the
     // realm's heart first, then a little above or below it.
     let box: Box | null = null;
     let sy = sy0;
     for (const dy of [0, -1.3, 1.3, -2.6, 2.6, -3.9, 3.9]) {
       const y = sy0 + dy * px;
-      const b = { x0: sx - width / 2, y0: y - px * 0.6, x1: sx + width / 2, y1: y + px * 0.6 };
+      const b = { x0: sx - width / 2, y0: y - half, x1: sx + width / 2, y1: y + half };
       if (boxes.some((o) => overlaps(o, b)) || pictures.some((o) => overlaps(o, b))) continue;
       // Inside the map frame (top and bottom; sides are clamped above).
       if (view.bounds && (b.y0 < view.bounds.y0 || b.y1 > view.bounds.y1)) continue;
@@ -103,7 +134,7 @@ export function drawKingdomLabels(
     ctx.strokeStyle = style.labels.kingdomHalo;
     ctx.lineWidth = Math.max(2 * view.ui, px * 0.16);
     ctx.lineJoin = 'round';
-    drawSpaced(ctx, text, sx, sy, spacing * px, true);
+    lines.forEach((line, i) => drawSpaced(ctx, line, sx, sy + (i - (lines.length - 1) / 2) * lineGap, spacing * px, true));
     boxes.push(box);
   }
   ctx.restore();

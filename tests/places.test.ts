@@ -12,7 +12,7 @@ import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
 import { LANDMARK_SCALE } from '../src/render/scale';
 import { buildSymbols } from '../src/render/symbols';
 import { MOUNTAIN_BASE } from '../src/render/glyphs';
-import { drawKingdomLabels, pictureBoxes, drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
+import { realmLines, drawKingdomLabels, pictureBoxes, drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
 import { VINTAGE } from '../src/render/style';
 import { buildKingdomShapes } from '../src/render/political';
 
@@ -449,5 +449,36 @@ describe('realm names and town pictures', () => {
       expect(b.y0).toBeGreaterThanOrEqual(0);
       expect(b.y1).toBeLessThanOrEqual(bounds.y1);
     }
+  });
+});
+
+describe('long realm names', () => {
+  // 0.7 em per capital plus letter spacing, like Cinzel.
+  const measure = (s: string, px: number) => s.length * px * (0.7 + 0.18);
+
+  it('stay on one line when they fit', () => {
+    const r = realmLines('REALM OF NOSIAR', measure, 600, 30, 10);
+    expect(r.lines).toEqual(['REALM OF NOSIAR']);
+  });
+
+  it('break at the word nearest the middle when too wide for the realm', () => {
+    const r = realmLines('MOUNTAIN KINGDOM OF DRABIUM', measure, 200, 30, 10);
+    expect(r.lines).toEqual(['MOUNTAIN KINGDOM', 'OF DRABIUM']);
+    for (const l of r.lines) expect(measure(l, r.px)).toBeLessThanOrEqual(200 + 1e-6);
+    expect(r.px).toBeGreaterThanOrEqual(8);
+  });
+
+  it('go on two lines when that makes a small one-line name clearly bigger', () => {
+    // One line would be 12 px (fits, but small); two lines reach about 21 px.
+    const budget = measure('MOUNTAIN KINGDOM OF DRABIUM', 12);
+    const r = realmLines('MOUNTAIN KINGDOM OF DRABIUM', measure, budget, 30, 10);
+    expect(r.lines).toHaveLength(2);
+    expect(r.px).toBeGreaterThan(18);
+  });
+
+  it('shrink a little more rather than spill out of the realm', () => {
+    const r = realmLines('MOUNTAIN KINGDOM OF DRABIUM', measure, 110, 30, 10);
+    for (const l of r.lines) expect(measure(l, r.px)).toBeLessThanOrEqual(110 + 1e-6);
+    expect(r.px).toBeGreaterThanOrEqual(7);
   });
 });

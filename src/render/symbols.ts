@@ -62,7 +62,8 @@ export function forestOutline(world: World): Float32Array[] {
   for (const line of marchingSquares(soft, W, H, 0.4, 0)) {
     if (!line.closed || line.points.length < 4) continue;
     const pts = chaikin(line.points, true, 2);
-    if (Math.abs(polygonArea(pts)) < 4) continue;
+    // Specks of wood too small to hold a few trees are left to the trees themselves.
+    if (Math.abs(polygonArea(pts)) < 15) continue;
     const f = new Float32Array(pts.length * 2);
     pts.forEach(([x, y], i) => {
       f[i * 2] = x;
@@ -521,7 +522,20 @@ export function buildSymbols(world: World): Symbols {
     reedsN[li] = nR;
     stippleN[li] = nS;
     slopeN[li] = nH;
-    return veg.build(relief, L.relief);
+    return veg.build(li === 0 ? overviewRelief() : relief, L.relief);
+  };
+
+  // The overview keeps the mountains and the bigger foothills only: a full skirt of
+  // small hills at that size reads as dark fuzz around every range.
+  let overview: Builder | null = null;
+  const overviewRelief = (): Builder => {
+    if (overview) return overview;
+    overview = new Builder();
+    for (let i = 0; i < relief.g.length; i++) {
+      if (GLYPHS[relief.g[i]].kind === 'hill' && relief.s[i] < 1) continue;
+      overview.push(relief.x[i], relief.y[i], relief.s[i], relief.g[i]);
+    }
+    return overview;
   };
 
   const cache: (Instances | undefined)[] = [];

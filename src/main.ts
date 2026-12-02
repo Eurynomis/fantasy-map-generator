@@ -13,6 +13,7 @@ import { cultureById } from './gen/names';
 import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import type { RenderBuild } from './render/build';
+import { buildToAdopt } from './render/build-cache';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
@@ -170,8 +171,17 @@ doc.onChange((kind: ChangeKind) => {
   const sameTerrain = !!renderer.world && renderer.world.heights === world.heights && renderer.world.hydro === world.hydro && !sizeChanged;
   if (kind !== 'all' && renderer.world !== world && sameTerrain) {
     renderer.swapWorld(world);
+  } else if (kind === 'all' && renderer.world === world) {
+    // Edited in place (biome paint): the old build is stale. The brush preview already
+    // shows the new colours; terrain, trees and names are rebuilt off the page.
+    builds.delete(world);
+    renderInWorker(world)
+      .then((b) => {
+        if (doc.world === world) renderer.adopt(b);
+      })
+      .catch(() => renderer.setWorld(world));
   } else if (kind === 'all' || renderer.world !== world) {
-    const b = builds.get(world);
+    const b = buildToAdopt(builds, renderer.world, world);
     if (b) renderer.adopt(b);
     else renderer.setWorld(world);
   } else if (kind === 'political') {

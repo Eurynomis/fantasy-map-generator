@@ -323,6 +323,18 @@ export function buildSymbols(world: World): Symbols {
   const toRange = forestDistance(notRange, W, H);
   const FOOT = 7;
 
+  // Local relief: how far the ground stands above its surroundings (a ~10-cell
+  // neighbourhood). A bump raised on the plains is drawn as hills even below the
+  // hill level; gently rolling ground stays plain.
+  const relief0 = new Float32Array(W * H);
+  {
+    let soft: Float32Array = new Float32Array(W * H);
+    for (let c = 0; c < soft.length; c++) soft[c] = Math.max(0, heights[c]);
+    for (let k = 0; k < 6; k++) soft = blur3(soft, W, H);
+    for (let c = 0; c < soft.length; c++) relief0[c] = Math.max(0, heights[c]) - soft[c];
+  }
+  const RELIEF = 0.035;
+
   // Base line (in cells) of the frontmost mountain placed so far in each column,
   // so that every new row only covers the lower part of the one behind it.
   const front = new Float32Array(W + 1).fill(-1e9);
@@ -375,14 +387,17 @@ export function buildSymbols(world: World): Symbols {
           nHills++;
         }
         x += 4.2 * s * 0.7 * rng.range(0.85, 1.2);
-      } else if (h > HILL_LEVEL) {
-        // Upland hills away from any range: simple arcs, sparse.
-        const t = (h - HILL_LEVEL) / (MOUNTAIN_LEVEL - HILL_LEVEL);
-        if (row % 4 === 0 && rng.chance(0.25 + 0.45 * t) && inland(x, y, 1)) {
-          relief.push(x, y, 0.7 + 0.55 * t, pick(rng, 'hill'));
+      } else if (h > HILL_LEVEL || (h > 0.03 && relief0[c] > RELIEF)) {
+        // Uplands away from any range: sparse arcs. Ground that stands out from its
+        // surroundings (often a rise raised by hand on the plains) gets them closer together.
+        const t = Math.max(0, Math.min(1, (h - HILL_LEVEL) / (MOUNTAIN_LEVEL - HILL_LEVEL)));
+        const r = Math.max(0, Math.min(1, (relief0[c] - RELIEF) / 0.08));
+        const rows = r > 0 ? 2 : 4;
+        if (row % rows === 0 && rng.chance(0.25 + 0.45 * t + 0.4 * r) && inland(x, y, 1)) {
+          relief.push(x, y, Math.max(0.7 + 0.55 * t, r > 0 ? 1 + 0.35 * r : 0), pick(rng, 'hill'));
           nHills++;
         }
-        x += (3.6 - 1.2 * t) * rng.range(0.8, 1.3);
+        x += (3.6 - 1.2 * Math.max(t, r)) * rng.range(0.8, 1.3);
       } else {
         x += 1.5;
       }

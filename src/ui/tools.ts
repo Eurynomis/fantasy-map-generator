@@ -352,12 +352,10 @@ export class Tools {
     if (BRUSH_TOOLS.has(tool)) {
       this.brushStroke = null;
       const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', biome: 'Paint biome' }[tool as 'raise'];
-      if (tool === 'biome' && this.biome !== NO_OVERRIDE) {
-        // Painting doesn't move water: no need to recompute rivers.
-        doc.commit(label);
-      } else {
-        this.host.commitTerrain(label, 'Updating rivers and climate…');
-      }
+      // Every terrain edit is re-derived in the worker into a new world (biome paint too:
+      // forest changes how far realms reach), so the screen always shows the edited map
+      // and redo gives exactly the same result.
+      this.host.commitTerrain(label, tool === 'biome' ? 'Painting…' : 'Updating rivers and climate…');
       return;
     }
     const stroke = this.stroke;

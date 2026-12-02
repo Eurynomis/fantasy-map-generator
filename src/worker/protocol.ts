@@ -1,5 +1,6 @@
 import type { MapParams } from '../gen/params';
 import type { Roads } from '../gen/roads';
+import type { Sketch } from '../gen/sketch';
 import type { World } from '../gen/world';
 import type { RenderBuild, RenderExtras } from '../render/build';
 import type { LandColoring } from '../render/style';
@@ -14,7 +15,9 @@ export type WorkerRequest =
   | (Base & { op: 'generate'; params: MapParams })
   | (Base & { op: 'blank'; params: MapParams })
   | (Base & { op: 'rederive'; world: World })
-  | (Base & { op: 'render'; world: World });
+  | (Base & { op: 'render'; world: World })
+  /** Draw a sketched continent (or cut sea) into the world, then re-derive it. */
+  | (Base & { op: 'sketch'; world: World; sketch: Sketch });
 
 /** Just the roads, after settlements were added, moved or deleted. */
 export interface RoadsRequest {

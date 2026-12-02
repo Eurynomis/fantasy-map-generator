@@ -205,3 +205,36 @@ describe('sketching land', () => {
     for (let c = 0; c < h.length; c++) if (before[c] >= 0) expect(h[c]).toBeGreaterThanOrEqual(before[c]);
   });
 });
+
+describe('sketching on a map', () => {
+  it('is one undo step, and redo gives the same map', async () => {
+    const { MapDoc } = await import('../src/edit/history');
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = generateWorld(params);
+    const doc = new MapDoc(world);
+    const before = { heights: world.heights.slice(), towns: JSON.stringify(world.political.settlements) };
+    const next = sketchWorld(world, sketch(circle(60, 60, 40)));
+    expect(next).not.toBe(world);
+    doc.replace(next, 'Sketch continent', { edited: true });
+    const after = doc.world.heights.slice();
+    expect(Array.from(after)).not.toEqual(Array.from(before.heights));
+    expect(doc.undo()).toBe(true);
+    expect(Array.from(doc.world.heights)).toEqual(Array.from(before.heights));
+    expect(JSON.stringify(doc.world.political.settlements)).toBe(before.towns);
+    expect(doc.redo()).toBe(true);
+    expect(Array.from(doc.world.heights)).toEqual(Array.from(after));
+  });
+
+  it('re-derives rivers, lakes and biomes on the new land', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = blankWorld(params);
+    const next = sketchWorld(world, sketch(circle(144, 96, 70)));
+    let land = 0;
+    for (let c = 0; c < next.heights.length; c++) if (next.hydro.water[c] === 0) land++;
+    expect(land).toBeGreaterThan(10000);
+    expect(next.hydro.rivers.length).toBeGreaterThan(3);
+    expect(new Set(Array.from(next.biome)).size).toBeGreaterThan(3);
+    // The original world is untouched.
+    expect(world.heights.filter((h) => h >= 0).length).toBe(0);
+  });
+});

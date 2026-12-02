@@ -1,5 +1,6 @@
 import { createRng } from '../core/random';
 import { fbm, makeNoise, ridged } from './noise';
+import { rederiveWorld, type World } from './world';
 
 /**
  * Sketch continent: an outline drawn by hand becomes land (or sea) inside it.
@@ -178,4 +179,16 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
     }
   }
   return rect;
+}
+
+/**
+ * A new world: `world` with the sketch applied and everything re-derived
+ * (climate, rivers, lakes, biomes, realm borders). Towns whose land became
+ * sea are dropped. `world` itself is not changed.
+ */
+export function sketchWorld(world: World, sketch: Sketch): World {
+  const { width: W, height: H } = world.params;
+  const heights = world.heights.slice();
+  if (!applySketch(heights, W, H, sketch, world.params.seed)) return world;
+  return rederiveWorld({ ...world, heights, political: { ...world.political, settlements: world.political.settlements.map((s) => ({ ...s })) } });
 }

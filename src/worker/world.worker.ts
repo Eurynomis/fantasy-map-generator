@@ -2,6 +2,7 @@
 import { blankWorld, generateWorld, rederiveWorld } from '../gen/world';
 import { buildRenderBase, buildRenderExtras, buildTransferables, extrasTransferables } from '../render/build';
 import { styleById } from '../render/style';
+import { sketchWorld } from '../gen/sketch';
 import { buildRoads } from '../gen/roads';
 import type { RoadsRequest, WorkerRequest, WorkerResponse } from './protocol';
 
@@ -20,7 +21,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest | RoadsRequest>) => {
       return;
     }
     const world =
-      req.op === 'generate' ? generateWorld(req.params) : req.op === 'blank' ? blankWorld(req.params) : req.op === 'rederive' ? rederiveWorld(req.world) : req.world;
+      req.op === 'generate' ? generateWorld(req.params) : req.op === 'blank' ? blankWorld(req.params) : req.op === 'rederive' ? rederiveWorld(req.world) : req.op === 'sketch' ? sketchWorld(req.world, req.sketch) : req.world;
     // Two steps: the ground first (the page shows the map), then what goes on top of it.
     const style = styleById(req.styleId);
     const build = buildRenderBase(world, style, req.mode);

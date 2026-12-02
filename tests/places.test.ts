@@ -189,6 +189,13 @@ describe('settlement pictures on the map', () => {
     expect(width('village', 6)).toBeGreaterThan(width('village', 2) * 1.5);
   });
 
+  it('shrinks the pictures on a small screen, where the whole map is small', () => {
+    const phone = settlementUnit('capital', 1, 1, 0.6);
+    expect(phone).toBeLessThan(settlementUnit('capital', 1, 1) * 0.6);
+    expect(phone).toBeGreaterThanOrEqual(settlementUnit('capital', 1, 1) * 0.45);
+    expect(settlementUnit('capital', 1, 1, 2.5)).toBe(settlementUnit('capital', 1, 1));
+  });
+
   it('gives neighbouring settlements different pictures', () => {
     const villages = world.political.settlements.filter((s) => s.kind === 'village').slice(0, 30);
     for (let i = 0; i + 10 <= villages.length; i += 10) {

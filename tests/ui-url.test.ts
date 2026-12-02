@@ -26,6 +26,9 @@ describe('first visit', () => {
   it('starts with the panel folded away on a phone, open on a desktop', () => {
     expect(initialPanelOpen(null, 390)).toBe(false);
     expect(initialPanelOpen(null, 1400)).toBe(true);
+    // A phone turned sideways is still a phone; a small laptop is not.
+    expect(initialPanelOpen(null, 844, 390)).toBe(false);
+    expect(initialPanelOpen(null, 1280, 720)).toBe(true);
   });
 
   it('keeps a choice the visitor made before', () => {

@@ -636,7 +636,7 @@ function setPanel(open: boolean, remember = true): void {
 }
 panelBtn.addEventListener('click', () => setPanel(app.classList.contains('panel-collapsed')));
 // First visit on a phone: the map first, the panel folded away (a choice made before wins).
-if (!initialPanelOpen(store.get('fmg.panel'), window.innerWidth)) setPanel(false, false);
+if (!initialPanelOpen(store.get('fmg.panel'), window.innerWidth, window.innerHeight)) setPanel(false, false);
 
 // ---------- keyboard ----------
 window.addEventListener('keydown', (e) => {

@@ -118,10 +118,15 @@ const UNIT_BASE: Record<Settlement['kind'], number> = { capital: 4.8, town: 4.3,
  * the zoom (∝ zoom^0.68, so a capital is about 88 px wide at 6×) and shrink
  * only gently below the fit zoom.
  */
-export function settlementUnit(kind: Settlement['kind'], zoomRatio: number, ui: number): number {
+export function settlementUnit(kind: Settlement['kind'], zoomRatio: number, ui: number, fitCellPx = FULL_FIT_CELL_PX): number {
   const z = Math.min(14, Math.max(0.2, zoomRatio));
-  return UNIT_BASE[kind] * (z >= 1 ? Math.pow(z, 0.68) : Math.pow(z, 0.3)) * ui;
+  // On a small screen the whole map is small: pictures shrink with it (down to about half).
+  const small = Math.min(1, Math.max(0.45, fitCellPx / FULL_FIT_CELL_PX));
+  return UNIT_BASE[kind] * small * (z >= 1 ? Math.pow(z, 0.68) : Math.pow(z, 0.3)) * ui;
 }
+
+/** CSS pixels per cell of a fitted map on a desktop screen; smaller fits get smaller pictures. */
+export const FULL_FIT_CELL_PX = 1.7;
 
 /** A stable, well-mixed choice among `n` designs for settlement `id` (so neighbours rarely match). */
 export function pickVariant(seed: string, id: number, n: number): number {
@@ -226,7 +231,7 @@ export function drawSettlements(
       const kind: GlyphKind = s.kind === 'capital' ? 'castle' : s.kind === 'town' ? 'walled' : 'village';
       const ids = GLYPH_IDS[kind];
       const g = GLYPHS[ids[pickVariant(seed, s.id, ids.length)]];
-      const unit = settlementUnit(s.kind, view.zoomRatio, u);
+      const unit = settlementUnit(s.kind, view.zoomRatio, u, view.scale / u / Math.max(1e-6, view.zoomRatio));
       const x0 = sx - g.ax * unit;
       const y0 = sy - g.ay * unit;
       const w = g.w * unit;

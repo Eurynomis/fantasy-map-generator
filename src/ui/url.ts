@@ -55,9 +55,9 @@ export function readHash(hash: string): { params: MapParams | null; style: strin
 /** Phone-sized screens (the panel would cover the map). */
 export const NARROW = 640;
 
-/** Is the control panel open at start? A choice the visitor made before wins; otherwise closed on phones. */
-export function initialPanelOpen(stored: string | null, viewportWidth: number): boolean {
+/** Is the control panel open at start? A choice the visitor made before wins; otherwise closed on phones (either way up). */
+export function initialPanelOpen(stored: string | null, viewportWidth: number, viewportHeight = Infinity): boolean {
   if (stored === '1') return true;
   if (stored === '0') return false;
-  return viewportWidth > NARROW;
+  return Math.min(viewportWidth, viewportHeight) > NARROW;
 }

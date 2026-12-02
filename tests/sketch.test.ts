@@ -325,3 +325,52 @@ describe('sketch speed', () => {
     expect(performance.now() - t0).toBeLessThan(4500);
   }, 20000);
 });
+
+describe('tidying up after a sketch', () => {
+  it('crowns the biggest town of a realm whose capital drowned, as Delete does', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = generateWorld(params);
+    const cap = world.political.settlements.find((q) => q.kind === 'capital' && world.political.settlements.some((o) => o.kingdom === q.kingdom && o.kind === 'town' && Math.hypot(o.x - q.x, o.y - q.y) > 25))!;
+    const k = world.political.kingdoms.find((kk) => kk.capital === cap.id)!;
+    const next = sketchWorld(world, sketch(circle(cap.x, cap.y, 10), { mode: 'cut' }));
+    expect(next.political.settlements.some((q) => q.id === cap.id)).toBe(false);
+    const k2 = next.political.kingdoms.find((kk) => kk.name === k.name)!;
+    expect(k2).toBeDefined();
+    const heir = next.political.settlements.find((q) => q.id === k2.capital)!;
+    expect(heir).toBeDefined();
+    expect(heir.kind).toBe('capital');
+    // The biggest town the realm had left.
+    const towns = world.political.settlements.filter((o) => o.kingdom === cap.kingdom && o.kind === 'town' && next.political.settlements.some((q) => q.id === o.id));
+    expect(heir.id).toBe(towns.sort((a, b) => b.population - a.population)[0].id);
+    for (const kk of next.political.kingdoms) expect(kk.capital).toBeGreaterThanOrEqual(0);
+  });
+
+  it('dissolves a realm left with no towns at all', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    // A small island realm, then the whole island cut away.
+    const one = sketchWorld(blankWorld(params), sketch(circle(144, 96, 45)));
+    expect(one.political.kingdoms.length).toBeGreaterThan(0);
+    const gone = sketchWorld(one, sketch(circle(144, 96, 75), { mode: 'cut', roughness: 0 }));
+    expect(gone.political.settlements.length).toBe(0);
+    expect(gone.political.kingdoms.length).toBe(0);
+  });
+
+  it('reports a sketch that changed nothing (cut over open sea), so no undo step is made', async () => {
+    const { sketchChanged, sketchWorld } = await import('../src/gen/sketch');
+    const world = blankWorld(params);
+    expect(sketchChanged(world, sketchWorld(world, sketch(circle(144, 96, 40), { mode: 'cut' })))).toBe(false);
+    expect(sketchChanged(world, sketchWorld(world, sketch(circle(144, 96, 40))))).toBe(true);
+  });
+
+  it('gives a small island room for one village, and a speck none', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const isle = sketchWorld(blankWorld(params), sketch(circle(144, 96, 8), { roughness: 0.2 }));
+    let land = 0;
+    for (let c = 0; c < isle.heights.length; c++) if (isle.hydro.water[c] === 0) land++;
+    expect(land).toBeLessThan(300);
+    expect(isle.political.settlements.length).toBeGreaterThanOrEqual(1);
+    expect(isle.political.settlements.every((q) => q.kind === 'village')).toBe(true);
+    const speck = sketchWorld(blankWorld(params), sketch(circle(144, 96, 2.2), { roughness: 0 }));
+    expect(speck.political.settlements.length).toBe(0);
+  });
+});

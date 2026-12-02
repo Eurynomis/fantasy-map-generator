@@ -1,7 +1,9 @@
 import { createRng } from '../core/random';
 import { fbm, makeNoise, ridged } from './noise';
 import { LAND, OCEAN } from './hydrology';
-import { computeTerritory, generatePolitical, type Kingdom, type Settlement } from './political';
+import { createRng as rngFor } from '../core/random';
+import { deleteSettlement, suggestName } from '../edit/political-edit';
+import { computeTerritory, generatePolitical, settlementSuitability, type Kingdom, type Settlement } from './political';
 import { rederiveWorld, type World } from './world';
 
 /**
@@ -232,7 +234,8 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
       const old = heights[c];
 
       if (sketch.mode === 'cut') {
-        if (d > 0) heights[c] = Math.min(old, -(0.04 + 0.4 * smooth(0, 10, d)));
+        // Only land is cut: open sea inside the outline is left as it is.
+        if (d > 0 && old >= 0) heights[c] = -(0.04 + 0.4 * smooth(0, 10, d));
         continue;
       }
 
@@ -268,6 +271,8 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
 
 /** Fewer new land cells than this (a sliver along an old coast, an islet) get no towns of their own. */
 const MIN_NEW_LAND = 300;
+/** New land of at least this many cells (but under MIN_NEW_LAND) gets one village. */
+const MIN_VILLAGE_LAND = 30;
 /** New towns keep at least this far (cells) from existing ones. */
 const TOWN_GAP = 5;
 
@@ -291,10 +296,23 @@ export function sketchWorld(world: World, sketch: Sketch): World {
     heights,
     political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory },
   });
+  // Towns whose land became sea go the way Delete takes them: a drowned capital's
+  // biggest remaining town is crowned, and a realm with no towns left is dissolved.
+  const survivors = new Set(next.political.settlements.map((s) => s.id));
+  const drowned = keep.settlements.filter((s) => !survivors.has(s.id));
+  // Drowned towns are already gone (and can't inherit); each drowned capital is put back
+  // on its own and deleted, so its heir is chosen among the towns still on land.
+  if (drowned.some((d) => d.kind === 'capital')) {
+    // Re-derived borders had no seat for those realms; their towns still belong to them.
+    const before = new Map(keep.settlements.map((t) => [t.id, t.kingdom]));
+    for (const t of next.political.settlements) t.kingdom = before.get(t.id) ?? t.kingdom;
+  }
+  for (const cap of drowned.filter((d) => d.kind === 'capital')) {
+    next.political.settlements = [...next.political.settlements, { ...cap }];
+    deleteSettlement(next, cap.id);
+  }
   const settlements: Settlement[] = next.political.settlements;
   const kingdoms: Kingdom[] = next.political.kingdoms;
-  const alive = new Set(settlements.map((s) => s.id));
-  for (const k of kingdoms) if (k.capital >= 0 && !alive.has(k.capital)) k.capital = -1;
 
   // New land: dry now, sea or lake before.
   const fresh = new Uint8Array(W * H);
@@ -304,6 +322,34 @@ export function sketchWorld(world: World, sketch: Sketch): World {
       fresh[c] = 1;
       freshN++;
     }
+  if (freshN >= MIN_VILLAGE_LAND && freshN < MIN_NEW_LAND) {
+    // A small island or a strip of new coast: room for one village, on its best spot.
+    const score = settlementSuitability(next, rngFor(`${world.params.seed}#sketch-village`));
+    let best = -1;
+    let bestScore = -Infinity;
+    for (let c = 0; c < fresh.length; c++) {
+      if (!fresh[c]) continue;
+      const x = c % W;
+      const y = (c - x) / W;
+      if (settlements.some((t) => Math.hypot(t.x - x, t.y - y) < TOWN_GAP * 2)) continue;
+      // Away from the water's edge on all sides, then the most suitable.
+      let dry = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (next.hydro.water[c + dy * W + dx] === LAND) dry++;
+      const sc = (Number.isFinite(score[c]) ? score[c] : -5) + dry;
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = c;
+      }
+    }
+    if (best >= 0) {
+      const x = best % W;
+      const y = (best - x) / W;
+      let port = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (next.hydro.water[(y + dy) * W + x + dx] === OCEAN) port = true;
+      const id = settlements.reduce((m, t) => Math.max(m, t.id), -1) + 1;
+      settlements.push({ id, name: suggestName(next, best), kind: 'village', x, y, kingdom: next.political.territory[best], port, population: 300 });
+    }
+  }
   if (freshN >= MIN_NEW_LAND) {
     // Settle the new land on its own: the normal placement rules on a copy of the world
     // where only the new land is dry, with realms in proportion to its share of all land.
@@ -358,4 +404,14 @@ export function sketchWorld(world: World, sketch: Sketch): World {
     for (const s of settlements) s.kingdom = next.political.territory[s.y * W + s.x];
   }
   return next;
+}
+
+/** Did a sketch change the map at all (land, sea or towns)? A sketch that didn't is not worth an undo step. */
+export function sketchChanged(before: World, after: World): boolean {
+  if (before === after) return false;
+  const a = before.heights;
+  const b = after.heights;
+  if (a.length !== b.length) return true;
+  for (let c = 0; c < a.length; c++) if (a[c] !== b[c]) return true;
+  return before.political.settlements.length !== after.political.settlements.length;
 }

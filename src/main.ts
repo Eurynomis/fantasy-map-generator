@@ -14,7 +14,7 @@ import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
-import type { Sketch } from './gen/sketch';
+import { sketchChanged, type Sketch } from './gen/sketch';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
@@ -146,6 +146,11 @@ const tools = new Tools(
     commitSketch: (sketch) =>
       busy(sketch.mode === 'add' ? 'Shaping the land…' : 'Letting the sea in…', async () => {
         const world = await worldJob({ op: 'sketch', world: doc.world, sketch });
+        // Nothing to undo if nothing changed (a cut over open sea, an outline over land that is already there).
+        if (!sketchChanged(doc.world, world)) {
+          toast(sketch.mode === 'add' ? 'That outline is already land — nothing changed.' : 'There is no land to cut there — nothing changed.');
+          return;
+        }
         doc.replace(world, sketch.mode === 'add' ? 'Sketch land' : 'Cut sea', { edited: true });
       }),
     isBusy: () => busyDepth > 0,

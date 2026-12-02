@@ -238,3 +238,64 @@ describe('sketching on a map', () => {
     expect(world.heights.filter((h) => h >= 0).length).toBe(0);
   });
 });
+
+describe('towns and realms after a sketch', () => {
+  it('keeps every town that still stands on land, names and all', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = generateWorld(params);
+    const next = sketchWorld(world, sketch(circle(40, 40, 30)));
+    const W0 = world.params.width;
+    for (const s of world.political.settlements) {
+      if (next.hydro.water[s.y * W0 + s.x] !== 0) continue;
+      const t = next.political.settlements.find((q) => q.id === s.id);
+      expect(t, s.name).toBeDefined();
+      expect(t!.name).toBe(s.name);
+      expect([t!.x, t!.y, t!.kind]).toEqual([s.x, s.y, s.kind]);
+    }
+    expect(next.political.kingdoms.slice(0, world.political.kingdoms.length).map((k) => k.name)).toEqual(world.political.kingdoms.map((k) => k.name));
+  });
+
+  it('settles new land: a realm with towns on an island drawn on an empty sea', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const next = sketchWorld(blankWorld(params), sketch(circle(144, 96, 60)));
+    const s = next.political.settlements;
+    expect(s.filter((q) => q.kind === 'capital').length).toBeGreaterThanOrEqual(1);
+    expect(s.length).toBeGreaterThanOrEqual(3);
+    for (const q of s) expect(next.hydro.water[q.y * W + q.x]).toBe(0);
+    expect(new Set(s.map((q) => q.id)).size).toBe(s.length);
+    expect(s.every((q) => q.name.length > 1)).toBe(true);
+  });
+
+  it('adds towns on new land next to old land without crowding the old ones', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = generateWorld(params);
+    const ids = new Set(world.political.settlements.map((q) => q.id));
+    let checked = 0;
+    // New land drawn against the coast right beside several port towns.
+    for (const port of world.political.settlements.filter((q) => q.port).slice(0, 6)) {
+      let dir: P = [0, 0];
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const x = Math.round(port.x + Math.cos(a) * 3);
+        const y = Math.round(port.y + Math.sin(a) * 3);
+        if (world.hydro.water[y * W + x] === 1) dir = [Math.cos(a), Math.sin(a)];
+      }
+      const next = sketchWorld(world, sketch(circle(port.x + dir[0] * 17, port.y + dir[1] * 17, 20), { roughness: 0.2 }));
+      const added = next.political.settlements.filter((q) => !ids.has(q.id));
+      checked += added.length;
+      for (const a of added) for (const o of world.political.settlements) expect(Math.hypot(a.x - o.x, a.y - o.y), `${a.name} by ${o.name}`).toBeGreaterThanOrEqual(4);
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
+  it('removes towns drowned by a cut, and no realm keeps a drowned capital', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const world = generateWorld(params);
+    const cap = world.political.settlements.find((q) => q.kind === 'capital')!;
+    const next = sketchWorld(world, sketch(circle(cap.x, cap.y, 14), { mode: 'cut' }));
+    expect(next.political.settlements.some((q) => q.id === cap.id)).toBe(false);
+    for (const q of next.political.settlements) expect(next.hydro.water[q.y * W + q.x]).toBe(0);
+    const live = new Set(next.political.settlements.map((q) => q.id));
+    for (const k of next.political.kingdoms) expect(k.capital === -1 || live.has(k.capital), k.name).toBe(true);
+  });
+});

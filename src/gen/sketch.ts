@@ -1,5 +1,7 @@
 import { createRng } from '../core/random';
 import { fbm, makeNoise, ridged } from './noise';
+import { LAND, OCEAN } from './hydrology';
+import { computeTerritory, generatePolitical, type Kingdom, type Settlement } from './political';
 import { rederiveWorld, type World } from './world';
 
 /**
@@ -181,14 +183,93 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
   return rect;
 }
 
+/** Fewer new land cells than this (a sliver along an old coast, an islet) get no towns of their own. */
+const MIN_NEW_LAND = 300;
+/** New towns keep at least this far (cells) from existing ones. */
+const TOWN_GAP = 5;
+
 /**
  * A new world: `world` with the sketch applied and everything re-derived
- * (climate, rivers, lakes, biomes, realm borders). Towns whose land became
- * sea are dropped. `world` itself is not changed.
+ * (climate, rivers, lakes, biomes, realm borders). Existing towns and realms
+ * stay as they are; towns whose land became sea are dropped (a realm whose
+ * capital drowned keeps going without one). New land is settled by the normal
+ * placement rules: a fresh political layer is generated for the new world and
+ * only its towns on the new land are kept, with their realms when the new land
+ * is big enough to hold one. `world` itself is not changed.
  */
 export function sketchWorld(world: World, sketch: Sketch): World {
   const { width: W, height: H } = world.params;
   const heights = world.heights.slice();
   if (!applySketch(heights, W, H, sketch, world.params.seed)) return world;
-  return rederiveWorld({ ...world, heights, political: { ...world.political, settlements: world.political.settlements.map((s) => ({ ...s })) } });
+  const wasLand = Uint8Array.from(world.hydro.water, (v) => (v === LAND ? 1 : 0));
+  const keep = world.political;
+  const next = rederiveWorld({
+    ...world,
+    heights,
+    political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory },
+  });
+  const settlements: Settlement[] = next.political.settlements;
+  const kingdoms: Kingdom[] = next.political.kingdoms;
+  const alive = new Set(settlements.map((s) => s.id));
+  for (const k of kingdoms) if (k.capital >= 0 && !alive.has(k.capital)) k.capital = -1;
+
+  // New land: dry now, sea or lake before.
+  const fresh = new Uint8Array(W * H);
+  let freshN = 0;
+  for (let c = 0; c < fresh.length; c++)
+    if (next.hydro.water[c] === LAND && !wasLand[c]) {
+      fresh[c] = 1;
+      freshN++;
+    }
+  if (freshN >= MIN_NEW_LAND) {
+    // Settle the new land on its own: the normal placement rules on a copy of the world
+    // where only the new land is dry, with realms in proportion to its share of all land.
+    let landN = 0;
+    let touches = false;
+    const water = new Uint8Array(next.hydro.water);
+    for (let c = 0; c < water.length; c++) {
+      if (next.hydro.water[c] !== LAND) continue;
+      landN++;
+      if (!fresh[c]) water[c] = OCEAN;
+      else if (!touches) {
+        const x = c % W;
+        for (const n of [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, c - W, c + W]) if (n >= 0 && n < fresh.length && !fresh[n] && next.hydro.water[n] === LAND) touches = true;
+      }
+    }
+    const share = Math.round(next.params.kingdoms * (freshN / Math.max(1, landN)));
+    // A piece joined to existing land joins its realms unless it is big; a separate island gets one.
+    const realms = share > 0 ? share : touches ? 0 : 1;
+    const key = `${world.params.seed}#sketch/${sketch.mode}/${sketch.points.length}/${Math.round(sketch.points[0]?.[0] ?? 0)},${Math.round(sketch.points[0]?.[1] ?? 0)}`;
+    const proposal = generatePolitical({
+      ...next,
+      hydro: { ...next.hydro, water },
+      params: { ...next.params, seed: key, kingdoms: Math.max(1, realms) },
+    });
+    let nextId = settlements.reduce((m, s) => Math.max(m, s.id), -1) + 1;
+    const used = settlements.map((s) => [s.x, s.y] as const);
+    const colourUse = new Array(10).fill(0);
+    for (const k of kingdoms) colourUse[k.color % 10]++;
+    // Capitals first, so a new realm keeps its seat.
+    const ordered = [...proposal.settlements].sort((a, b) => (a.kind === 'capital' ? 0 : 1) - (b.kind === 'capital' ? 0 : 1));
+    for (const s of ordered) {
+      if (used.some(([x, y]) => Math.hypot(x - s.x, y - s.y) < TOWN_GAP)) continue;
+      const id = nextId++;
+      let kind = s.kind;
+      const k = kind === 'capital' && realms > 0 ? proposal.kingdoms.find((q) => q.capital === s.id) : undefined;
+      if (k) {
+        let colour = 0;
+        for (let i = 1; i < 10; i++) if (colourUse[i] < colourUse[colour]) colour = i;
+        colourUse[colour]++;
+        kingdoms.push({ ...k, id: kingdoms.length, capital: id, color: colour });
+      } else if (kind === 'capital') kind = 'town';
+      // Ports are judged against the real coast (the copy had sea where old land is).
+      let port = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) if (next.hydro.water[(s.y + dy) * W + s.x + dx] === OCEAN) port = true;
+      settlements.push({ ...s, id, kind, port });
+      used.push([s.x, s.y]);
+    }
+    next.political.territory = computeTerritory(next, kingdoms, settlements);
+    for (const s of settlements) s.kingdom = next.political.territory[s.y * W + s.x];
+  }
+  return next;
 }

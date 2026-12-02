@@ -5,7 +5,7 @@ import type { World } from '../gen/world';
 import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
-import { drawKingdomLabels, drawSettlements, type Box, type PlacedSettlement, type ScreenView } from './labels';
+import { drawKingdomLabels, drawSettlements, pictureBoxes, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
@@ -1183,7 +1183,8 @@ export class Renderer {
       }
     }
     if (this.previewing) return [];
-    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view) : [];
+    const pictures = L.settlements ? pictureBoxes(world, view) : [];
+    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, pictures) : [];
     avoid.push(...realmBoxes);
     this.overlayNameBoxes = [...realmBoxes];
     this.overlayFeatures = [];

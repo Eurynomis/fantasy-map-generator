@@ -141,3 +141,29 @@ describe.each([
     expect(luma(border)).toBeLessThan(luma(road) - 0.1);
   });
 });
+
+/** WCAG contrast of an rgba() text colour laid over an opaque halo colour. */
+const contrast = (fg: string, bg: string) => {
+  const m = fg.match(/rgba?\(([^)]+)\)/);
+  const [r, g, b, a = 1] = m ? m[1].split(',').map(Number) : [...hexToRgb(fg), 1];
+  const [br, bgc, bb] = rgb(bg);
+  const mixc = [r * a + br * (1 - a), g * a + bgc * (1 - a), b * a + bb * (1 - a)];
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const L = (c: number[]) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+  const [hi, lo] = [L(mixc), L([br, bgc, bb])].sort((p, q) => q - p);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+describe('realm names', () => {
+  it('stand out clearly on their halo in both styles', () => {
+    for (const st of [VINTAGE, VIVID]) {
+      const alpha = Number(st.labels.kingdomColor.match(/rgba\([^)]*,\s*([\d.]+)\)/)?.[1] ?? 1);
+      expect(alpha, st.id).toBeGreaterThanOrEqual(0.88);
+      expect(contrast(st.labels.kingdomColor, st.labels.kingdomHalo), st.id).toBeGreaterThanOrEqual(7);
+      expect(rgb(st.labels.kingdomHalo).length).toBe(3);
+    }
+  });
+});

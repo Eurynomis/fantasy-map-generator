@@ -48,7 +48,14 @@ const KIND_ORDER: Record<Settlement['kind'], number> = { capital: 0, town: 1, vi
  * Kingdom names: large, letter-spaced capitals centred in each realm, sized
  * to the room available. These scale with the map (they are part of it).
  */
-export function drawKingdomLabels(ctx: CanvasRenderingContext2D, world: World, shapes: KingdomShape[], style: MapStyle, view: ScreenView): Box[] {
+export function drawKingdomLabels(
+  ctx: CanvasRenderingContext2D,
+  world: World,
+  shapes: KingdomShape[],
+  style: MapStyle,
+  view: ScreenView,
+  pictures: Box[] = [],
+): Box[] {
   const boxes: Box[] = [];
   ctx.save();
   ctx.textAlign = 'center';
@@ -74,14 +81,25 @@ export function drawKingdomLabels(ctx: CanvasRenderingContext2D, world: World, s
     const mapRight = (world.params.width - 0.5) * view.scale + view.ox;
     let sx = sh.labelX * view.scale + view.ox;
     if (width < mapRight - mapLeft) sx = Math.min(Math.max(sx, mapLeft + width / 2 + 4 * view.ui), mapRight - width / 2 - 4 * view.ui);
-    const sy = sh.labelY * view.scale + view.oy;
-    if (sx + width / 2 < 0 || sx - width / 2 > view.width || sy + px < 0 || sy - px > view.height) continue;
-    const box = { x0: sx - width / 2, y0: sy - px * 0.6, x1: sx + width / 2, y1: sy + px * 0.6 };
-    if (boxes.some((b) => overlaps(b, box))) continue;
+    const sy0 = sh.labelY * view.scale + view.oy;
+    if (sx + width / 2 < 0 || sx - width / 2 > view.width || sy0 + px < 0 || sy0 - px > view.height) continue;
+    // Clear of other realm names and of every castle and town picture: try the
+    // realm's heart first, then a little above or below it.
+    let box: Box | null = null;
+    let sy = sy0;
+    for (const dy of [0, -1.3, 1.3, -2.6, 2.6, -3.9, 3.9]) {
+      const y = sy0 + dy * px;
+      const b = { x0: sx - width / 2, y0: y - px * 0.6, x1: sx + width / 2, y1: y + px * 0.6 };
+      if (boxes.some((o) => overlaps(o, b)) || pictures.some((o) => overlaps(o, b))) continue;
+      box = b;
+      sy = y;
+      break;
+    }
+    if (!box) continue;
     ctx.font = `600 ${px}px ${style.labels.kingdomFont}`;
     ctx.fillStyle = style.labels.kingdomColor;
-    ctx.strokeStyle = style.labels.halo;
-    ctx.lineWidth = Math.max(1.5, px * 0.12);
+    ctx.strokeStyle = style.labels.kingdomHalo;
+    ctx.lineWidth = Math.max(2 * view.ui, px * 0.16);
     ctx.lineJoin = 'round';
     drawSpaced(ctx, text, sx, sy, spacing * px, true);
     boxes.push(box);
@@ -125,6 +143,29 @@ const GLYPH_W: Record<Settlement['kind'], number> = {
  */
 export function settlementUnit(kind: Settlement['kind'], pxPerCell: number): number {
   return (PLACE_CELLS[kind] / GLYPH_W[kind]) * pxPerCell;
+}
+
+/**
+ * Screen boxes of the castle and town pictures in view (villages give way to
+ * names, so they are not included). Realm names keep clear of these.
+ */
+export function pictureBoxes(world: World, view: ScreenView): Box[] {
+  const out: Box[] = [];
+  if (view.zoomRatio < 0.75) return out;
+  for (const s of world.political.settlements) {
+    if (s.kind === 'village') continue;
+    const g = GLYPHS[GLYPH_IDS[s.kind === 'capital' ? 'castle' : 'walled'][0]];
+    const unit = settlementUnit(s.kind, view.scale);
+    const sx = s.x * view.scale + view.ox;
+    const sy = s.y * view.scale + view.oy;
+    const x0 = sx - g.ax * unit;
+    const y0 = sy - g.ay * unit;
+    const w = g.w * unit;
+    const h = g.h * unit;
+    if (x0 > view.width || y0 > view.height || x0 + w < 0 || y0 + h < 0) continue;
+    out.push({ x0: x0 + w * 0.04, y0: y0 + h * 0.04, x1: x0 + w * 0.96, y1: y0 + h * 0.97 });
+  }
+  return out;
 }
 
 /** A stable, well-mixed choice among `n` designs for settlement `id` (so neighbours rarely match). */
@@ -185,8 +226,20 @@ export function portSide(world: World, s: { x: number; y: number }): number | nu
   return null;
 }
 
-/** Label font size per kind, in px at ui = 1. */
+/** Label font size per kind, in px at ui = 1, at the zoom villages appear. */
 export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, town: 12.5, village: 11.5 };
+
+/**
+ * Font size (CSS px) of a settlement name: grows gently once zoomed in past
+ * the point villages appear (up to ×1.35, so village names stay readable up
+ * close), and is smaller on a small screen where the whole map is small
+ * (`fitCellPx` = CSS px per cell when the map is fitted; down to ×0.75).
+ */
+export function labelSize(kind: Settlement['kind'], zoomRatio: number, fitCellPx: number): number {
+  const grow = Math.min(1.35, Math.pow(Math.max(1, zoomRatio / 1.7), 0.24));
+  const small = Math.min(1, Math.max(0.75, 0.6 + (0.4 * fitCellPx) / 1.6));
+  return LABEL_SIZE[kind] * grow * small;
+}
 
 /**
  * Settlement pictures and names in screen space with greedy collision
@@ -304,7 +357,7 @@ export function drawSettlements(
   if (opts.labels) {
     for (const it of items) {
       const s = it.s;
-      const size = LABEL_SIZE[s.kind] * u;
+      const size = labelSize(s.kind, view.zoomRatio, view.scale / u / Math.max(1e-6, view.zoomRatio)) * u;
       const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
       const font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
       ctx.font = font;
@@ -335,7 +388,8 @@ export function drawSettlements(
     ctx.textBaseline = 'middle';
     const ly = (l.box.y0 + l.box.y1) / 2;
     ctx.strokeStyle = style.labels.halo;
-    ctx.lineWidth = 3 * u;
+    // Thin italic village names get a slightly wider halo so they read over busy ground.
+    ctx.lineWidth = (it.s.kind === 'village' ? 3.6 : 3) * u;
     ctx.strokeText(it.s.name, l.box.x0 + 2 * u, ly);
     ctx.fillStyle = style.labels.color;
     ctx.fillText(it.s.name, l.box.x0 + 2 * u, ly);

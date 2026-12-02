@@ -82,6 +82,8 @@ export interface MapStyle {
     color: string;
     halo: string;
     kingdomColor: string;
+    /** Opaque halo behind realm names. */
+    kingdomHalo: string;
     kingdomFont: string;
     /** Names of mountain ranges, woods and deserts. */
     land: string;
@@ -217,7 +219,8 @@ export const VIVID: MapStyle = {
     font: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
     color: '#1d1a16',
     halo: 'rgba(255, 252, 240, 0.85)',
-    kingdomColor: 'rgba(40, 24, 18, 0.72)',
+    kingdomColor: 'rgba(30, 16, 10, 0.92)',
+    kingdomHalo: 'rgb(252, 248, 236)',
     kingdomFont: 'Cinzel, "Palatino Linotype", Palatino, Georgia, serif',
     land: 'rgba(32, 40, 22, 0.86)',
     water: 'rgba(16, 58, 96, 0.82)',
@@ -324,7 +327,8 @@ export const VINTAGE: MapStyle = {
     font: '"IM Fell English", Georgia, "Times New Roman", serif',
     color: '#2b1d12',
     halo: 'rgba(238, 226, 192, 0.85)',
-    kingdomColor: 'rgba(80, 40, 25, 0.78)',
+    kingdomColor: 'rgba(68, 30, 16, 0.9)',
+    kingdomHalo: 'rgb(241, 230, 200)',
     kingdomFont: 'Cinzel, "IM Fell English", Georgia, serif',
     land: 'rgba(66, 38, 20, 0.86)',
     water: 'rgba(48, 62, 66, 0.85)',

@@ -12,8 +12,9 @@ import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
 import { LANDMARK_SCALE } from '../src/render/scale';
 import { buildSymbols } from '../src/render/symbols';
 import { MOUNTAIN_BASE } from '../src/render/glyphs';
-import { drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
+import { drawKingdomLabels, pictureBoxes, drawSettlements, labelSpot, pickVariant, portSide, settlementUnit, type Box } from '../src/render/labels';
 import { VINTAGE } from '../src/render/style';
+import { buildKingdomShapes } from '../src/render/political';
 
 const params: MapParams = {
   seed: 'places-test',
@@ -394,5 +395,31 @@ describe('names and pictures together', () => {
         }
       }
     }
+  });
+});
+
+describe('realm names and town pictures', () => {
+  it('sets realm names clear of every castle and town picture', () => {
+    const fake = () =>
+      new Proxy({} as Record<string, unknown>, {
+        get: (t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 0.6 * (parseFloat(String(t.font).match(/(\d+(\.\d+)?)px/)?.[1] ?? '10')) }) : k in t ? t[k as string] : () => undefined),
+        set: (t, k, v) => ((t[k as string] = v), true),
+      }) as unknown as CanvasRenderingContext2D;
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.Path2D ??= function () {
+      return new Proxy({}, { get: () => () => undefined });
+    };
+    const shapes = buildKingdomShapes(world);
+    const ov = (a: Box, b: Box) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    let n = 0;
+    for (const zoom of [1, 2.5, 6]) {
+      const scale = 2 * zoom;
+      const view = { scale, ox: 0, oy: 0, width: W * scale, height: params.height * scale, ui: 1, zoomRatio: zoom };
+      const pics = pictureBoxes(world, view);
+      const names = drawKingdomLabels(fake(), world, shapes, VINTAGE, view, pics);
+      n += names.length;
+      for (const b of names) for (const p of pics) expect(ov(b, p)).toBe(false);
+    }
+    expect(n).toBeGreaterThan(3);
   });
 });

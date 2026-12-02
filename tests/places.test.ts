@@ -3,7 +3,7 @@ import { MapDoc } from '../src/edit/history';
 import { buildFeatures, featureLabel, renameFeature, WATER_KINDS } from '../src/gen/features';
 import { LAND, OCEAN } from '../src/gen/hydrology';
 import type { MapParams } from '../src/gen/params';
-import { buildRoads } from '../src/gen/roads';
+import { buildRoads, FERRY_MAX } from '../src/gen/roads';
 import { buildLandmarks } from '../src/gen/landmarks';
 import { B } from '../src/gen/biomes';
 import { generateWorld } from '../src/gen/world';
@@ -274,5 +274,64 @@ describe('landmarks', () => {
     for (const m of r.landmarks)
       for (const l of r.lines)
         for (let i = 0; i < l.pts.length; i += 2) expect(Math.hypot(l.pts[i] - m.x, l.pts[i + 1] - m.y)).toBeGreaterThan(0.7);
+  });
+});
+
+describe('bridges and ferries', () => {
+  const isles = generateWorld({ seed: 'places-test', width: 288, height: 192, waterRatio: 0.6, continents: 5, riverDensity: 1.2, kingdoms: 5, settlementDensity: 1 });
+  const r = buildRoads(isles);
+  const IW = 288;
+  const flux = (x: number, y: number) => {
+    let f = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const c = (Math.round(y) + dy) * IW + Math.round(x) + dx;
+        if (isles.hydro.riverId[c] >= 0 && isles.hydro.water[c] === LAND) f = Math.max(f, isles.hydro.flux[c]);
+      }
+    return f;
+  };
+
+  it('builds stone bridges over big rivers and wooden ones over small', () => {
+    const stone = r.bridges.filter((b) => b.stone);
+    const wood = r.bridges.filter((b) => !b.stone);
+    expect(stone.length).toBeGreaterThan(0);
+    expect(wood.length).toBeGreaterThan(0);
+    const minStone = Math.min(...stone.map((b) => flux(b.x, b.y)));
+    const maxWood = Math.max(...wood.map((b) => flux(b.x, b.y)));
+    expect(minStone).toBeGreaterThan(maxWood);
+  });
+
+  it('runs ferries across narrow straits between islands with towns', () => {
+    expect(r.ferries.length).toBeGreaterThan(0);
+    const roadPts = r.lines.flatMap((l) => Array.from({ length: l.pts.length / 2 }, (_, i) => [l.pts[i * 2], l.pts[i * 2 + 1]]));
+    const land = (x: number, y: number) => isles.hydro.water[Math.round(y) * IW + Math.round(x)] === LAND;
+    for (const f of r.ferries) {
+      expect(Math.hypot(f.x1 - f.x0, f.y1 - f.y0)).toBeLessThanOrEqual(FERRY_MAX + 1);
+      expect(land(f.x0, f.y0)).toBe(true);
+      expect(land(f.x1, f.y1)).toBe(true);
+      for (let t = 0.25; t <= 0.75; t += 0.05) expect(land(f.x0 + (f.x1 - f.x0) * t, f.y0 + (f.y1 - f.y0) * t)).toBe(false);
+      for (const [x, y] of [[f.x0, f.y0], [f.x1, f.y1]]) expect(roadPts.some(([px, py]) => Math.hypot(px - x, py - y) < 1.5)).toBe(true);
+    }
+  });
+
+  it('never lands a ferry on an island without a town', () => {
+    const big = generateWorld({ ...isles.params, kingdoms: 1, settlementDensity: 0.2 });
+    const rr = buildRoads(big);
+    const hubs = big.political.settlements.filter((s) => s.kind !== 'village');
+    // Every landing is on the same landmass as some capital or town (flood fill over land).
+    for (const f of rr.ferries)
+      for (const [x, y] of [[f.x0, f.y0], [f.x1, f.y1]]) {
+        const seen = new Uint8Array(IW * 192);
+        const stack = [y * IW + x];
+        let found = false;
+        while (stack.length && !found) {
+          const c = stack.pop()!;
+          if (seen[c]) continue;
+          seen[c] = 1;
+          if (hubs.some((h) => Math.round(h.y) * IW + Math.round(h.x) === c)) found = true;
+          for (const n of [c - 1, c + 1, c - IW, c + IW]) if (n >= 0 && n < seen.length && !seen[n] && big.hydro.water[n] === LAND) stack.push(n);
+        }
+        expect(found).toBe(true);
+      }
   });
 });

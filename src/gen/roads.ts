@@ -38,11 +38,22 @@ export interface Bridge {
   /** Direction of the road across the river, radians. */
   angle: number;
   major: boolean;
+  /** Stone arches over a big river, planks over a small one. */
+  stone: boolean;
+}
+
+/** A ferry across a narrow strait: landing to landing, in cells. */
+export interface Ferry {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
 }
 
 export interface Roads {
   lines: RoadLine[];
   bridges: Bridge[];
+  ferries: Ferry[];
   /** Windmills, churches, towers and ruins: they follow the settlements, so they are placed here too. */
   landmarks: Landmark[];
 }
@@ -52,6 +63,12 @@ const MINOR = 1;
 
 /** Extra cost for setting foot on a river cell (a bridge, or wading along it). */
 const BRIDGE_COST = 7;
+
+/** Widest strait (cells of open water) a ferry crosses. */
+export const FERRY_MAX = 8;
+
+/** A river carrying this many times the river threshold gets a stone bridge. */
+const STONE_FLUX = 4;
 
 export function terrainCost(world: World): Float32Array {
   const { heights, hydro, biome } = world;
@@ -84,7 +101,7 @@ export function buildRoads(world: World): Roads {
     const c = cellOf(s, W, H);
     return hydro.water[c] === LAND;
   });
-  if (settlements.length < 2) return { lines: [], bridges: [], landmarks: buildLandmarks(world) };
+  if (settlements.length < 2) return { lines: [], bridges: [], ferries: [], landmarks: buildLandmarks(world) };
 
   const cost = terrainCost(world);
   const river = new Uint8Array(N);
@@ -171,6 +188,20 @@ export function buildRoads(world: World): Roads {
     return null;
   };
 
+  /** Biggest river flux in the 3×3 cells around (x, y). */
+  const riverFlux = (x: number, y: number) => {
+    let f = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const c = ny * W + nx;
+        if (river[c]) f = Math.max(f, hydro.flux[c]);
+      }
+    return f;
+  };
+
   // Edges of the path network, keyed by cell pair, with the road class.
   const edges = new Map<number, number>();
   const bridges: Bridge[] = [];
@@ -194,7 +225,7 @@ export function buildRoads(world: World): Roads {
         const angle = Math.atan2(cy - py, cx - px);
         const near = bridges.find((b) => Math.abs(b.x - bx) < 1.6 && Math.abs(b.y - by) < 1.6);
         if (near) near.major ||= cls === MAJOR;
-        else bridges.push({ x: bx, y: by, angle, major: cls === MAJOR });
+        else bridges.push({ x: bx, y: by, angle, major: cls === MAJOR, stone: riverFlux(Math.round(bx), Math.round(by)) >= STONE_FLUX * hydro.riverThreshold });
       }
     }
   };
@@ -257,6 +288,97 @@ export function buildRoads(world: World): Roads {
     if (path) lay(path, MAJOR);
   }
 
+  // ---- ferries: link landmasses that have towns across the narrowest straits
+  const ferries: Ferry[] = [];
+  {
+    const masses = [...byMass.keys()];
+    type Strait = { a: number; b: number; ma: number; mb: number; len: number };
+    const best = new Map<string, Strait>();
+    const dist = new Float32Array(N);
+    const src = new Int32Array(N);
+    const seenAt = new Uint32Array(N);
+    let tag = 0;
+    for (const m of masses) {
+      // Breadth-first over the water from this landmass's shore, up to FERRY_MAX cells out.
+      tag++;
+      let front: number[] = [];
+      for (let c = 0; c < N; c++) {
+        if (landmass[c] !== m) continue;
+        const x = c % W;
+        const y = (c - x) / W;
+        for (let k = 0; k < 4; k++) {
+          const nx = x + DX8[k];
+          const ny = y + DY8[k];
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const d = ny * W + nx;
+          if (hydro.water[d] !== LAND && seenAt[d] !== tag) {
+            seenAt[d] = tag;
+            dist[d] = 1;
+            src[d] = c;
+            front.push(d);
+          }
+        }
+      }
+      for (let step = 1; step <= FERRY_MAX && front.length; step++) {
+        const next: number[] = [];
+        for (const c of front) {
+          const x = c % W;
+          const y = (c - x) / W;
+          for (let k = 0; k < 4; k++) {
+            const nx = x + DX8[k];
+            const ny = y + DY8[k];
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const d = ny * W + nx;
+            const md = landmass[d];
+            if (md >= 0 && md !== m && byMass.has(md)) {
+              const a = src[c];
+              const len = Math.hypot((a % W) - nx, Math.floor(a / W) - ny);
+              const key = m < md ? `${m}/${md}` : `${md}/${m}`;
+              if (len <= FERRY_MAX + 1 && (!best.has(key) || best.get(key)!.len > len)) best.set(key, { a, b: d, ma: m, mb: md, len });
+            } else if (hydro.water[d] !== LAND && seenAt[d] !== tag) {
+              seenAt[d] = tag;
+              dist[d] = step + 1;
+              src[d] = src[c];
+              next.push(d);
+            }
+          }
+        }
+        front = next;
+      }
+    }
+    // Shortest straits first, joining landmasses into one network (no redundant crossings).
+    const parent = new Map<number, number>(masses.map((m) => [m, m]));
+    const root = (m: number): number => (parent.get(m) === m ? m : root(parent.get(m)!));
+    const straight = (a: number, b: number) => {
+      // The crossing must be open water all the way (no headland in between).
+      const ax = a % W;
+      const ay = Math.floor(a / W);
+      const bx = b % W;
+      const by = Math.floor(b / W);
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) * 2);
+      for (let i = 2; i < n - 1; i++) {
+        const t = i / n;
+        const c = Math.round(ay + (by - ay) * t) * W + Math.round(ax + (bx - ax) * t);
+        if (hydro.water[c] === LAND) return false;
+      }
+      return true;
+    };
+    for (const st of [...best.values()].sort((p, q) => p.len - q.len)) {
+      const ra = root(st.ma);
+      const rb = root(st.mb);
+      if (ra === rb || !straight(st.a, st.b)) continue;
+      parent.set(ra, rb);
+      // A road from each landing to the nearest road or town on its side.
+      for (const end of [st.a, st.b]) {
+        town[end] = 1;
+        if (road[end]) continue;
+        const path = search(end, (c) => road[c] > 0 || (town[c] === 1 && c !== end), () => 0, 400);
+        if (path) lay(path, MAJOR);
+      }
+      ferries.push({ x0: st.a % W, y0: Math.floor(st.a / W), x1: st.b % W, y1: Math.floor(st.b / W) });
+    }
+  }
+
   // ---- minor roads: every village to the nearest road or settlement
   const villages = settlements.filter((s) => s.kind === 'village').sort((a, b) => b.population - a.population);
   for (const v of villages) {
@@ -267,7 +389,7 @@ export function buildRoads(world: World): Roads {
     if (path) lay(path, MINOR);
   }
 
-  return { lines: traceLines(edges, N, W), bridges, landmarks: buildLandmarks(world, road) };
+  return { lines: traceLines(edges, N, W), bridges, ferries, landmarks: buildLandmarks(world, road) };
 }
 
 function cellOf(s: { x: number; y: number }, W: number, H: number): number {

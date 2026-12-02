@@ -799,25 +799,99 @@ export class Renderer {
     ctx.setLineDash([major * rs.dash[0], major * rs.dash[1]]);
     ctx.stroke(r.major);
     ctx.setLineDash([]);
-    // Bridges: a short deck with two rails, across the river, along the road.
+    // Ferries: a dotted crossing over the strait with a little boat half way.
+    if (r.data.ferries.length) {
+      const w = major * 0.85;
+      ctx.strokeStyle = rs.color;
+      ctx.lineWidth = w;
+      ctx.setLineDash([0.001, w * 2.4]);
+      ctx.beginPath();
+      for (const f of r.data.ferries) {
+        ctx.moveTo(f.x0, f.y0);
+        ctx.lineTo(f.x1, f.y1);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const sea = this.style.symbols?.sea;
+      const ink = this.style.symbols?.town.ink ?? rs.color;
+      const k = Math.max(0.9, 7 * grow * px);
+      for (const f of r.data.ferries) {
+        ctx.save();
+        ctx.translate((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2);
+        const boat = new Path2D();
+        boat.moveTo(-k * 0.6, -k * 0.12);
+        boat.lineTo(k * 0.6, -k * 0.12);
+        boat.quadraticCurveTo(k * 0.45, k * 0.22, 0, k * 0.22);
+        boat.quadraticCurveTo(-k * 0.45, k * 0.22, -k * 0.6, -k * 0.12);
+        ctx.fillStyle = sea?.hull ?? rs.bridge;
+        ctx.fill(boat);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = Math.max(px, k * 0.07);
+        ctx.stroke(boat);
+        ctx.beginPath();
+        ctx.moveTo(0, -k * 0.12);
+        ctx.lineTo(0, -k * 0.75);
+        ctx.stroke();
+        ctx.fillStyle = sea?.sail ?? rs.bridge;
+        ctx.beginPath();
+        ctx.moveTo(k * 0.04, -k * 0.72);
+        ctx.lineTo(k * 0.42, -k * 0.2);
+        ctx.lineTo(k * 0.04, -k * 0.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // Bridges across the road's line: stone arches over big rivers, planks and rails over small ones.
     if (pxPerUnit >= 2.2 && this.layers.rivers) {
       const len = Math.max(1.6, 12 * grow * px);
       const wid = Math.max(0.8, 5 * grow * px);
+      const ink = this.style.symbols?.town.ink ?? rs.color;
+      const stoneFill = this.style.symbols?.town.wall ?? rs.bridge;
       for (const b of r.data.bridges) {
         if (!b.major && !showMinor) continue;
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(b.angle);
-        ctx.fillStyle = rs.bridge;
-        ctx.fillRect(-len / 2, -wid / 2, len, wid);
-        ctx.strokeStyle = rs.color;
-        ctx.lineWidth = Math.max(px * 1.2, wid * 0.22);
-        ctx.beginPath();
-        ctx.moveTo(-len / 2, -wid / 2);
-        ctx.lineTo(len / 2, -wid / 2);
-        ctx.moveTo(-len / 2, wid / 2);
-        ctx.lineTo(len / 2, wid / 2);
-        ctx.stroke();
+        if (b.stone) {
+          const L = len * 1.35;
+          const Wd = wid * 1.1;
+          ctx.fillStyle = stoneFill;
+          ctx.fillRect(-L / 2, -Wd / 2, L, Wd);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = Math.max(px * 1.2, Wd * 0.16);
+          ctx.strokeRect(-L / 2, -Wd / 2, L, Wd);
+          // Arches seen on the downstream face.
+          ctx.lineWidth = Math.max(px, Wd * 0.12);
+          ctx.beginPath();
+          const n = 3;
+          for (let i = 0; i < n; i++) {
+            const cx = -L / 2 + (L * (i + 0.5)) / n;
+            ctx.moveTo(cx - L / (n * 2.6), Wd / 2);
+            ctx.arc(cx, Wd / 2, L / (n * 2.6), Math.PI, 0);
+          }
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = rs.bridge;
+          ctx.fillRect(-len / 2, -wid / 2, len, wid);
+          ctx.strokeStyle = rs.color;
+          ctx.lineWidth = Math.max(px * 1.2, wid * 0.22);
+          ctx.beginPath();
+          ctx.moveTo(-len / 2, -wid / 2);
+          ctx.lineTo(len / 2, -wid / 2);
+          ctx.moveTo(-len / 2, wid / 2);
+          ctx.lineTo(len / 2, wid / 2);
+          ctx.stroke();
+          // Planks.
+          ctx.lineWidth = Math.max(px * 0.6, wid * 0.08);
+          ctx.beginPath();
+          for (let x = -len / 2 + len / 6; x < len / 2; x += len / 6) {
+            ctx.moveTo(x, -wid / 2);
+            ctx.lineTo(x, wid / 2);
+          }
+          ctx.stroke();
+        }
         ctx.restore();
       }
     }

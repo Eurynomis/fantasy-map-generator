@@ -477,7 +477,7 @@ export function buildSymbols(world: World): Symbols {
           // A closed canopy inside; thinner and smaller trees towards the edge.
           const d = sampleDist(fdist, W, x, y);
           const edge = smooth(0.9, 2.6, d);
-          if (roll > 0.22 + 0.78 * edge) continue;
+          if (roll > 0.62 + 0.38 * edge) continue;
           // The crown rises above the anchor: keep it off the shore to the north too.
           if (hydro.riverId[c] >= 0 || !inland(x, y, L.inland * 0.7) || !landAt(x, y - 1.5 * L.size)) continue;
           veg.push(x, y, L.size * jitter * (0.74 + 0.26 * edge), pick(r, treeKind(b, roll2)));

@@ -250,6 +250,38 @@ export function buildSymbols(world: World): Symbols {
     return false;
   };
 
+  // High ground too small to be a range (a knoll on the plains) is drawn as big hills instead
+  // of a lone mountain; everything else gets a skirt of foothills stepping down from it.
+  const range = new Float32Array(W * H);
+  {
+    const high = new Uint8Array(W * H);
+    for (let c = 0; c < W * H; c++) if (hydro.water[c] === LAND && heights[c] > MOUNTAIN_LEVEL) high[c] = 1;
+    const seen = new Uint8Array(W * H);
+    const minSize = Math.max(10, Math.round((W * H) / 9000));
+    for (let c0 = 0; c0 < W * H; c0++) {
+      if (!high[c0] || seen[c0]) continue;
+      const comp = [c0];
+      seen[c0] = 1;
+      for (let i = 0; i < comp.length; i++) {
+        const c = comp[i];
+        const x = c % W;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const n = c + dy * W + dx;
+            if (n < 0 || n >= W * H || x + dx < 0 || x + dx >= W || seen[n] || !high[n]) continue;
+            seen[n] = 1;
+            comp.push(n);
+          }
+      }
+      if (comp.length >= minSize) for (const c of comp) range[c] = 1;
+    }
+  }
+  // Distance (cells) from each cell to the nearest range cell.
+  const notRange = new Float32Array(W * H);
+  for (let c = 0; c < W * H; c++) notRange[c] = range[c] ? 0 : 1;
+  const toRange = forestDistance(notRange, W, H);
+  const FOOT = 7;
+
   // Base line (in cells) of the frontmost mountain placed so far in each column,
   // so that every new row only covers the lower part of the one behind it.
   const front = new Float32Array(W + 1).fill(-1e9);
@@ -273,7 +305,8 @@ export function buildSymbols(world: World): Symbols {
         continue;
       }
       const h = heights[c];
-      if (h > MOUNTAIN_LEVEL) {
+      const md = range[c] ? 0 : toRange[c];
+      if (h > MOUNTAIN_LEVEL && range[c]) {
         const s = mountainScale(h) * rng.range(0.9, 1.05);
         const by = y + BASE_DROP * s;
         // Is enough of the mountain behind still showing?
@@ -291,8 +324,18 @@ export function buildSymbols(world: World): Symbols {
         }
         // Neighbouring peaks overlap by about half their width: a solid range, not a scatter.
         x += Math.max(1.6, 0.5 * MOUNTAIN_BASE * s) * rng.range(0.8, 1.2);
+      } else if ((h > MOUNTAIN_LEVEL || md <= FOOT) && h > 0.05) {
+        // Foothills: rows of hills stepping down from the range, smaller the further out;
+        // knolls too small to be a range get the biggest ones.
+        const t = h > MOUNTAIN_LEVEL ? 1 : 1 - (md - 1) / FOOT;
+        const s = (0.55 + 0.75 * t) * rng.range(0.9, 1.1);
+        if (row % 2 === 0 && rng.chance(0.55 + 0.4 * t) && inland(x, y, 1) && !nearSummit(x, y)) {
+          relief.push(x, y, s, pick(rng, 'hill'));
+          nHills++;
+        }
+        x += 4.2 * s * 0.7 * rng.range(0.85, 1.2);
       } else if (h > HILL_LEVEL) {
-        // Foothills: simple arcs, bigger and closer together near the mountains.
+        // Upland hills away from any range: simple arcs, sparse.
         const t = (h - HILL_LEVEL) / (MOUNTAIN_LEVEL - HILL_LEVEL);
         if (row % 4 === 0 && rng.chance(0.25 + 0.45 * t) && inland(x, y, 1)) {
           relief.push(x, y, 0.7 + 0.55 * t, pick(rng, 'hill'));
@@ -302,6 +345,22 @@ export function buildSymbols(world: World): Symbols {
       } else {
         x += 1.5;
       }
+    }
+  }
+
+  // A mountain with no other peak near it reads as a stray: turn it into a big hill.
+  {
+    const ids: number[] = [];
+    for (let i = 0; i < relief.g.length; i++) if (GLYPHS[relief.g[i]].big) ids.push(i);
+    for (const i of ids) {
+      const w = relief.s[i] * MOUNTAIN_BASE;
+      const lone = !ids.some((j) => j !== i && Math.abs(relief.x[j] - relief.x[i]) < 1.3 * w && Math.hypot(relief.x[j] - relief.x[i], relief.y[j] - relief.y[i]) < 1.3 * w);
+      if (!lone) continue;
+      relief.y[i] -= BASE_DROP * relief.s[i];
+      relief.s[i] = 1.35;
+      relief.g[i] = pick(rng, 'hill');
+      nMountains--;
+      nHills++;
     }
   }
 

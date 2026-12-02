@@ -315,3 +315,76 @@ describe('hand-drawn ground marks', () => {
     expect(Math.sqrt(v) / m).toBeGreaterThan(0.74);
   });
 });
+
+describe('ranges and foothills', () => {
+  const H = params.height;
+  // Distance from every cell to the nearest mountain cell (brute force over a coarse list).
+  const mountainCells: [number, number][] = [];
+  for (let c = 0; c < world.heights.length; c++) if (world.hydro.water[c] === LAND && world.heights[c] > MOUNTAIN_LEVEL) mountainCells.push([c % W, Math.floor(c / W)]);
+  const distToMountain = (x: number, y: number) => {
+    let d = Infinity;
+    for (const [mx, my] of mountainCells) d = Math.min(d, Math.hypot(mx - x, my - y));
+    return d;
+  };
+  const big: [number, number, number][] = [];
+  const hills: [number, number, number][] = [];
+  each(sym.lod(2), (x, y, s, g) => {
+    if (GLYPHS[g].big) big.push([x, y, s]);
+    else if (kindOf(g) === 'hill') hills.push([x, y, s]);
+  });
+
+  it('has no lone mountains: every peak stands in a range', () => {
+    for (const [x, y, s] of big) {
+      const w = s * 6;
+      const ok = big.some(([x2, y2]) => (x2 !== x || y2 !== y) && Math.hypot(x2 - x, y2 - y) < 1.3 * w);
+      expect(ok).toBe(true);
+    }
+  });
+
+  it('steps down from every range in rows of foothills', () => {
+    // Mountains on the edge of a range (lowland within 5 cells of the base).
+    const edge = big.filter(([x, y]) => {
+      for (let dy = -5; dy <= 5; dy++)
+        for (let dx = -5; dx <= 5; dx++) {
+          const cx = Math.round(x + dx);
+          const cy = Math.round(y + dy);
+          if (cx < 0 || cy < 0 || cx >= W || cy >= H) continue;
+          const c = cy * W + cx;
+          if (world.hydro.water[c] === LAND && world.heights[c] < MOUNTAIN_LEVEL - 0.05) return true;
+        }
+      return false;
+    });
+    const served = edge.filter(([x, y]) => hills.some(([hx, hy]) => Math.hypot(hx - x, hy - y) < 7));
+    expect(edge.length).toBeGreaterThan(10);
+    expect(served.length / edge.length).toBeGreaterThan(0.8);
+  });
+
+  it('packs the foot of each range with foothills', () => {
+    let band = 0;
+    for (let c = 0; c < world.heights.length; c++) {
+      if (world.hydro.water[c] !== LAND) continue;
+      const d = distToMountain(c % W, Math.floor(c / W));
+      if (d >= 1 && d <= 6) band++;
+    }
+    const n = hills.filter(([x, y]) => {
+      const d = distToMountain(x, y);
+      return d >= 1 && d <= 6;
+    }).length;
+    // About one hill per dozen cells: rows of them, not a scatter (0.02 before).
+    expect(n / band).toBeGreaterThan(0.06);
+  });
+
+  it('makes foothills smaller further from the range', () => {
+    const near: number[] = [];
+    const far: number[] = [];
+    for (const [x, y, s] of hills) {
+      const d = distToMountain(x, y);
+      if (d <= 2.5) near.push(s);
+      else if (d >= 5 && d <= 9) far.push(s);
+    }
+    const mean = (a: number[]) => a.reduce((p, q) => p + q, 0) / a.length;
+    expect(near.length).toBeGreaterThan(20);
+    expect(far.length).toBeGreaterThan(20);
+    expect(mean(near)).toBeGreaterThan(mean(far) * 1.2);
+  });
+});

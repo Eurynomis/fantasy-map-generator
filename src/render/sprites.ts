@@ -588,15 +588,20 @@ function hill(p: Pen, g: GlyphDef, rng: Rng): void {
   const by = g.ay;
   const arc = (cx: number, hw: number, h: number, ticks: number) => {
     const lean = rng.range(-0.15, 0.15);
-    ctx.strokeStyle = sym.ink;
-    ctx.lineWidth = lw(p, 0.085, 0.9);
     ctx.beginPath();
     ctx.moveTo(cx - hw, by);
     ctx.bezierCurveTo(cx - hw * (0.55 - lean), by - h * 1.33, cx + hw * (0.3 + lean), by - h * 1.36, cx + hw, by);
+    // A faint wash inside the mound, so a row of hills reads as ground rising.
+    ctx.fillStyle = sym.shadow;
+    ctx.globalAlpha = 0.35;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = sym.ink;
+    ctx.lineWidth = lw(p, 0.15, 1.1);
     ctx.stroke();
     // A few short strokes under the east side.
     ctx.strokeStyle = sym.hatch;
-    ctx.lineWidth = lw(p, 0.04, 0.6);
+    ctx.lineWidth = lw(p, 0.07, 0.8);
     ctx.beginPath();
     for (let k = 0; k < ticks; k++) {
       const t = 0.58 + (k / Math.max(1, ticks)) * 0.32;

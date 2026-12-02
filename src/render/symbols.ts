@@ -1,6 +1,7 @@
 import { createRng, type Rng } from '../core/random';
 import { B } from '../gen/biomes';
 import { LAND } from '../gen/hydrology';
+import { fbm, makeNoise } from '../gen/noise';
 import type { World } from '../gen/world';
 import { GLYPH_IDS, GLYPHS, MOUNTAIN_BASE, type GlyphKind } from './glyphs';
 import { blur3 } from './terrain';
@@ -38,7 +39,7 @@ export interface Instances {
 export interface Symbols {
   /** Glyphs for a level of detail, sorted back (north) to front (south). Built on first use. */
   lod(level: 0 | 1 | 2): Instances;
-  stats: { mountains: number; hills: number; trees: number[]; grass: number[]; reeds: number[] };
+  stats: { mountains: number; hills: number; trees: number[]; grass: number[]; reeds: number[]; stipple: number[]; slope: number[] };
 }
 
 /** Device pixels per cell at which the next level of detail takes over. */
@@ -123,6 +124,31 @@ class Builder {
     return out;
   }
 }
+
+/**
+ * How much a cell's ground faces away from the light (north-west): > 0 on
+ * slopes falling to the south-east, which the pen shades with short hatching.
+ */
+export function slopeShade(world: World, c: number): number {
+  const W = world.params.width;
+  const h = world.heights;
+  const x = c % W;
+  if (x < 1 || x >= W - 1 || c < W || c >= h.length - W) return 0;
+  const dx = Math.max(0, h[c + 1]) - Math.max(0, h[c - 1]);
+  const dy = Math.max(0, h[c + W]) - Math.max(0, h[c - W]);
+  return -(dx + dy) / 2;
+}
+
+/** Pen dots per cell on open ground, by biome (sand and dry grass get the most). */
+const STIPPLE = new Map<number, number>([
+  [B.DESERT, 0.3],
+  [B.SAVANNA, 0.1],
+  [B.STEPPE, 0.1],
+  [B.GRASSLAND, 0.045],
+  [B.TUNDRA, 0.06],
+  [B.ALPINE, 0.08],
+  [B.WETLAND, 0.03],
+]);
 
 const pick = (rng: Rng, kind: GlyphKind) => {
   const ids = GLYPH_IDS[kind];
@@ -308,6 +334,11 @@ export function buildSymbols(world: World): Symbols {
   const trees: number[] = [0, 0, 0];
   const grassN: number[] = [0, 0, 0];
   const reedsN: number[] = [0, 0, 0];
+  const stippleN: number[] = [0, 0, 0];
+  const slopeN: number[] = [0, 0, 0];
+  // Low-frequency patches, so tufts and dots gather in clumps like a pen would put them.
+  const clumpNoise = makeNoise(createRng(`${world.params.seed}/symbols/clumps`));
+  const clump = (x: number, y: number) => Math.max(0, Math.min(2.4, 1 + 1.9 * fbm(clumpNoise, x * 0.07, y * 0.07, 3)));
   const placeLod = (li: number): Instances => {
     const L = LODS[li];
     const r = createRng(`${world.params.seed}/symbols/lod${li}`);
@@ -315,6 +346,9 @@ export function buildSymbols(world: World): Symbols {
     let nT = 0;
     let nG = 0;
     let nR = 0;
+    let nS = 0;
+    let nH = 0;
+    const marks = li > 0;
     const area = L.spacing * L.spacing * 0.866;
     for (let gy = 0.5, row = 0; gy < H - 0.5; gy += L.spacing * 0.866, row++) {
       for (let gx = 0.5 + (row % 2) * L.spacing * 0.5; gx < W - 0.5; gx += L.spacing) {
@@ -322,9 +356,20 @@ export function buildSymbols(world: World): Symbols {
         const y = gy + r.range(-0.24, 0.24) * L.spacing;
         const roll = r.next();
         const roll2 = r.next();
+        const roll3 = r.next();
         const jitter = r.range(0.86, 1.16);
         const c = at(x, y);
-        if (c < 0 || hydro.water[c] !== LAND || heights[c] > 0.3) continue;
+        if (c < 0 || hydro.water[c] !== LAND) continue;
+        // Short hatching on the shaded side of hills and slopes below the mountains.
+        if (marks && heights[c] > 0.06 && heights[c] < MOUNTAIN_LEVEL && hydro.riverId[c] < 0 && !FOREST.has(biome[c])) {
+          const sh = slopeShade(world, c);
+          if (sh > 0.004 && roll3 < Math.min(0.9, (sh - 0.004) * 60 * area) && inland(x, y, 0.8)) {
+            veg.push(x, y, L.size * jitter * 0.95, pick(r, 'slope'));
+            nH++;
+            continue;
+          }
+        }
+        if (heights[c] > 0.3) continue;
         const b = biome[c];
         if (FOREST.has(b)) {
           // A closed canopy inside; thinner and smaller trees towards the edge.
@@ -354,10 +399,17 @@ export function buildSymbols(world: World): Symbols {
             continue;
           }
           const g = GRASSY.get(b) ?? (b === B.DESERT || b === B.GLACIER || b === B.ALPINE ? 0 : 0.03);
-          // Grass tufts dot the open plains (only when they are big enough to see).
-          if (L.grass > 0 && roll2 < Math.min(1, g * L.grass * area) && inland(x, y, 0.8)) {
+          const k = clump(x, y);
+          // Grass tufts dot the open plains in clumps (only when they are big enough to see).
+          if (L.grass > 0 && roll2 < Math.min(1, g * L.grass * area * k * k * 0.6) && inland(x, y, 0.8)) {
             veg.push(x, y, L.size * jitter * 1.15, pick(r, 'grass'));
             nG++;
+            continue;
+          }
+          const st = STIPPLE.get(b) ?? 0;
+          if (marks && st > 0 && roll3 < Math.min(0.9, st * area * (0.4 + 0.6 * k)) && hydro.riverId[c] < 0 && inland(x, y, 0.8)) {
+            veg.push(x, y, L.size * jitter, pick(r, 'stipple'));
+            nS++;
           }
         }
       }
@@ -365,13 +417,15 @@ export function buildSymbols(world: World): Symbols {
     trees[li] = nT;
     grassN[li] = nG;
     reedsN[li] = nR;
+    stippleN[li] = nS;
+    slopeN[li] = nH;
     return veg.build(relief, L.relief);
   };
 
   const cache: (Instances | undefined)[] = [];
   return {
     lod: (level) => (cache[level] ??= placeLod(level)),
-    stats: { mountains: nMountains, hills: nHills, trees, grass: grassN, reeds: reedsN },
+    stats: { mountains: nMountains, hills: nHills, trees, grass: grassN, reeds: reedsN, stipple: stippleN, slope: slopeN },
   };
 }
 

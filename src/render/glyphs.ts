@@ -18,6 +18,8 @@ export type GlyphKind =
   | 'acacia'
   | 'grass'
   | 'reed'
+  | 'stipple'
+  | 'slope'
   | 'castle'
   | 'walled'
   | 'village'
@@ -55,6 +57,8 @@ export const VARIANTS: Record<GlyphKind, number> = {
   acacia: 3,
   grass: 5,
   reed: 3,
+  stipple: 4,
+  slope: 4,
   castle: 3,
   walled: 3,
   village: 3,
@@ -74,6 +78,9 @@ const BOX: Record<GlyphKind, [number, number, number, number]> = {
   acacia: [2.2, 1.6, 1.1, 1.45],
   grass: [1.0, 0.7, 0.5, 0.62],
   reed: [1.1, 1.0, 0.55, 0.88],
+  // Pen texture on open ground: a cluster of dots, short hatching on shaded slopes.
+  stipple: [1.4, 1.0, 0.7, 0.6],
+  slope: [1.6, 1.1, 0.8, 0.7],
   // Settlements: centred on their point (anchor mid-height), sized in screen units.
   castle: [3.6, 4.0, 1.8, 2.45],
   walled: [3.6, 2.8, 1.8, 1.6],

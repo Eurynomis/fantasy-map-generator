@@ -4,7 +4,7 @@ import { LAND } from '../src/gen/hydrology';
 import type { MapParams } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { GLYPH_IDS, GLYPHS, VARIANTS } from '../src/render/glyphs';
-import { buildSymbols, lodFor, LOD_PX, MOUNTAIN_LEVEL, mountainScale, type Instances } from '../src/render/symbols';
+import { buildSymbols, lodFor, LOD_PX, MOUNTAIN_LEVEL, mountainScale, slopeShade, type Instances } from '../src/render/symbols';
 
 const params: MapParams = { seed: 'winter-crown-1228', width: 360, height: 240, waterRatio: 0.58, continents: 3, riverDensity: 1, kingdoms: 6, settlementDensity: 1 };
 const world = generateWorld(params);
@@ -246,5 +246,72 @@ describe('symbol placement', () => {
   it('every glyph id is valid', () => {
     for (const level of [0, 1, 2] as const) each(sym.lod(level), (_x, _y, _s, g) => expect(g).toBeLessThan(GLYPHS.length));
     expect(GLYPH_IDS.mountain.length).toBe(12);
+  });
+});
+
+describe('hand-drawn ground marks', () => {
+  const FOREST_B = new Set<number>([B.TAIGA, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TROPICAL_FOREST, B.RAINFOREST]);
+  const cellAt = (x: number, y: number) => Math.round(y) * W + Math.round(x);
+
+  it('hatches only slopes that face away from the light', () => {
+    let n = 0;
+    each(sym.lod(2), (x, y, _s, g) => {
+      if (kindOf(g) !== 'slope') return;
+      n++;
+      const c = cellAt(x, y);
+      expect(world.hydro.water[c]).toBe(LAND);
+      expect(slopeShade(world, c)).toBeGreaterThan(0);
+      expect(world.heights[c]).toBeGreaterThan(0.05);
+      expect(world.heights[c]).toBeLessThan(MOUNTAIN_LEVEL);
+    });
+    expect(n).toBeGreaterThan(50);
+  });
+
+  it('stipples open ground, more in deserts than grassland, never in woods or water', () => {
+    const per = new Map<number, number>();
+    const cells = new Map<number, number>();
+    for (let c = 0; c < world.biome.length; c++) if (world.hydro.water[c] === LAND) cells.set(world.biome[c], (cells.get(world.biome[c]) ?? 0) + 1);
+    each(sym.lod(2), (x, y, _s, g) => {
+      if (kindOf(g) !== 'stipple') return;
+      const c = cellAt(x, y);
+      expect(world.hydro.water[c]).toBe(LAND);
+      expect(FOREST_B.has(world.biome[c])).toBe(false);
+      per.set(world.biome[c], (per.get(world.biome[c]) ?? 0) + 1);
+    });
+    const rate = (b: number) => (per.get(b) ?? 0) / Math.max(1, cells.get(b) ?? 0);
+    expect(cells.get(B.DESERT) ?? 0).toBeGreaterThan(100);
+    expect(rate(B.DESERT)).toBeGreaterThan(2 * rate(B.GRASSLAND));
+    expect(rate(B.GRASSLAND)).toBeGreaterThan(0);
+  });
+
+  it('only adds marks once zoomed in, more at the closest level', () => {
+    expect(sym.stats.stipple[0]).toBe(0);
+    expect(sym.stats.slope[0]).toBe(0);
+    expect(sym.stats.stipple[1]).toBeGreaterThan(0);
+    expect(sym.stats.stipple[2]).toBeGreaterThan(sym.stats.stipple[1]);
+    expect(sym.stats.slope[2]).toBeGreaterThan(sym.stats.slope[1]);
+  });
+
+  it('clusters grass tufts instead of spreading them evenly', () => {
+    const PLAINS = new Set<number>([B.GRASSLAND, B.STEPPE, B.SAVANNA]);
+    // Tufts per 8×8 block over open grassland: a clumped pattern has a high variance-to-mean ratio.
+    const counts = new Map<number, number>();
+    const open = new Map<number, number>();
+    for (let c = 0; c < world.biome.length; c++) {
+      if (world.hydro.water[c] !== LAND || !PLAINS.has(world.biome[c])) continue;
+      const k = Math.floor((c % W) / 8) + Math.floor(c / W / 8) * 1000;
+      open.set(k, (open.get(k) ?? 0) + 1);
+    }
+    each(sym.lod(2), (x, y, _s, g) => {
+      if (kindOf(g) !== 'grass' || !PLAINS.has(world.biome[cellAt(x, y)])) return;
+      const k = Math.floor(x / 8) + Math.floor(y / 8) * 1000;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    });
+    const dens = [...open].filter(([, n]) => n >= 40).map(([k, n]) => (counts.get(k) ?? 0) / n);
+    const m = dens.reduce((a, b) => a + b, 0) / dens.length;
+    const v = dens.reduce((a, b) => a + (b - m) ** 2, 0) / dens.length;
+    expect(dens.length).toBeGreaterThan(5);
+    // Evenly spread tufts give about 0.64 here (from the biome mix alone).
+    expect(Math.sqrt(v) / m).toBeGreaterThan(0.74);
   });
 });

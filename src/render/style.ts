@@ -29,6 +29,9 @@ export interface SymbolStyle {
   wash: boolean;
   shadow: string;
   grass: string;
+  /** Pen dots on open ground and short hatching on shaded slopes. */
+  stipple: string;
+  slope: string;
   reed: string;
   water: string;
   /** Settlement pictures. */
@@ -190,6 +193,8 @@ export const VIVID: MapStyle = {
     wash: true,
     shadow: 'rgba(25, 45, 20, 0.32)',
     grass: '#3f6a2c',
+    stipple: 'rgba(60, 52, 36, 0.55)',
+    slope: 'rgba(50, 44, 32, 0.5)',
     reed: '#3c4a2c',
     water: 'rgba(40, 100, 150, 0.6)',
     town: { ink: '#1d1a17', wall: '#d9d6cf', wallShade: '#9b978f', roof: '#c0402e', roofShade: '#82261b', dark: '#3a2f2a' },
@@ -294,6 +299,8 @@ export const VINTAGE: MapStyle = {
     wash: false,
     shadow: 'rgba(80, 52, 22, 0.3)',
     grass: '#5c4a2a',
+    stipple: 'rgba(80, 56, 30, 0.6)',
+    slope: 'rgba(70, 46, 24, 0.55)',
     reed: '#4e3e24',
     water: 'rgba(70, 85, 90, 0.55)',
     town: { ink: '#3b2414', wall: '#efe2c2', wallShade: '#c3ac80', roof: '#9b4d33', roofShade: '#6a3020', dark: '#4a2e18' },

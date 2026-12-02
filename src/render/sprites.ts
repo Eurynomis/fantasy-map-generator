@@ -119,6 +119,10 @@ function drawGlyph(p: Pen, g: GlyphDef, rng: Rng): void {
       return grass(p, g, rng);
     case 'reed':
       return reed(p, g, rng);
+    case 'stipple':
+      return stipple(p, g, rng);
+    case 'slope':
+      return slopeHatch(p, g, rng);
     case 'castle':
       return castle(p, g, rng);
     case 'walled':
@@ -782,6 +786,39 @@ function grass(p: Pen, g: GlyphDef, rng: Rng): void {
     const ey = y0 + Math.sin(a) * len;
     ctx.moveTo(bx, y0);
     ctx.quadraticCurveTo(bx + Math.cos(a) * len * 0.5 - 0.04, y0 + Math.sin(a) * len * 0.6, ex, ey);
+  }
+  ctx.stroke();
+}
+
+/** A loose cluster of pen dots. */
+function stipple(p: Pen, g: GlyphDef, rng: Rng): void {
+  const { ctx, sym } = p;
+  ctx.fillStyle = sym.stipple;
+  const n = 5 + g.variant + Math.floor(rng.next() * 3);
+  for (let k = 0; k < n; k++) {
+    const a = rng.next() * TAU;
+    const r = Math.sqrt(rng.next());
+    const x = g.ax + Math.cos(a) * r * 0.58;
+    const y = g.ay - 0.1 + Math.sin(a) * r * 0.36;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(rng.range(0.028, 0.055), 0.45 / p.tier), 0, TAU);
+    ctx.fill();
+  }
+}
+
+/** Short parallel strokes falling to the south-east: the shaded side of a slope. */
+function slopeHatch(p: Pen, g: GlyphDef, rng: Rng): void {
+  const { ctx, sym } = p;
+  ctx.strokeStyle = sym.slope;
+  ctx.lineWidth = lw(p, 0.045, 0.6);
+  ctx.beginPath();
+  const n = 3 + (g.variant % 3);
+  for (let k = 0; k < n; k++) {
+    const x = g.ax - 0.5 + (k / Math.max(1, n - 1)) * 1.0 + rng.range(-0.05, 0.05);
+    const y = g.ay - 0.38 + Math.abs(k - (n - 1) / 2) * 0.09 + rng.range(-0.05, 0.05);
+    const len = rng.range(0.3, 0.5) * (1 - Math.abs(k - (n - 1) / 2) * 0.12);
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + len * 0.3, y + len * 0.5, x + len * 0.42, y + len * 0.95);
   }
   ctx.stroke();
 }

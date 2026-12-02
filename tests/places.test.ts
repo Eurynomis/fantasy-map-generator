@@ -4,6 +4,8 @@ import { buildFeatures, featureLabel, renameFeature, WATER_KINDS } from '../src/
 import { LAND, OCEAN } from '../src/gen/hydrology';
 import type { MapParams } from '../src/gen/params';
 import { buildRoads } from '../src/gen/roads';
+import { buildLandmarks } from '../src/gen/landmarks';
+import { B } from '../src/gen/biomes';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
 import { GLYPH_IDS, GLYPHS } from '../src/render/glyphs';
@@ -232,5 +234,45 @@ describe('settlement pictures on the map', () => {
       }
       expect(wet, `${s.name} ${x},${y}`).toBe(true);
     }
+  });
+});
+
+describe('landmarks', () => {
+  const marks = buildLandmarks(world);
+  const S = world.political.settlements;
+  const dTo = (m: { x: number; y: number }, kinds: string[]) => Math.min(...S.filter((s) => kinds.includes(s.kind)).map((s) => Math.hypot(s.x - m.x, s.y - m.y)));
+
+  it('is the same every time', () => {
+    expect(buildLandmarks(world)).toEqual(marks);
+  });
+
+  it('has windmills, churches, lone towers and ruins, but not too many', () => {
+    for (const k of ['windmill', 'church', 'tower', 'ruin'] as const) expect(marks.some((m) => m.kind === k), k).toBe(true);
+    expect(marks.length).toBeLessThanOrEqual(S.length * 0.6);
+  });
+
+  it('puts each kind where it belongs', () => {
+    for (const m of marks) {
+      const c = cell(m.x, m.y);
+      expect(world.hydro.water[c]).toBe(LAND);
+      expect(world.hydro.riverId[c]).toBeLessThan(0);
+      expect(dTo(m, ['capital', 'town', 'village'])).toBeGreaterThan(2.5);
+      if (m.kind === 'windmill') {
+        expect([B.GRASSLAND, B.STEPPE, B.SAVANNA]).toContain(world.biome[c]);
+        expect(world.heights[c]).toBeLessThan(0.2);
+      }
+      if (m.kind === 'church') expect(dTo(m, ['capital', 'town'])).toBeLessThanOrEqual(6);
+      if (m.kind === 'ruin') expect(dTo(m, ['capital', 'town', 'village'])).toBeGreaterThanOrEqual(10);
+    }
+    // Spread out, never in a heap.
+    for (let i = 0; i < marks.length; i++) for (let j = i + 1; j < marks.length; j++) expect(Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y)).toBeGreaterThanOrEqual(4);
+  });
+
+  it('comes with the roads (they follow the settlements), never standing on one', () => {
+    const r = buildRoads(world);
+    expect(r.landmarks.length).toBeGreaterThan(5);
+    for (const m of r.landmarks)
+      for (const l of r.lines)
+        for (let i = 0; i < l.pts.length; i += 2) expect(Math.hypot(l.pts[i] - m.x, l.pts[i + 1] - m.y)).toBeGreaterThan(0.7);
   });
 });

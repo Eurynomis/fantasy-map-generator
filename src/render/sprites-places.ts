@@ -323,6 +323,107 @@ export function village(p: Pen, g: GlyphDef, rng: Rng): void {
   });
 }
 
+// ------------------------------------------------------------------ landmarks
+
+/** A post mill: tapering body, little roof, four lattice sails. */
+export function windmill(p: Pen, g: GlyphDef, rng: Rng): void {
+  const { ctx } = p;
+  const t = p.sym.town;
+  const by = g.ay;
+  const cx = g.ax;
+  const body = poly(ctx, [[cx - 0.32, by], [cx - 0.22, by - 0.95], [cx + 0.22, by - 0.95], [cx + 0.32, by]]);
+  fillInk(p, body, g.variant ? t.wall2 : t.wall, 0.05);
+  ctx.fillStyle = t.wallShade;
+  ctx.globalAlpha = 0.7;
+  ctx.fill(poly(ctx, [[cx + 0.04, by], [cx + 0.04, by - 0.95], [cx + 0.22, by - 0.95], [cx + 0.32, by]]));
+  ctx.globalAlpha = 1;
+  fillInk(p, poly(ctx, [[cx - 0.3, by - 0.93], [cx, by - 1.22], [cx + 0.3, by - 0.93]]), t.roof2, 0.045);
+  ctx.fillStyle = t.dark;
+  ctx.fillRect(cx - 0.07, by - 0.3, 0.14, 0.3);
+  // Sails turning about the hub.
+  const hx = cx;
+  const hy = by - 0.98;
+  const a0 = rng.range(0.25, 0.6);
+  for (let k = 0; k < 4; k++) {
+    const a = a0 + (k * Math.PI) / 2;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    const L = 0.95;
+    const sail = poly(ctx, [
+      [hx + ux * 0.12, hy + uy * 0.12],
+      [hx + ux * L, hy + uy * L],
+      [hx + ux * L - uy * 0.2, hy + uy * L + ux * 0.2],
+      [hx + ux * 0.22 - uy * 0.2, hy + uy * 0.22 + ux * 0.2],
+    ]);
+    fillInk(p, sail, t.wall2, 0.035);
+    ctx.strokeStyle = t.ink;
+    ctx.lineWidth = lw(p, 0.022, 0.4);
+    ctx.beginPath();
+    for (let r = 0.35; r < L; r += 0.2) {
+      ctx.moveTo(hx + ux * r, hy + uy * r);
+      ctx.lineTo(hx + ux * r - uy * 0.2, hy + uy * r + ux * 0.2);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = t.ink;
+  ctx.beginPath();
+  ctx.arc(hx, hy, 0.06, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** A country church or chapel. */
+export function chapel(p: Pen, g: GlyphDef, rng: Rng): void {
+  church(p, g.ax - (g.variant ? 0.25 : 0.15), g.ay, g.variant ? 1.25 : 1.4, rng);
+}
+
+/** A lone watchtower, round or square-topped. */
+export function watchtower(p: Pen, g: GlyphDef, rng: Rng): void {
+  tower(p, g.ax, g.ay, 0.5, 1.75, 0.55, rng, g.variant === 1);
+}
+
+/** Broken walls and an arch, stones fallen at their foot. */
+export function ruin(p: Pen, g: GlyphDef, rng: Rng): void {
+  const { ctx } = p;
+  const t = p.sym.town;
+  const by = g.ay;
+  const cx = g.ax;
+  const stone = t.wall;
+  const pieces: [number, number, number][] =
+    g.variant === 0
+      ? [[-0.75, 0.45, 0.9], [0.05, 0.4, 0.55], [0.6, 0.35, 0.75]]
+      : g.variant === 1
+        ? [[-0.55, 0.5, 0.65], [0.35, 0.5, 1.0]]
+        : [[-0.8, 0.35, 0.5], [-0.2, 0.55, 0.8], [0.55, 0.3, 0.4]];
+  for (const [ox, w, h] of pieces) {
+    const x0 = cx + ox - w / 2;
+    const x1 = cx + ox + w / 2;
+    // Jagged broken top.
+    const pts: P[] = [[x0, by], [x0, by - h * rng.range(0.8, 1)]];
+    const n = 4;
+    for (let i = 1; i < n; i++) pts.push([x0 + ((x1 - x0) * i) / n, by - h * rng.range(0.45, 1)]);
+    pts.push([x1, by - h * rng.range(0.5, 0.9)], [x1, by]);
+    fillInk(p, poly(ctx, pts), stone, 0.05);
+    ctx.fillStyle = t.dark;
+    if (w > 0.45) {
+      const ax = (x0 + x1) / 2;
+      const aw = w * 0.3;
+      const arch = new Path2D();
+      arch.moveTo(ax - aw / 2, by);
+      arch.lineTo(ax - aw / 2, by - h * 0.4);
+      arch.arc(ax, by - h * 0.4, aw / 2, Math.PI, 0);
+      arch.lineTo(ax + aw / 2, by);
+      arch.closePath();
+      ctx.fill(arch);
+    }
+  }
+  // Rubble.
+  for (let k = 0; k < 6; k++) {
+    const x = cx + rng.range(-1, 1);
+    const y = by + rng.range(-0.05, 0.08);
+    fillInk(p, poly(ctx, [[x - 0.07, y], [x - 0.04, y - 0.08], [x + 0.06, y - 0.07], [x + 0.08, y]]), t.wallShade, 0.03);
+  }
+}
+
 /** A wooden jetty running out to the right of its anchor (rotated towards the water when drawn). */
 export function pier(p: Pen, g: GlyphDef, rng: Rng): void {
   const { ctx } = p;

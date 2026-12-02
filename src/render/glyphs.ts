@@ -25,6 +25,10 @@ export type GlyphKind =
   | 'village'
   | 'anchor'
   | 'pier'
+  | 'windmill'
+  | 'church'
+  | 'tower'
+  | 'ruin'
   | 'ship'
   | 'serpent';
 
@@ -65,6 +69,10 @@ export const VARIANTS: Record<GlyphKind, number> = {
   village: 5,
   anchor: 1,
   pier: 2,
+  windmill: 2,
+  church: 2,
+  tower: 2,
+  ruin: 3,
   ship: 2,
   serpent: 2,
 };
@@ -90,6 +98,11 @@ const BOX: Record<GlyphKind, [number, number, number, number]> = {
   anchor: [1.2, 1.3, 0.6, 0.65],
   // A jetty starting at its anchor (left middle) and running out to the right.
   pier: [2.0, 1.0, 0, 0.55],
+  // Landmarks out in the country, standing on their base like trees.
+  windmill: [1.9, 2.4, 0.95, 2.2],
+  church: [2.3, 2.1, 1.05, 1.95],
+  tower: [1.0, 2.5, 0.5, 2.35],
+  ruin: [2.3, 1.5, 1.15, 1.35],
   // Sea decorations stand on the water line.
   ship: [4.4, 4.4, 2.2, 3.7],
   serpent: [5.6, 2.75, 2.8, 2.2],
@@ -105,6 +118,10 @@ const SHEET: Partial<Record<GlyphKind, Sheet>> = {
   village: 'town',
   anchor: 'town',
   pier: 'town',
+  windmill: 'town',
+  church: 'town',
+  tower: 'town',
+  ruin: 'town',
 };
 
 /** Width of a mountain glyph's base at scale 1 (the main peak), in cells. */

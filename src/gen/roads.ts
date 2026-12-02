@@ -2,6 +2,7 @@ import { DIST8, DX8, DY8 } from '../core/grid';
 import { MinHeap } from '../core/pqueue';
 import { B } from './biomes';
 import { LAND } from './hydrology';
+import { buildLandmarks, type Landmark } from './landmarks';
 import type { Settlement } from './political';
 import type { World } from './world';
 
@@ -42,6 +43,8 @@ export interface Bridge {
 export interface Roads {
   lines: RoadLine[];
   bridges: Bridge[];
+  /** Windmills, churches, towers and ruins: they follow the settlements, so they are placed here too. */
+  landmarks: Landmark[];
 }
 
 const MAJOR = 2;
@@ -81,7 +84,7 @@ export function buildRoads(world: World): Roads {
     const c = cellOf(s, W, H);
     return hydro.water[c] === LAND;
   });
-  if (settlements.length < 2) return { lines: [], bridges: [] };
+  if (settlements.length < 2) return { lines: [], bridges: [], landmarks: buildLandmarks(world) };
 
   const cost = terrainCost(world);
   const river = new Uint8Array(N);
@@ -264,7 +267,7 @@ export function buildRoads(world: World): Roads {
     if (path) lay(path, MINOR);
   }
 
-  return { lines: traceLines(edges, N, W), bridges };
+  return { lines: traceLines(edges, N, W), bridges, landmarks: buildLandmarks(world, road) };
 }
 
 function cellOf(s: { x: number; y: number }, W: number, H: number): number {

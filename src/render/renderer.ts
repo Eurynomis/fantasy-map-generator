@@ -10,7 +10,7 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, type Atlas } from './sprites';
-import { buildSymbols, lodFor, symbolsFromData, type Symbols } from './symbols';
+import { buildSymbols, lodFor, LOD_PX, symbolsFromData, type Symbols } from './symbols';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
 import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
 import { buildVectors, vectorPaths, type VectorLayers } from './vectors';
@@ -747,6 +747,8 @@ export class Renderer {
     // what is behind them), under borders and labels.
     if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, pxPerUnit);
 
+    if (L.symbols && this.roads && style.symbols && !stale && pxPerUnit >= LOD_PX[0]) this.drawLandmarks(ctx, view, pxPerUnit);
+
     if (L.roads && this.roads && !stale) this.drawRoads(ctx, pxPerUnit);
 
     if (L.borders && !stale) {
@@ -849,6 +851,30 @@ export class Renderer {
     ctx.strokeStyle = c.shade;
     ctx.lineWidth = Math.max(0.12, minLine);
     ctx.stroke(path);
+    ctx.restore();
+  }
+
+  /** Windmills, churches, towers and ruins (once zoomed in a little), kept off every name. */
+  private drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
+    const sym = this.style.symbols!;
+    const keep = this.symbolKeepOut;
+    const S = 1.6;
+    ctx.save();
+    ctx.imageSmoothingQuality = 'low';
+    const a = getAtlas(this.style.id, sym, TIERS[tierIndex(pxPerUnit * S)], 'town');
+    const list = [...this.roads!.data.landmarks].sort((p, q) => p.y - q.y);
+    for (const m of list) {
+      const ids = GLYPH_IDS[m.kind];
+      const g = GLYPHS[ids[m.variant % ids.length]];
+      const x0 = m.x - g.ax * S;
+      const y0 = m.y - g.ay * S;
+      const w = g.w * S;
+      const h = g.h * S;
+      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
+      if (keep.some((k) => k.x0 < x0 + w && k.x1 > x0 && k.y0 < y0 + h && k.y1 > y0)) continue;
+      const r = g.id * 4;
+      ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+    }
     ctx.restore();
   }
 

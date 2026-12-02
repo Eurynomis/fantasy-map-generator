@@ -264,12 +264,12 @@ export const LABEL_SIZE: Record<Settlement['kind'], number> = { capital: 15, tow
 
 /**
  * Font size (CSS px) of a settlement name: grows gently once zoomed in past
- * the point villages appear (up to ×1.35, so village names stay readable up
+ * the point villages appear (∝ zoom^0.3, up to ×2, so names keep up with the pictures up
  * close), and is smaller on a small screen where the whole map is small
  * (`fitCellPx` = CSS px per cell when the map is fitted; down to ×0.75).
  */
 export function labelSize(kind: Settlement['kind'], zoomRatio: number, fitCellPx: number): number {
-  const grow = Math.min(1.35, Math.pow(Math.max(1, zoomRatio / 1.7), 0.24));
+  const grow = Math.min(2, Math.pow(Math.max(1, zoomRatio / 1.7), 0.3));
   const small = Math.min(1, Math.max(0.75, 0.6 + (0.4 * fitCellPx) / 1.6));
   return LABEL_SIZE[kind] * grow * small;
 }

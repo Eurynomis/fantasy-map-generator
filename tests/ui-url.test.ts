@@ -73,7 +73,19 @@ describe('settlement names', () => {
       expect(labelSize('capital', z, 1.8)).toBeGreaterThan(labelSize('town', z, 1.8));
       expect(labelSize('town', z, 1.8)).toBeGreaterThan(labelSize('village', z, 1.8));
     }
-    expect(labelSize('capital', 14, 1.8)).toBeLessThanOrEqual(LABEL_SIZE.capital * 1.4);
+    expect(labelSize('capital', 14, 1.8)).toBeLessThanOrEqual(LABEL_SIZE.capital * 2);
+  });
+
+  it('keep up with the castle at the closest zoom, without outgrowing it', () => {
+    // At 14× a capital's castle is ~430 px wide: its name is at least 26 px, still well under the picture.
+    expect(labelSize('capital', 14, 1.8)).toBeGreaterThanOrEqual(26);
+    expect(labelSize('village', 14, 1.8)).toBeGreaterThanOrEqual(19);
+    let prev = 0;
+    for (const z of [1.7, 3, 6, 10, 14, 20]) {
+      const v = labelSize('town', z, 1.8);
+      expect(v).toBeGreaterThanOrEqual(prev);
+      prev = v;
+    }
   });
 
   it('are smaller on a phone, where the whole map is small', () => {

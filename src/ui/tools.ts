@@ -1,14 +1,16 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findSettlement, moveSettlement, refreshTerritory } from '../edit/political-edit';
-import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
+import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
+import { METERS_PER_UNIT_LAND } from '../gen/params';
+import { LAND } from '../gen/hydrology';
 import { hitTitle } from '../render/decorations';
 import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
 
-export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
+export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -38,6 +40,7 @@ const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
   { id: 'raise', key: 'R', label: 'Raise land', icon: svg('<path d="M12 4v12M7 9l5-5 5 5"/><path d="M4 20h16"/>') },
   { id: 'lower', key: 'L', label: 'Lower land / dig sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
   { id: 'smooth', key: 'S', label: 'Smooth terrain', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
+  { id: 'level', key: 'E', label: 'Level ground — Alt+click to pick a height, then drag to flatten towards it', icon: svg('<path d="M3 17h18"/><path d="M5 13l4-6 3 4 2-2 3 4" opacity=".45"/><path d="M8 20h8"/>') },
   { id: 'ridge', key: 'M', label: 'Mountain range — drag a line', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
   { id: 'river', key: 'I', label: 'Draw a river — drag from source to sea', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
   { id: 'lake', key: 'K', label: 'Lake — click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
@@ -45,7 +48,7 @@ const TOOLS: { id: ToolId; key: string; label: string; icon: string }[] = [
   { id: 'city', key: 'C', label: 'Add settlement', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
 ];
 
-const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'biome']);
+const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'level', 'biome']);
 const STROKE_TOOLS = new Set<ToolId>(['sketch', 'ridge', 'river', 'lake']);
 
 const PAINTABLE = [
@@ -70,13 +73,20 @@ export class Tools {
   strength = 0.5;
   biome: number = B.TEMPERATE_FOREST;
   cityKind: 'town' | 'village' = 'town';
+  /** Level tool: the height picked with Alt+click (null until one is picked), and the cell it came from. */
+  levelTarget: number | null = null;
+  private levelCell = -1;
+  /** Level tool: the next click picks a height instead of levelling. */
+  private picking = false;
+  /** The current press only picked a height (nothing to commit on release). */
+  private sampled = false;
   private spaceDown = false;
   private mouse: { x: number; y: number } | null = null;
   private stroke: Point[] = [];
   private lastDab: Point | null = null;
   private dirty: Rect | null = null;
   /** The raise / lower stroke in progress (max-of-stroke, see BrushStroke). */
-  private brushStroke: BrushStroke | null = null;
+  private brushStroke: BrushStroke | LevelStroke | null = null;
   private previewQueued = false;
   private drag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private active = false;
@@ -191,7 +201,8 @@ export class Tools {
         }),
       );
     }
-    if (t === 'raise' || t === 'lower' || t === 'smooth' || t === 'ridge') {
+    if (t === 'level') o.append(this.levelPanel());
+    if (t === 'raise' || t === 'lower' || t === 'smooth' || t === 'level' || t === 'ridge') {
       o.append(slider(t === 'ridge' ? 'Height' : 'Strength', 5, 100, 5, Math.round(this.strength * 100), (v) => (this.strength = v / 100), '%'));
     }
     if (t === 'biome') {
@@ -240,6 +251,7 @@ export class Tools {
       raise: 'Drag to raise land · [ ] resize',
       lower: 'Drag to lower land into sea · [ ] resize',
       smooth: 'Drag to soften terrain',
+      level: 'Alt+click (or Pick height) takes the height under the cursor · drag to bring ground up or down to it',
       sketch: this.spineMode
         ? 'Drag lines where the main ranges should run, then switch back and draw the outline'
         : this.sketchMode === 'add'
@@ -321,6 +333,15 @@ export class Tools {
       return true;
     }
     if (this.tool === 'city') return true;
+    if (this.tool === 'level' && (e.altKey || this.picking || this.levelTarget === null)) {
+      // Pick the height here. With nothing picked yet, a plain drag levels to where it starts.
+      const onlyPick = e.altKey || this.picking;
+      const picked = this.pickHeight(wx, wy);
+      if (onlyPick || !picked) {
+        this.sampled = true;
+        return true;
+      }
+    }
     this.active = true;
     if (BRUSH_TOOLS.has(this.tool)) {
       doc.begin();
@@ -330,7 +351,9 @@ export class Tools {
       this.brushStroke =
         this.tool === 'raise' || this.tool === 'lower'
           ? new BrushStroke(w.heights, w.params.width, w.params.height, this.tool, this.size, this.strength, w.hydro.water, w.hydro.filled)
-          : null;
+          : this.tool === 'level' && this.levelTarget !== null
+            ? new LevelStroke(w.heights, w.params.width, w.params.height, this.size, this.strength, this.levelTarget, w.hydro.water, w.hydro.filled)
+            : null;
       this.dab(wx, wy);
       return true;
     }
@@ -367,6 +390,10 @@ export class Tools {
 
   private up(): void {
     const { doc, renderer } = this.host;
+    if (this.sampled) {
+      this.sampled = false;
+      return;
+    }
     if (this.drag) {
       const d = this.drag;
       this.drag = null;
@@ -398,8 +425,10 @@ export class Tools {
     this.active = false;
     const tool = this.tool;
     if (BRUSH_TOOLS.has(tool)) {
+      // A levelled flat below the ground round it gets an outlet, so it doesn't fill into a lake.
+      if (this.brushStroke instanceof LevelStroke) this.brushStroke.finish(doc.world.hydro.water, doc.world.hydro.filled);
       this.brushStroke = null;
-      const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', biome: 'Paint biome' }[tool as 'raise'];
+      const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', level: 'Level ground', biome: 'Paint biome' }[tool as 'raise'];
       // Every terrain edit is re-derived in the worker into a new world (biome paint too:
       // forest changes how far realms reach), so the screen always shows the edited map
       // and redo gives exactly the same result.
@@ -513,6 +542,62 @@ export class Tools {
       }
     }
     return best;
+  }
+
+  // ------------------------------------------------------------------ level tool
+
+  /** Take the height under (wx, wy) as the Level target. Water can't be picked. */
+  private pickHeight(wx: number, wy: number): boolean {
+    const w = this.host.doc.world;
+    const { width: W, height: H } = w.params;
+    const x = Math.round(wx);
+    const y = Math.round(wy);
+    if (x < 0 || y < 0 || x >= W || y >= H) return false;
+    const c = y * W + x;
+    if (w.hydro.water[c] !== LAND) {
+      this.host.toast('Pick the height from dry land.');
+      return false;
+    }
+    this.levelTarget = w.heights[c];
+    this.levelCell = c;
+    this.picking = false;
+    this.buildOptions();
+    this.host.renderer.requestOverlay();
+    return true;
+  }
+
+  /** Options-bar block: the picked height (metres and its map colour) and the Pick button. */
+  private levelPanel(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'level-target';
+    const sw = document.createElement('span');
+    sw.className = 'level-swatch';
+    const text = document.createElement('span');
+    const w = this.host.doc.world;
+    if (this.levelTarget !== null) {
+      const m = Math.round((this.levelTarget * METERS_PER_UNIT_LAND) / 10) * 10;
+      text.textContent = `Level to ${m.toLocaleString('en')} m`;
+      const c = this.levelCell >= 0 && this.levelCell < w.heights.length ? this.levelCell : 0;
+      const r = this.host.renderer;
+      sw.style.background = rgbToCss(r.style.landColor(w, c, r.landMode));
+      box.title = 'The height new ground is brought to. Alt+click the map to pick another.';
+    } else {
+      text.textContent = 'No height picked';
+      sw.classList.add('empty');
+      box.title = 'Alt+click the map (or press Pick height, then click) to choose the height to level to.';
+    }
+    const pick = document.createElement('button');
+    pick.className = 'btn';
+    pick.textContent = this.picking ? 'Click the map…' : 'Pick height';
+    pick.setAttribute('aria-pressed', String(this.picking));
+    pick.title = 'Then click the map to take the height there (same as Alt+click)';
+    pick.addEventListener('click', () => {
+      this.picking = !this.picking;
+      this.buildOptions();
+      this.host.renderer.requestOverlay();
+    });
+    box.append(sw, text, pick);
+    return box;
   }
 
   // ------------------------------------------------------------------ brushing
@@ -664,7 +749,8 @@ export class Tools {
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.stroke();
     ctx.lineWidth = 1.2;
-    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : '#fff2cc';
+    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : this.tool === 'level' ? '#ffd27a' : '#fff2cc';
+    if (this.tool === 'level' && (this.picking || this.levelTarget === null)) ctx.setLineDash([4, 3]);
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(this.mouse.x, this.mouse.y, 1.5, 0, Math.PI * 2);

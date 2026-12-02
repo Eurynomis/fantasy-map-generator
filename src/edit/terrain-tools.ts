@@ -1,4 +1,5 @@
 import { DX8, DY8 } from '../core/grid';
+import { MinHeap } from '../core/pqueue';
 import { createRng } from '../core/random';
 import { LAKE, LAND, OCEAN } from '../gen/hydrology';
 import { fbm, makeNoise, ridged } from '../gen/noise';
@@ -103,6 +104,148 @@ export class BrushStroke {
           if (d < delta[c]) delta[c] = d;
         }
         heights[c] = Math.max(-1, Math.min(1, b + delta[c]));
+      }
+    }
+    return rect;
+  }
+}
+
+/**
+ * How far one Level dab pulls a cell towards the target (0…1) for brush
+ * falloff `f` and tool strength 0…1. Even the weakest setting flattens the
+ * middle of the brush in one pass; stronger settings flatten more of it.
+ */
+export function levelPull(f: number, strength: number): number {
+  return Math.min(1, Math.max(0, f) * (1 + 3 * strength));
+}
+
+/**
+ * A Level stroke: ground moves towards one target height, down if it is above,
+ * up if it is below, and never past it, so levelling cannot dig a pit or a
+ * lake. Like BrushStroke, each cell keeps its height from the start of the
+ * stroke and only the strongest pull of any dab counts, so scrubbing back and
+ * forth gives a clean flat with soft edges instead of creeping outwards.
+ * A lake below the target is filled from its water level, as Raise does.
+ */
+export class LevelStroke {
+  private readonly base: Float32Array;
+  private readonly pull: Float32Array;
+
+  constructor(
+    private readonly heights: Float32Array,
+    private readonly W: number,
+    private readonly H: number,
+    private readonly radius: number,
+    private readonly strength: number,
+    readonly target: number,
+    water?: Uint8Array,
+    lakeLevel?: ArrayLike<number>,
+  ) {
+    this.base = heights.slice();
+    this.pull = new Float32Array(heights.length);
+    if (water && lakeLevel) {
+      for (let c = 0; c < heights.length; c++)
+        if (water[c] === LAKE && lakeLevel[c] > this.base[c] && lakeLevel[c] <= target) this.base[c] = lakeLevel[c];
+    }
+  }
+
+  get spacing(): number {
+    return Math.max(0.25, this.radius * 0.1);
+  }
+
+  dab(cx: number, cy: number): Rect {
+    const { W, H, heights, base, pull, target } = this;
+    const r = Math.max(0.5, this.radius);
+    const rect = clampRect(cx - r, cy - r, cx + r, cy + r, W, H);
+    for (let y = rect.y0; y <= rect.y1; y++) {
+      for (let x = rect.x0; x <= rect.x1; x++) {
+        const p = levelPull(brushFalloff(Math.hypot(x - cx, y - cy) / r), this.strength);
+        if (p <= 0) continue;
+        const c = y * W + x;
+        if (p > pull[c]) pull[c] = p;
+        const b = base[c];
+        heights[c] = pull[c] >= 1 ? target : b + (target - b) * pull[c];
+      }
+    }
+    return rect;
+  }
+
+  /**
+   * End the stroke. Ground levelled below the hills round it would hold
+   * water: a basin that the re-derive turns into a lake. So if the flat has
+   * no way down to lower ground (or the sea) that never climbs above the
+   * target, the cheapest outlet is cut: a narrow channel through the lowest
+   * part of the rim, falling steadily from the target to the ground beyond,
+   * which the water then follows as a river. The flat itself is untouched.
+   * Returns the cells cut, or null when the flat already drains.
+   */
+  finish(water: Uint8Array, filled: ArrayLike<number>): Rect | null {
+    const { W, H, heights, pull, target } = this;
+    const N = W * H;
+    const EPS = 1e-4;
+    const cost = new Float32Array(N).fill(Infinity);
+    const prev = new Int32Array(N).fill(-1);
+    const heap = new MinHeap();
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let c = 0; c < N; c++) {
+      if (pull[c] < 1) continue;
+      cost[c] = 0;
+      heap.push(c, 0);
+      const x = c % W, y = (c - x) / W;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+    if (x1 < 0) return null;
+    // Look for an outlet within a generous window round the flat.
+    const m = Math.ceil(this.radius * 3) + 60;
+    const wx0 = Math.max(0, x0 - m), wx1 = Math.min(W - 1, x1 + m), wy0 = Math.max(0, y0 - m), wy1 = Math.min(H - 1, y1 + m);
+    // Cells the edit did not touch that already drain below the target.
+    const isExit = (c: number) => this.pull[c] === 0 && (water[c] === OCEAN || filled[c] < target - EPS);
+    let exit = -1;
+    while (heap.size) {
+      const pc = heap.peekPriority();
+      const c = heap.pop();
+      if (pc > cost[c]) continue;
+      if (isExit(c)) {
+        exit = c;
+        break;
+      }
+      const x = c % W, y = (c - x) / W;
+      for (let k = 0; k < 8; k++) {
+        const nx = x + DX8[k], ny = y + DY8[k];
+        if (nx < wx0 || ny < wy0 || nx > wx1 || ny > wy1) continue;
+        const n = ny * W + nx;
+        // Cost: how much ground the channel would have to remove, plus a little per step.
+        const nc = cost[c] + Math.max(0, heights[n] - target) + (k < 4 ? 1e-3 : 1.4e-3);
+        if (nc < cost[n]) {
+          cost[n] = nc;
+          prev[n] = c;
+          heap.push(n, nc);
+        }
+      }
+    }
+    if (exit < 0) return null;
+    const path: number[] = [];
+    for (let c = exit; c >= 0; c = prev[c]) path.push(c);
+    path.reverse();
+    // Already drains: nothing on the way out stands above the target.
+    if (path.every((c) => heights[c] <= target + EPS)) return null;
+    // From the last flat cell, fall steadily to the outlet's level.
+    let start = 0;
+    for (let i = 0; i < path.length; i++) if (pull[path[i]] >= 1) start = i;
+    const end = path[path.length - 1];
+    const endLevel = water[end] === OCEAN ? Math.min(target, 0.002) : Math.min(heights[end], filled[end]);
+    const span = path.length - 1 - start;
+    let rect: Rect | null = null;
+    for (let i = start + 1; i < path.length - 1; i++) {
+      const c = path[i];
+      const h = target + (endLevel - target) * ((i - start) / span);
+      if (heights[c] > h) {
+        heights[c] = h;
+        const x = c % W, y = (c - x) / W;
+        rect = unionRect(rect, { x0: x, y0: y, x1: x, y1: y });
       }
     }
     return rect;

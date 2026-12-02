@@ -45,7 +45,12 @@ export interface TerrainFields {
   isLand: Uint8Array;
   col: Float32Array;
   shade: Float32Array;
+  /** Distance to the shoreline in cells: + on land, − in water, clamped to ±COAST_REACH. */
+  coast: Float32Array;
 }
+
+/** How far (cells) the coast field reaches; edits change it this far around them. */
+export const COAST_REACH = 4;
 
 export function prepareTerrain(world: World, style: MapStyle, mode: LandColoring): TerrainFields {
   const { width: W, height: H } = world.params;
@@ -61,8 +66,8 @@ export function updateTerrainFields(f: TerrainFields, world: World, style: MapSt
   const { width: W, height: H } = world.params;
   // A change reaches 3 cells (two lake blurs + the shoreline blur); computing
   // 3 more cells around that makes the written cells exact.
-  const R = 3;
-  const M = 6;
+  const R = COAST_REACH;
+  const M = R + COAST_REACH;
   const wx0 = Math.max(0, rect.x0 - M);
   const wy0 = Math.max(0, rect.y0 - M);
   const wx1 = Math.min(W - 1, rect.x1 + M);
@@ -78,6 +83,7 @@ export function updateTerrainFields(f: TerrainFields, world: World, style: MapSt
       f.lakeMask[c] = sub.lakeMask[k];
       f.isLand[c] = sub.isLand[k];
       f.shade[c] = sub.shade[k];
+      f.coast[c] = sub.coast[k];
       f.col[c * 3] = sub.col[k * 3];
       f.col[c * 3 + 1] = sub.col[k * 3 + 1];
       f.col[c * 3 + 2] = sub.col[k * 3 + 2];
@@ -127,7 +133,17 @@ function windowFields(world: World, style: MapStyle | null, mode: LandColoring, 
   const isLand = new Uint8Array(N);
   const col = new Float32Array(N * 3);
   const shade = new Float32Array(N);
-  if (!style) return { wet, lakeMask, isLand, col, shade };
+  const coast = new Float32Array(N);
+  if (!style) return { wet, lakeMask, isLand, col, shade, coast };
+  {
+    // Signed chamfer distance to the shoreline (land vs any water), in cells.
+    const dry = new Uint8Array(N);
+    for (let k = 0; k < N; k++) dry[k] = hydro.water[g(k)] === LAND ? 1 : 0;
+    const dIn = chamfer(dry, SW, SH, COAST_REACH);
+    for (let k = 0; k < N; k++) dry[k] ^= 1;
+    const dOut = chamfer(dry, SW, SH, COAST_REACH);
+    for (let k = 0; k < N; k++) coast[k] = dry[k] ? -dOut[k] + 0.5 : dIn[k] - 0.5;
+  }
   for (let k = 0; k < N; k++) {
     const c = g(k);
     isLand[k] = hydro.water[c] === LAND ? 1 : 0;
@@ -168,8 +184,47 @@ function windowFields(world: World, style: MapStyle | null, mode: LandColoring, 
       shade[(y - y0) * SW + (x - x0)] = d - flat;
     }
   }
-  return { wet, lakeMask, isLand, col, shade };
+  return { wet, lakeMask, isLand, col, shade, coast };
 }
+
+/**
+ * Chamfer distance (cells) from each cell where `mask` is 1 to the nearest
+ * cell where it is 0, capped at `cap`. Window edges count as inside the mask.
+ */
+function chamfer(mask: Uint8Array, W: number, H: number, cap: number): Float32Array {
+  const D = 1.4142;
+  const d = new Float32Array(W * H);
+  for (let c = 0; c < d.length; c++) d[c] = mask[c] ? cap : 0;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const c = y * W + x;
+      if (!d[c]) continue;
+      let v = d[c];
+      if (x > 0) v = Math.min(v, d[c - 1] + 1);
+      if (y > 0) {
+        v = Math.min(v, d[c - W] + 1);
+        if (x > 0) v = Math.min(v, d[c - W - 1] + D);
+        if (x < W - 1) v = Math.min(v, d[c - W + 1] + D);
+      }
+      d[c] = v;
+    }
+  for (let y = H - 1; y >= 0; y--)
+    for (let x = W - 1; x >= 0; x--) {
+      const c = y * W + x;
+      if (!d[c]) continue;
+      let v = d[c];
+      if (x < W - 1) v = Math.min(v, d[c + 1] + 1);
+      if (y < H - 1) {
+        v = Math.min(v, d[c + W] + 1);
+        if (x < W - 1) v = Math.min(v, d[c + W + 1] + D);
+        if (x > 0) v = Math.min(v, d[c + W - 1] + D);
+      }
+      d[c] = v;
+    }
+  return d;
+}
+
+const smooth01 = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 const paperNoise = makeNoise(createRng('paper-texture'));
 
@@ -224,7 +279,7 @@ export function rasterTerrain(
 ): { data: Uint8ClampedArray<ArrayBuffer>; x: number; y: number; w: number; h: number } | null {
   const { width: W, height: H } = world.params;
   const { heights } = world;
-  const { wet, lakeMask, isLand, col, shade } = f;
+  const { wet, lakeMask, isLand, col, shade, coast } = f;
   const px0 = rect ? Math.max(0, Math.floor((rect.x0 - 1) * scale)) : 0;
   const py0 = rect ? Math.max(0, Math.floor((rect.y0 - 1) * scale)) : 0;
   const px1 = rect ? Math.min(PW, Math.ceil((rect.x1 + 2) * scale)) : PW;
@@ -236,6 +291,7 @@ export function rasterTerrain(
   const lake = style.lakeColor;
   const hs = style.hillshade;
   const paper = style.paper ?? 0;
+  const { vignette, coastShadow, shoreTint } = style;
 
   for (let py = py0; py < py1; py++) {
     let gy = (py + 0.5) / scale - 0.5;
@@ -254,6 +310,7 @@ export function rasterTerrain(
       const c00 = y0 * W + x0, c10 = y0 * W + x1, c01 = y1 * W + x0, c11 = y1 * W + x1;
       const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
       const wv = wet[c00] * w00 + wet[c10] * w10 + wet[c01] * w01 + wet[c11] * w11;
+      const cd = coast[c00] * w00 + coast[c10] * w10 + coast[c01] * w01 + coast[c11] * w11;
       let r: number, g: number, b: number;
       if (wv < 0) {
         const lk = lakeMask[c00] * w00 + lakeMask[c10] * w10 + lakeMask[c01] * w01 + lakeMask[c11] * w11;
@@ -262,6 +319,14 @@ export function rasterTerrain(
         } else {
           const h = heights[c00] * w00 + heights[c10] * w10 + heights[c01] * w01 + heights[c11] * w11;
           [r, g, b] = style.waterColor(Math.min(1, Math.max(0, -h)));
+        }
+        if (shoreTint > 0) {
+          // A darker band of water along the shore, fading out over ~3 cells.
+          const t = 1 - smooth01((-cd - 0.3) / 2.7);
+          const k = 1 - shoreTint * t;
+          r *= k;
+          g *= k;
+          b *= k;
         }
       } else {
         const a00 = isLand[c00] * w00, a10 = isLand[c10] * w10, a01 = isLand[c01] * w01, a11 = isLand[c11] * w11;
@@ -281,6 +346,21 @@ export function rasterTerrain(
           g *= k;
           b *= k;
         }
+        if (coastShadow > 0) {
+          // A narrow shadow just inside the shoreline, as if the land stood a little proud of the sea.
+          const k = 1 - coastShadow * (1 - smooth01((cd - 0.2) / 1.4));
+          r *= k;
+          g *= k;
+          b *= k;
+        }
+      }
+      if (vignette > 0) {
+        const e = Math.min(gx + 0.5, W - 0.5 - gx, (gy + 0.5) * 1.2, (H - 0.5 - gy) * 1.2) / Math.min(W, H);
+        const t = 1 - smooth01(e / 0.16);
+        const k = 1 - vignette * t * t;
+        r *= k;
+        g *= k;
+        b *= k;
       }
       if (paper > 0) {
         // Stains (low frequency) + fibres (per pixel), in world space so it zooms with the map.

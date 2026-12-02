@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { LAND } from '../src/gen/hydrology';
+import type { MapParams } from '../src/gen/params';
+import { generateWorld } from '../src/gen/world';
+import { type MapStyle, VINTAGE, VIVID } from '../src/render/style';
+import { prepareTerrain, rasterTerrain } from '../src/render/terrain';
+
+const params: MapParams = { seed: 'ember-vale-5894', width: 288, height: 192, waterRatio: 0.55, continents: 3, riverDensity: 1, kingdoms: 5, settlementDensity: 1 };
+const world = generateWorld(params);
+const { width: W, height: H } = params;
+const S = 2;
+
+function raster(style: MapStyle) {
+  const f = prepareTerrain(world, style, 'biome');
+  const r = rasterTerrain(world, style, f, S, W * S, H * S)!;
+  const lum = new Float32Array(W * H);
+  // Luminance of each cell's centre pixel (0…1).
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const o = ((y * S + 1) * W * S + x * S + 1) * 4;
+      lum[y * W + x] = (0.2126 * r.data[o] + 0.7152 * r.data[o + 1] + 0.0722 * r.data[o + 2]) / 255;
+    }
+  return { lum, coast: f.coast };
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+const spread = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor(s.length * 0.95)] - s[Math.floor(s.length * 0.05)];
+};
+
+describe.each([
+  ['Vintage', VINTAGE, 0.45, 0.1],
+  ['Vivid', VIVID, 0.9, 0.25],
+] as const)('%s ground', (_name, style, oldShade, maxShade) => {
+  const { lum, coast } = raster(style);
+
+  it('keeps hillshading subtle', () => {
+    expect(style.hillshade).toBeLessThanOrEqual(maxShade);
+    const old = raster({ ...style, hillshade: oldShade }).lum;
+    const hs = [...world.heights].filter((_, c) => world.hydro.water[c] === LAND).sort((a, b) => a - b);
+    const cut = hs[Math.floor(hs.length * 0.95)];
+    const high: number[] = [];
+    const highOld: number[] = [];
+    for (let c = 0; c < W * H; c++)
+      if (world.hydro.water[c] === LAND && world.heights[c] >= cut) {
+        high.push(lum[c]);
+        highOld.push(old[c]);
+      }
+    expect(spread(high)).toBeLessThan(spread(highOld) * 0.6);
+  });
+
+  it('darkens the sea a little right by the shore', () => {
+    const near: number[] = [];
+    const far: number[] = [];
+    for (let c = 0; c < W * H; c++) {
+      if (world.hydro.water[c] === LAND) continue;
+      const d = -coast[c];
+      if (d >= 0.5 && d <= 1.6) near.push(lum[c]);
+      else if (d >= 3.4) far.push(lum[c]);
+    }
+    expect(mean(near)).toBeLessThan(mean(far));
+  });
+
+  it('shades the land just inside the coast', () => {
+    const edge: number[] = [];
+    const inner: number[] = [];
+    for (let c = 0; c < W * H; c++) {
+      if (world.hydro.water[c] !== LAND) continue;
+      if (coast[c] <= 0.6) edge.push(lum[c]);
+      else if (coast[c] >= 2.5 && coast[c] <= 3.5) inner.push(lum[c]);
+    }
+    expect(mean(edge)).toBeLessThan(mean(inner) - 0.01);
+  });
+
+  it('fades the map edge with a vignette', () => {
+    const plain = raster({ ...style, vignette: 0 }).lum;
+    const rim: number[] = [];
+    const mid: number[] = [];
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const c = y * W + x;
+        const e = Math.min(x / W, 1 - x / W, y / H, 1 - y / H);
+        if (e < 0.02) rim.push(lum[c] / plain[c]);
+        else if (e > 0.2) mid.push(lum[c] / plain[c]);
+      }
+    expect(mean(rim)).toBeLessThan(0.96);
+    expect(mean(mid)).toBeGreaterThan(0.995);
+  });
+});

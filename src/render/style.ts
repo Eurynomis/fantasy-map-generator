@@ -51,6 +51,12 @@ export interface MapStyle {
   hillshade: number;
   /** Paper texture strength baked into the raster; 0 disables. */
   paper: number;
+  /** Darkening towards the edge of the map, 0…1. */
+  vignette: number;
+  /** Narrow shadow on the land just inside the shoreline, 0…1. */
+  coastShadow: number;
+  /** Darker water in a band along the shore, 0…1. */
+  shoreTint: number;
   coast: { color: string; width: number };
   /** Concentric lines offshore. */
   ripples: { color: string; width: number; count: number };
@@ -136,11 +142,12 @@ const vividHeight = gradient([
   [0.78, '#8a817c'],
   [0.9, '#f2f2f2'],
 ]);
+// Watercolour sea: nearly even, a little deeper offshore (the shore band is darkened in the raster).
 const vividSea = gradient([
-  [0.0, '#7ec3d9'],
-  [0.08, '#4f9fc5'],
-  [0.3, '#2c6fa4'],
-  [1.0, '#173d6e'],
+  [0.0, '#5d95b2'],
+  [0.15, '#5990ae'],
+  [0.5, '#5086a6'],
+  [1.0, '#4b7fa0'],
 ]);
 const V_ROCK = hexToRgb('#8f8478');
 const V_SNOW = hexToRgb('#f4f6f8');
@@ -154,8 +161,11 @@ export const VIVID: MapStyle = {
     mode === 'height' ? vividHeight(world.heights[c]) : biomeLandColor(world, c, VIVID_BIOME, V_ROCK, V_SNOW, V_SAND),
   waterColor: (d) => vividSea(d),
   lakeColor: [92, 168, 204],
-  hillshade: 0.9,
-  paper: 0,
+  hillshade: 0.22,
+  paper: 0.45,
+  vignette: 0.22,
+  coastShadow: 0.12,
+  shoreTint: 0.2,
   coast: { color: 'rgba(20, 40, 60, 0.75)', width: 0.3 },
   ripples: { color: 'rgba(255, 255, 255, 0.22)', width: 0.22, count: 2 },
   river: { color: '#3d8fc4', minWidth: 0.35, maxWidth: 2.6 },
@@ -238,10 +248,10 @@ const parchmentHeight = gradient([
   [0.9, '#efe8d8'],
 ]);
 const parchmentSea = gradient([
-  [0.0, '#d2cfae'],
-  [0.12, '#c2c4a8'],
-  [0.5, '#afb5a1'],
-  [1.0, '#9ea895'],
+  [0.0, '#c9c8a8'],
+  [0.15, '#c1c2a5'],
+  [0.5, '#b8bca0'],
+  [1.0, '#afb59b'],
 ]);
 const P_ROCK = hexToRgb('#cbb999');
 const P_SNOW = hexToRgb('#f4efe2');
@@ -255,8 +265,11 @@ export const VINTAGE: MapStyle = {
     mode === 'height' ? parchmentHeight(world.heights[c]) : biomeLandColor(world, c, PARCHMENT_BIOME, P_ROCK, P_SNOW, P_SAND),
   waterColor: (d) => parchmentSea(d),
   lakeColor: hexToRgb('#bcbc9c'),
-  hillshade: 0.45,
-  paper: 1,
+  hillshade: 0.08,
+  paper: 1.5,
+  vignette: 0.3,
+  coastShadow: 0.12,
+  shoreTint: 0.14,
   coast: { color: '#3a2a1c', width: 0.5 },
   ripples: { color: 'rgba(70, 55, 35, 0.32)', width: 0.22, count: 3 },
   river: { color: '#5e6f74', minWidth: 0.3, maxWidth: 1.9 },

@@ -22,6 +22,8 @@ export interface SymbolStyle {
   /** Foliage: [light, mid, dark]. */
   trees: Record<'conifer' | 'broadleaf' | 'jungle' | 'acacia', readonly [string, string, string]>;
   treeInk: string;
+  /** Wash filled under the trees inside each wood's outline, and its offset shadow. */
+  canopy: { fill: string; shade: string };
   trunk: string;
   /** Watercolour edge darkening inside foliage. */
   edge: string;
@@ -182,12 +184,14 @@ export const VIVID: MapStyle = {
     snowShade: '#cfdced',
     snowHatch: 'rgba(60, 80, 120, 0.35)',
     trees: {
-      conifer: ['#4f9c48', '#256f34', '#123f22'],
-      broadleaf: ['#bfe35a', '#72b33b', '#2f6d27'],
-      jungle: ['#8fd24c', '#3a9338', '#145726'],
-      acacia: ['#c7cf62', '#94a43e', '#5e6d27'],
+      // Muted watercolour greens.
+      conifer: ['#7f9a6a', '#4f6e4a', '#2e4433'],
+      broadleaf: ['#a9b97a', '#77905a', '#4b6440'],
+      jungle: ['#8fa86b', '#5b7c4b', '#344f35'],
+      acacia: ['#b8b47a', '#8f8c58', '#625f3c'],
     },
     treeInk: '#1b2a17',
+    canopy: { fill: '#5f7a4e', shade: 'rgba(20, 38, 24, 0.4)' },
     trunk: '#4a3522',
     edge: 'rgba(20, 60, 20, 0.35)',
     wash: true,
@@ -294,6 +298,7 @@ export const VINTAGE: MapStyle = {
       acacia: ['#d5c784', '#aa9d60', '#7a6f40'],
     },
     treeInk: '#3b2414',
+    canopy: { fill: '#8c874a', shade: 'rgba(60, 42, 18, 0.4)' },
     trunk: '#4a2e18',
     edge: 'rgba(70, 50, 20, 0.3)',
     wash: false,

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { B } from '../src/gen/biomes';
 import { LAND } from '../src/gen/hydrology';
 import type { MapParams } from '../src/gen/params';
-import { generateWorld } from '../src/gen/world';
+import { deriveNatural, generateWorld } from '../src/gen/world';
 import { GLYPH_IDS, GLYPHS, VARIANTS } from '../src/render/glyphs';
-import { buildSymbols, lodFor, LOD_PX, MOUNTAIN_LEVEL, mountainScale, slopeShade, type Instances } from '../src/render/symbols';
+import { hexToRgb } from '../src/render/color';
+import { VIVID } from '../src/render/style';
+import { forestOutline, grassClump, buildSymbols, lodFor, LOD_PX, MOUNTAIN_LEVEL, mountainScale, slopeShade, type Instances } from '../src/render/symbols';
 
 const params: MapParams = { seed: 'winter-crown-1228', width: 360, height: 240, waterRatio: 0.58, continents: 3, riverDensity: 1, kingdoms: 6, settlementDensity: 1 };
 const world = generateWorld(params);
@@ -293,26 +295,25 @@ describe('hand-drawn ground marks', () => {
   });
 
   it('clusters grass tufts instead of spreading them evenly', () => {
+    // Tufts gather where the clump field is high: their mean clump value is well above the plains' mean.
     const PLAINS = new Set<number>([B.GRASSLAND, B.STEPPE, B.SAVANNA]);
-    // Tufts per 8×8 block over open grassland: a clumped pattern has a high variance-to-mean ratio.
-    const counts = new Map<number, number>();
-    const open = new Map<number, number>();
+    const clump = grassClump(world);
+    let cells = 0;
+    let cellSum = 0;
     for (let c = 0; c < world.biome.length; c++) {
       if (world.hydro.water[c] !== LAND || !PLAINS.has(world.biome[c])) continue;
-      const k = Math.floor((c % W) / 8) + Math.floor(c / W / 8) * 1000;
-      open.set(k, (open.get(k) ?? 0) + 1);
+      cells++;
+      cellSum += clump(c % W, Math.floor(c / W));
     }
+    let tufts = 0;
+    let tuftSum = 0;
     each(sym.lod(2), (x, y, _s, g) => {
       if (kindOf(g) !== 'grass' || !PLAINS.has(world.biome[cellAt(x, y)])) return;
-      const k = Math.floor(x / 8) + Math.floor(y / 8) * 1000;
-      counts.set(k, (counts.get(k) ?? 0) + 1);
+      tufts++;
+      tuftSum += clump(x, y);
     });
-    const dens = [...open].filter(([, n]) => n >= 40).map(([k, n]) => (counts.get(k) ?? 0) / n);
-    const m = dens.reduce((a, b) => a + b, 0) / dens.length;
-    const v = dens.reduce((a, b) => a + (b - m) ** 2, 0) / dens.length;
-    expect(dens.length).toBeGreaterThan(5);
-    // Evenly spread tufts give about 0.64 here (from the biome mix alone).
-    expect(Math.sqrt(v) / m).toBeGreaterThan(0.74);
+    expect(tufts).toBeGreaterThan(100);
+    expect(tuftSum / tufts).toBeGreaterThan((cellSum / cells) * 1.25);
   });
 });
 
@@ -386,5 +387,103 @@ describe('ranges and foothills', () => {
     expect(near.length).toBeGreaterThan(20);
     expect(far.length).toBeGreaterThan(20);
     expect(mean(near)).toBeGreaterThan(mean(far) * 1.2);
+  });
+});
+
+describe('woods', () => {
+  const H = params.height;
+  const FOREST_B = new Set<number>([B.TAIGA, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TROPICAL_FOREST, B.RAINFOREST]);
+  const isForest = (w: typeof world, c: number) => w.hydro.water[c] === LAND && FOREST_B.has(w.biome[c]);
+  const inside = (poly: Float32Array, x: number, y: number) => {
+    let hit = false;
+    for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+      const xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  };
+  const inAny = (polys: Float32Array[], x: number, y: number) => polys.some((p) => inside(p, x, y));
+
+  /** Forest components with their cells. */
+  const components = (w: typeof world) => {
+    const seen = new Uint8Array(W * H);
+    const out: number[][] = [];
+    for (let c0 = 0; c0 < W * H; c0++) {
+      if (seen[c0] || !isForest(w, c0)) continue;
+      const comp = [c0];
+      seen[c0] = 1;
+      for (let i = 0; i < comp.length; i++) {
+        const c = comp[i];
+        for (const n of [c - 1, c + 1, c - W, c + W]) if (n >= 0 && n < W * H && !seen[n] && isForest(w, n)) (seen[n] = 1), comp.push(n);
+      }
+      out.push(comp);
+    }
+    return out;
+  };
+
+  it('outlines every big wood as one solid mass', () => {
+    const polys = forestOutline(world);
+    const big = components(world).filter((c) => c.length >= 30);
+    expect(big.length).toBeGreaterThan(3);
+    for (const comp of big) {
+      const inner = comp.filter((c) => inAny(polys, c % W, Math.floor(c / W))).length;
+      expect(inner / comp.length).toBeGreaterThan(0.85);
+    }
+  });
+
+  it('keeps single trees close to the edge of a wood', () => {
+    // Distance from each cell to the nearest forest cell (brute force on a coarse grid is enough here).
+    const forestCells: [number, number][] = [];
+    for (let c = 0; c < W * H; c++) if (isForest(world, c)) forestCells.push([c % W, Math.floor(c / W)]);
+    let outside = 0;
+    each(sym.lod(1), (x, y, _s, g) => {
+      const k = kindOf(g);
+      if (k !== 'conifer' && k !== 'broadleaf' && k !== 'jungle') return;
+      const c = Math.round(y) * W + Math.round(x);
+      if (isForest(world, c)) return;
+      outside++;
+      let d = Infinity;
+      for (const [fx, fy] of forestCells) d = Math.min(d, Math.hypot(fx - x, fy - y));
+      expect(d).toBeLessThan(3);
+    });
+    expect(outside).toBeGreaterThan(0);
+  });
+
+  it('follows a wood painted by hand', () => {
+    const override = world.biomeOverride.slice();
+    // An open spot inland, away from any wood.
+    let cx = -1;
+    let cy = -1;
+    for (let y = 20; y < H - 20 && cx < 0; y += 3)
+      for (let x = 20; x < W - 20; x += 3) {
+        let ok = true;
+        for (let dy = -12; dy <= 12 && ok; dy++) for (let dx = -12; dx <= 12 && ok; dx++) {
+          const c = (y + dy) * W + x + dx;
+          if (world.hydro.water[c] !== LAND || FOREST_B.has(world.biome[c]) || world.heights[c] > 0.3) ok = false;
+        }
+        if (ok) {
+          cx = x;
+          cy = y;
+          break;
+        }
+      }
+    expect(cx).toBeGreaterThan(0);
+    expect(inAny(forestOutline(world), cx, cy)).toBe(false);
+    for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) override[(cy + dy) * W + cx + dx] = B.TEMPERATE_FOREST;
+    const nat = deriveNatural(world.params, world.heights, override, world.springs, world.lakeSeeds);
+    expect(inAny(forestOutline({ ...world, ...nat }), cx, cy)).toBe(true);
+  });
+
+  it('paints Vivid woods in muted watercolour greens', () => {
+    for (const shades of Object.values(VIVID.symbols!.trees)) {
+      for (const hex of shades) {
+        const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+        const mx = Math.max(r, g, b);
+        const mn = Math.min(r, g, b);
+        const l = (mx + mn) / 2;
+        const sat = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1));
+        expect(sat, hex).toBeLessThanOrEqual(0.45);
+      }
+    }
   });
 });

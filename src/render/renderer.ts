@@ -117,6 +117,8 @@ export class Renderer {
   private vectors: VectorLayers | null = null;
   private kingdoms: KingdomShape[] = [];
   private symbols: Symbols | null = null;
+  /** Woods' outlines as one path, for the symbols it was made from. */
+  private forestPath: { of: Symbols; path: Path2D } | null = null;
   private frame = 0;
   /** Content changed since the snapshot was drawn. */
   private dirty = true;
@@ -737,6 +739,9 @@ export class Renderer {
 
     if (L.seaDecor && this.features && style.symbols && !stale) this.drawSeaDecor(ctx, view, pxPerUnit);
 
+    // Each wood is one mass of canopy under its trees, with a soft shadow on its south-east edge.
+    if (L.symbols && this.symbols && style.symbols && !stale) this.drawCanopy(ctx, vec.coast, minLine);
+
     // Hand-drawn relief and woods sit on top of rivers and coast (nearer peaks hide
     // what is behind them), under borders and labels.
     if (L.symbols && this.symbols && !stale) this.drawSymbols(ctx, view, pxPerUnit);
@@ -813,6 +818,36 @@ export class Renderer {
         ctx.restore();
       }
     }
+    ctx.restore();
+  }
+
+  private drawCanopy(ctx: CanvasRenderingContext2D, coast: Path2D, minLine: number): void {
+    const sym = this.symbols!;
+    if (this.forestPath?.of !== sym) {
+      const path = new Path2D();
+      for (const f of sym.forest) {
+        path.moveTo(f[0], f[1]);
+        for (let i = 2; i < f.length; i += 2) path.lineTo(f[i], f[i + 1]);
+        path.closePath();
+      }
+      this.forestPath = { of: sym, path };
+    }
+    const { path } = this.forestPath;
+    const c = this.style.symbols!.canopy;
+    ctx.save();
+    ctx.clip(coast, 'evenodd');
+    ctx.save();
+    ctx.translate(0.3, 0.4);
+    ctx.fillStyle = c.shade;
+    ctx.fill(path, 'evenodd');
+    ctx.restore();
+    ctx.fillStyle = c.fill;
+    ctx.globalAlpha = 0.9;
+    ctx.fill(path, 'evenodd');
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = c.shade;
+    ctx.lineWidth = Math.max(0.12, minLine);
+    ctx.stroke(path);
     ctx.restore();
   }
 

@@ -4,6 +4,7 @@ import { LAND } from '../gen/hydrology';
 import { fbm, makeNoise } from '../gen/noise';
 import type { World } from '../gen/world';
 import { GLYPH_IDS, GLYPHS, MOUNTAIN_BASE, type GlyphKind } from './glyphs';
+import { chaikin, marchingSquares, polygonArea } from './contours';
 import { blur3 } from './terrain';
 
 /**
@@ -40,6 +41,36 @@ export interface Symbols {
   /** Glyphs for a level of detail, sorted back (north) to front (south). Built on first use. */
   lod(level: 0 | 1 | 2): Instances;
   stats: { mountains: number; hills: number; trees: number[]; grass: number[]; reeds: number[]; stipple: number[]; slope: number[] };
+  /** Closed outlines of the woods (x, y pairs in cells), filled under the trees as one canopy. */
+  forest: Float32Array[];
+}
+
+/** Woodland: the biomes drawn as forest. */
+const FOREST_BIOMES = new Set<number>([B.TAIGA, B.TEMPERATE_FOREST, B.TEMPERATE_RAINFOREST, B.TROPICAL_FOREST, B.RAINFOREST]);
+
+/**
+ * Outlines of every wood: the forest cells, softened and traced at half
+ * strength, smoothed, tiny specks dropped. The canopy is filled inside them so
+ * a wood reads as one solid mass with a clear edge, whatever the zoom.
+ */
+export function forestOutline(world: World): Float32Array[] {
+  const { width: W, height: H } = world.params;
+  const m = new Float32Array(W * H);
+  for (let c = 0; c < m.length; c++) if (world.hydro.water[c] === LAND && FOREST_BIOMES.has(world.biome[c])) m[c] = 1;
+  const soft = blur3(m, W, H);
+  const out: Float32Array[] = [];
+  for (const line of marchingSquares(soft, W, H, 0.4, 0)) {
+    if (!line.closed || line.points.length < 4) continue;
+    const pts = chaikin(line.points, true, 2);
+    if (Math.abs(polygonArea(pts)) < 4) continue;
+    const f = new Float32Array(pts.length * 2);
+    pts.forEach(([x, y], i) => {
+      f[i * 2] = x;
+      f[i * 2 + 1] = y;
+    });
+    out.push(f);
+  }
+  return out;
 }
 
 /** Device pixels per cell at which the next level of detail takes over. */
@@ -137,6 +168,15 @@ export function slopeShade(world: World, c: number): number {
   const dx = Math.max(0, h[c + 1]) - Math.max(0, h[c - 1]);
   const dy = Math.max(0, h[c + W]) - Math.max(0, h[c - W]);
   return -(dx + dy) / 2;
+}
+
+/**
+ * Low-frequency patches (0…2.4, mean about 1), so grass tufts and pen dots
+ * gather in clumps the way a pen would put them, instead of an even spread.
+ */
+export function grassClump(world: World): (x: number, y: number) => number {
+  const noise = makeNoise(createRng(`${world.params.seed}/symbols/clumps`));
+  return (x, y) => Math.max(0, Math.min(2.4, 1 + 1.9 * fbm(noise, x * 0.07, y * 0.07, 3)));
 }
 
 /** Pen dots per cell on open ground, by biome (sand and dry grass get the most). */
@@ -372,6 +412,10 @@ export function buildSymbols(world: World): Symbols {
   // Distance (in cells) from each forest cell to the nearest open ground or water:
   // the wood is a closed canopy inside and thins out over its outer couple of cells.
   const fdist = forestDistance(forest, W, H);
+  // …and from open ground to the nearest wood: single trees stand only just outside it.
+  const open = new Float32Array(W * H);
+  for (let c = 0; c < open.length; c++) open[c] = forest[c] ? 0 : 1;
+  const toWood = forestDistance(open, W, H);
   /** Forest kind for a stray tree outside the wood: the nearest forest biome. */
   const nearForestBiome = (x: number, y: number): number => {
     for (const r of [2, 4, 6]) {
@@ -395,9 +439,7 @@ export function buildSymbols(world: World): Symbols {
   const reedsN: number[] = [0, 0, 0];
   const stippleN: number[] = [0, 0, 0];
   const slopeN: number[] = [0, 0, 0];
-  // Low-frequency patches, so tufts and dots gather in clumps like a pen would put them.
-  const clumpNoise = makeNoise(createRng(`${world.params.seed}/symbols/clumps`));
-  const clump = (x: number, y: number) => Math.max(0, Math.min(2.4, 1 + 1.9 * fbm(clumpNoise, x * 0.07, y * 0.07, 3)));
+  const clump = grassClump(world);
   const placeLod = (li: number): Instances => {
     const L = LODS[li];
     const r = createRng(`${world.params.seed}/symbols/lod${li}`);
@@ -447,7 +489,8 @@ export function buildSymbols(world: World): Symbols {
         } else {
           // A few stray trees scattered just beyond the edge of a wood.
           const d = forestD[c];
-          if (d > 0.04 && d < 0.5 && b !== B.DESERT && b !== B.GLACIER && roll < Math.min(1, 0.55 * d * area) && hydro.riverId[c] < 0 && inland(x, y, L.inland * 0.7) && landAt(x, y - 1.5 * L.size)) {
+          const tw = toWood[c];
+          if (d > 0.04 && tw < 2.4 && b !== B.DESERT && b !== B.GLACIER && roll < Math.min(1, 0.55 * d * area) && hydro.riverId[c] < 0 && inland(x, y, L.inland * 0.7) && landAt(x, y - 1.5 * L.size)) {
             veg.push(x, y, L.size * jitter * 0.72, pick(r, treeKind(nearForestBiome(x, y), roll2)));
             nT++;
             continue;
@@ -485,6 +528,7 @@ export function buildSymbols(world: World): Symbols {
   return {
     lod: (level) => (cache[level] ??= placeLod(level)),
     stats: { mountains: nMountains, hills: nHills, trees, grass: grassN, reeds: reedsN, stipple: stippleN, slope: slopeN },
+    forest: forestOutline(world),
   };
 }
 
@@ -548,13 +592,14 @@ export function instanceBox(list: Instances, i: number): { x0: number; y0: numbe
 export interface SymbolData {
   lods: [Instances, Instances, Instances];
   stats: Symbols['stats'];
+  forest: Float32Array[];
 }
 
 export function buildSymbolData(world: World): SymbolData {
   const s = buildSymbols(world);
-  return { lods: [s.lod(0), s.lod(1), s.lod(2)], stats: s.stats };
+  return { lods: [s.lod(0), s.lod(1), s.lod(2)], stats: s.stats, forest: s.forest };
 }
 
 export function symbolsFromData(d: SymbolData): Symbols {
-  return { lod: (level) => d.lods[level], stats: d.stats };
+  return { lod: (level) => d.lods[level], stats: d.stats, forest: d.forest };
 }

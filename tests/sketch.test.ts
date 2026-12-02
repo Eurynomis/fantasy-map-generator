@@ -307,3 +307,21 @@ describe('towns and realms after a sketch', () => {
     for (const k of next.political.kingdoms) expect(k.capital === -1 || live.has(k.capital), k.name).toBe(true);
   });
 });
+
+describe('sketch speed', () => {
+  it('builds a map-sized outline on a Huge map in a few seconds at most (was 7 s)', () => {
+    const HW = 1024;
+    const HH = 683;
+    const h = blankWorld({ ...params, width: HW, height: HH }).heights.slice();
+    // A wobbly freehand outline over most of the map, 400 points like a real drag.
+    const pts = Array.from({ length: 400 }, (_, i) => {
+      const a = (i / 400) * Math.PI * 2;
+      const r = 280 + 30 * Math.sin(5 * a);
+      return [512 + Math.cos(a) * r * 1.4, 340 + Math.sin(a) * r * 0.9] as P;
+    });
+    const t0 = performance.now();
+    applySketch(h, HW, HH, sketch(pts, { spines: [[[300, 340], [700, 300]]] }), 'seed-a');
+    // About 1.3 s here; the limit leaves room for slower CI machines and still catches the old 6.6 s.
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+});

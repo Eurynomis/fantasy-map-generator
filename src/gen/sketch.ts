@@ -77,14 +77,83 @@ function distToLine(p: P[], x: number, y: number, closed: boolean): number {
   return d;
 }
 
-function insidePoly(p: P[], x: number, y: number): boolean {
-  let hit = false;
-  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-    const [xi, yi] = p[i];
-    const [xj, yj] = p[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+/**
+ * Signed distance (cells) to the outline over the rectangle `r`: + inside, −
+ * outside. Inside by scanline (even-odd), distance by a two-pass chamfer
+ * transform from the cells on the edge, so the cost follows the area only.
+ */
+function signedField(poly: P[], r: Rect): { f: Float32Array; w: number; h: number } {
+  const w = r.x1 - r.x0 + 1;
+  const h = r.y1 - r.y0 + 1;
+  const inside = new Uint8Array(w * h);
+  const xs: number[] = [];
+  for (let j = 0; j < h; j++) {
+    const y = r.y0 + j;
+    xs.length = 0;
+    for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+      const [xi, yi] = poly[i];
+      const [xk, yk] = poly[k];
+      if (yi > y !== yk > y) xs.push(((xk - xi) * (y - yi)) / (yk - yi) + xi);
+    }
+    xs.sort((a, b) => a - b);
+    for (let n = 0; n + 1 < xs.length; n += 2) {
+      const a = Math.max(0, Math.ceil(xs[n] - r.x0));
+      const b = Math.min(w - 1, Math.floor(xs[n + 1] - r.x0));
+      for (let i = a; i <= b; i++) inside[j * w + i] = 1;
+    }
   }
-  return hit;
+  const BIG = 1e6;
+  const d = new Float32Array(w * h);
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const c = j * w + i;
+      const m = inside[c];
+      const edge = (i > 0 && inside[c - 1] !== m) || (i < w - 1 && inside[c + 1] !== m) || (j > 0 && inside[c - w] !== m) || (j < h - 1 && inside[c + w] !== m);
+      d[c] = edge ? 0.5 : BIG;
+    }
+  const D = Math.SQRT2;
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const c = j * w + i;
+      let v = d[c];
+      if (i > 0) v = Math.min(v, d[c - 1] + 1);
+      if (j > 0) {
+        v = Math.min(v, d[c - w] + 1);
+        if (i > 0) v = Math.min(v, d[c - w - 1] + D);
+        if (i < w - 1) v = Math.min(v, d[c - w + 1] + D);
+      }
+      d[c] = v;
+    }
+  for (let j = h - 1; j >= 0; j--)
+    for (let i = w - 1; i >= 0; i--) {
+      const c = j * w + i;
+      let v = d[c];
+      if (i < w - 1) v = Math.min(v, d[c + 1] + 1);
+      if (j < h - 1) {
+        v = Math.min(v, d[c + w] + 1);
+        if (i < w - 1) v = Math.min(v, d[c + w + 1] + D);
+        if (i > 0) v = Math.min(v, d[c + w - 1] + D);
+      }
+      d[c] = v;
+    }
+  for (let c = 0; c < d.length; c++) if (!inside[c]) d[c] = -d[c];
+  return { f: d, w, h };
+}
+
+/** Bilinear sample of the signed field at a cell position (far outside beyond the rectangle). */
+function sampleField(sf: { f: Float32Array; w: number; h: number }, r: Rect, x: number, y: number): number {
+  const fx = x - r.x0;
+  const fy = y - r.y0;
+  if (fx < 0 || fy < 0 || fx > sf.w - 1 || fy > sf.h - 1) return -1e3;
+  const i = Math.min(sf.w - 2, Math.floor(fx));
+  const j = Math.min(sf.h - 2, Math.floor(fy));
+  if (i < 0 || j < 0) return sf.f[0];
+  const tx = fx - i;
+  const ty = fy - j;
+  const c = j * sf.w + i;
+  const a = sf.f[c] + (sf.f[c + 1] - sf.f[c]) * tx;
+  const b = sf.f[c + sf.w] + (sf.f[c + sf.w + 1] - sf.f[c + sf.w]) * tx;
+  return a + (b - a) * ty;
 }
 
 /**
@@ -138,6 +207,16 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
   if (rect.x0 > rect.x1 || rect.y0 > rect.y1) return null;
 
   const spines = (sketch.spines ?? []).map((s) => thin(s, 1)).filter((s) => s.length >= 2);
+  // Distance field over the rectangle plus the warp's reach, so warped lookups stay inside it.
+  const reach = Math.ceil(warpAmp) + 2;
+  const fieldRect: Rect = { x0: rect.x0 - reach, y0: rect.y0 - reach, x1: rect.x1 + reach, y1: rect.y1 + reach };
+  const field = signedField(poly, fieldRect);
+  const spineBoxes = spines.map((sp) => ({
+    x0: Math.min(...sp.map((q) => q[0])),
+    y0: Math.min(...sp.map((q) => q[1])),
+    x1: Math.max(...sp.map((q) => q[0])),
+    y1: Math.max(...sp.map((q) => q[1])),
+  }));
   // Mountain height grows with the shape: hills on an islet, high peaks on a continent.
   const peak = Math.max(0.3, Math.min(1, size / 110));
   const ns = 1 / Math.max(W, H); // noise space, like Generate's
@@ -148,8 +227,7 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
       const ny = y * ns;
       const wx = x + fbm(warpX, x * warpF, y * warpF, 3) * warpAmp;
       const wy = y + fbm(warpY, x * warpF, y * warpF, 3) * warpAmp;
-      const sign = insidePoly(poly, wx, wy) ? 1 : -1;
-      const d = sign * distToLine(poly, wx, wy, true) + fbm(edgeN, x * edgeF, y * edgeF, 3) * edgeAmp;
+      const d = sampleField(field, fieldRect, wx, wy) + fbm(edgeN, x * edgeF, y * edgeF, 3) * edgeAmp;
       const c = y * W + x;
       const old = heights[c];
 
@@ -169,9 +247,14 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
       const rid = ridged(ridgeN, nx * 5.5 + 3.3, ny * 5.5 - 1.7, 5);
       let h = plain + rid * rid * 0.75 * peak * inland;
       if (spines.length) {
-        let ds = Infinity;
-        for (const s of spines) ds = Math.min(ds, distToLine(s, x, y, false));
         const width = 3 + size * 0.06;
+        // Beyond four widths a spine adds nothing: skip the exact distance there.
+        let ds = Infinity;
+        for (let k = 0; k < spines.length; k++) {
+          const b = spineBoxes[k];
+          if (x < b.x0 - 4 * width || x > b.x1 + 4 * width || y < b.y0 - 4 * width || y > b.y1 + 4 * width) continue;
+          ds = Math.min(ds, distToLine(spines[k], x, y, false));
+        }
         const along = Math.exp(-(ds * ds) / (2 * width * width));
         const crest = (0.62 + 0.3 * fbm(spineN, nx * 12, ny * 12, 3)) * peak * smooth(0.5, 5, d);
         // The spine is the main range: other ridges are kept lower.

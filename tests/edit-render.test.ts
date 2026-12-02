@@ -56,23 +56,25 @@ describe('editing a generated map', () => {
   });
 
   it('shows land raised by one stroke on the plains as hills', () => {
-    const world = generateWorld(params);
-    const [x, y] = openSpot(world);
-    const s = new BrushStroke(world.heights, params.width, params.height, 'raise', 6, 0.5, world.hydro.water, world.hydro.filled);
-    for (let dx = -4; dx <= 4; dx += 0.5) s.dab(x + dx, y);
+    // The spot where the bug was seen in the app (desert plains, Medium map).
+    const world = generateWorld({ ...params, width: 576, height: 384 });
+    const [x, y] = [202, 251];
+    // The tool's defaults (size 8, strength 0.5), dragged across about 35 cells as in the app.
+    const s = new BrushStroke(world.heights, 576, 384, 'raise', 8, 0.5, world.hydro.water, world.hydro.filled);
+    for (let dx = -17; dx <= 17; dx += 0.8) s.dab(x + dx, y);
     const raised = rederiveWorld(world);
     for (const level of [0, 1] as const) {
       const l = buildSymbols(raised).lod(level);
       let hills = 0;
-      for (let i = 0; i < l.n; i++) if (GLYPHS[l.g[i]].kind === 'hill' && Math.hypot(l.x[i] - x, l.y[i] - y) < 9) hills++;
-      expect(hills, `level ${level}`).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < l.n; i++) if (GLYPHS[l.g[i]].kind === 'hill' && Math.abs(l.x[i] - x) < 20 && Math.abs(l.y[i] - y) < 8) hills++;
+      expect(hills, `level ${level}`).toBeGreaterThanOrEqual(6);
     }
   });
 
   it('does not sprinkle many more hills over a map nobody edited', () => {
     const world = generateWorld({ ...params, width: 576, height: 384 });
     const stats = buildSymbols(world).stats;
-    // Hills on the untouched Medium test map before this change: 1580 (allow 10%).
+    // Hills on the untouched Medium test map before this change: 1580; now about 1690 (allow 10%).
     expect(stats.hills).toBeLessThan(1740);
   });
 });

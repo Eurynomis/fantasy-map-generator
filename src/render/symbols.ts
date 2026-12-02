@@ -323,17 +323,18 @@ export function buildSymbols(world: World): Symbols {
   const toRange = forestDistance(notRange, W, H);
   const FOOT = 7;
 
-  // Local relief: how far the ground stands above its surroundings (a ~10-cell
+  // Local relief: how far the ground stands above its surroundings (a ~25-cell
   // neighbourhood). A bump raised on the plains is drawn as hills even below the
   // hill level; gently rolling ground stays plain.
   const relief0 = new Float32Array(W * H);
   {
-    let soft: Float32Array = new Float32Array(W * H);
-    for (let c = 0; c < soft.length; c++) soft[c] = Math.max(0, heights[c]);
-    for (let k = 0; k < 6; k++) soft = blur3(soft, W, H);
-    for (let c = 0; c < soft.length; c++) relief0[c] = Math.max(0, heights[c]) - soft[c];
+    const land = new Float32Array(W * H);
+    for (let c = 0; c < land.length; c++) land[c] = Math.max(0, heights[c]);
+    // Two separable box blurs of radius 12: wider than a brush stroke, so a whole raised patch stands out.
+    const soft = boxBlur(boxBlur(land, W, H, 12), W, H, 12);
+    for (let c = 0; c < soft.length; c++) relief0[c] = land[c] - soft[c];
   }
-  const RELIEF = 0.035;
+  const RELIEF = 0.06;
 
   // Base line (in cells) of the frontmost mountain placed so far in each column,
   // so that every new row only covers the lower part of the one behind it.
@@ -559,6 +560,30 @@ export function buildSymbols(world: World): Symbols {
     stats: { mountains: nMountains, hills: nHills, trees, grass: grassN, reeds: reedsN, stipple: stippleN, slope: slopeN },
     forest: forestOutline(world),
   };
+}
+
+/** Separable box blur of radius `r` (clamped at the edges), O(N) whatever the radius. */
+function boxBlur(src: Float32Array, W: number, H: number, r: number): Float32Array {
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < H; y++) {
+    let sum = 0;
+    const row = y * W;
+    for (let x = -r; x <= r; x++) sum += src[row + Math.min(W - 1, Math.max(0, x))];
+    for (let x = 0; x < W; x++) {
+      tmp[row + x] = sum / (2 * r + 1);
+      sum += src[row + Math.min(W - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += tmp[Math.min(H - 1, Math.max(0, y)) * W + x];
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = sum / (2 * r + 1);
+      sum += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x];
+    }
+  }
+  return out;
 }
 
 /** Chamfer distance from every cell of `mask` (value 1) to the nearest cell outside it. */

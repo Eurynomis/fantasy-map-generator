@@ -271,8 +271,10 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
 
 /** Fewer new land cells than this (a sliver along an old coast, an islet) get no towns of their own. */
 const MIN_NEW_LAND = 300;
-/** New land of at least this many cells (but under MIN_NEW_LAND) gets one village, if it has room. */
+/** A new islet (touching no old land) of at least this many cells (under MIN_NEW_LAND) gets one village, if it has room. */
 const MIN_VILLAGE_LAND = 8;
+/** A bump or strip added to an existing coast needs this many new cells for its own village. */
+const MIN_COAST_VILLAGE_LAND = 30;
 /** A village needs this many dry cells in the 3 × 3 round it (itself included): not a one-cell spit. */
 const MIN_VILLAGE_DRY = 4;
 /** New towns keep at least this far (cells) from existing ones. */
@@ -324,7 +326,25 @@ export function sketchWorld(world: World, sketch: Sketch): World {
       fresh[c] = 1;
       freshN++;
     }
-  if (freshN >= MIN_VILLAGE_LAND && freshN < MIN_NEW_LAND) {
+  // An islet (new land touching no old land) is worth a village from 8 cells; a bump or strip added
+  // to an existing coast needs 30, as before.
+  let touchesOld = false;
+  for (let c = 0; c < fresh.length && !touchesOld; c++) {
+    if (!fresh[c]) continue;
+    const x = c % W;
+    const y = (c - x) / W;
+    for (let dy = -1; dy <= 1 && !touchesOld; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && wasLand[ny * W + nx]) {
+          touchesOld = true;
+          break;
+        }
+      }
+  }
+  const minVillage = touchesOld ? MIN_COAST_VILLAGE_LAND : MIN_VILLAGE_LAND;
+  if (freshN >= minVillage && freshN < MIN_NEW_LAND) {
     // A small island or a strip of new coast: room for one village, on its best spot.
     const score = settlementSuitability(next, rngFor(`${world.params.seed}#sketch-village`));
     let best = -1;

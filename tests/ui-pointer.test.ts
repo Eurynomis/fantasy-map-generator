@@ -25,8 +25,12 @@ function fakeRenderer(): Renderer {
     placed: [],
     placedNotes: [],
     placedFeatures: [],
-    decorAt: (wx: number, wy: number) => (Math.hypot(wx - 30, wy - 20) < 2 ? { kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 } } : null),
-    findDecor: () => ({ kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 } }),
+    decorAt: (wx: number, wy: number) => (Math.hypot(wx - 30, wy - 20) < 2 ? { kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 }, look: { variant: 1 } } : null),
+    findDecor: () => ({ kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 }, look: { variant: 1 } }),
+    hidden: false,
+    decorHiddenAt() {
+      return (r as unknown as { hidden: boolean }).hidden;
+    },
     highlightDecor: null,
     viewSize: { width: 800, height: 600 },
     fitZoom: () => 4,
@@ -232,7 +236,7 @@ describe('moving a generated decoration', () => {
     expect(picked).toEqual([]);
     expect(toasts).toEqual([]);
     expect(doc.undoLabel).toBe('Move windmill');
-    expect(doc.world.notes?.decor).toEqual([{ kind: 'windmill', ox: 30, oy: 20, x: lx / 4, y: ly / 4 }]);
+    expect(doc.world.notes?.decor).toEqual([{ kind: 'windmill', ox: 30, oy: 20, x: lx / 4, y: ly / 4, v: 1 }]);
     doc.undo();
     expect(doc.world.notes?.decor ?? []).toHaveLength(0);
   });
@@ -248,5 +252,17 @@ describe('moving a generated decoration', () => {
     fire('pointerup', sea![0] * 4, sea![1] * 4);
     expect(doc.undoLabel).toBeUndefined();
     expect(toasts.join()).toMatch(/dry land/);
+  });
+
+  it('does not drop it where a name or a town would hide it, and says why', () => {
+    const { doc, renderer, tools, fire, toasts } = setup();
+    (renderer as unknown as { hidden: boolean }).hidden = true;
+    tools.setTool('select');
+    const [lx, ly] = landPoint();
+    fire('pointerdown', 120, 80);
+    for (let i = 1; i <= 6; i++) fire('pointermove', 120 + ((lx - 120) * i) / 6, 80 + ((ly - 80) * i) / 6);
+    fire('pointerup', lx, ly);
+    expect(doc.undoLabel).toBeUndefined();
+    expect(toasts.join()).toMatch(/in the way/);
   });
 });

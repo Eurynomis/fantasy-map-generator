@@ -10,7 +10,9 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
-import { applyDecor, type DecorKind, type PlacedDecor } from '../gen/notes';
+import { applyDecor, type DecorKind, type DecorLook, type PlacedDecor } from '../gen/notes';
+
+const lookOf = (d: { variant: number; size?: number; flip?: boolean }): DecorLook => ({ variant: d.variant, ...(d.size !== undefined ? { size: d.size } : {}), ...(d.flip !== undefined ? { flip: d.flip } : {}) });
 import type { Landmark } from '../gen/landmarks';
 import type { SeaDecor } from '../gen/features';
 import { drawAreaTexts, drawGrid, drawLegend, drawPins, legendLayout, type PlacedNote } from './notes';
@@ -100,6 +102,8 @@ export interface DecorHit {
   x: number;
   y: number;
   box: { x0: number; y0: number; x1: number; y1: number };
+  /** Its picture, to keep with a move. */
+  look: DecorLook;
 }
 
 export class Renderer {
@@ -1189,8 +1193,8 @@ export class Renderer {
       edits,
       marks,
       sea,
-      landmarks: applyDecor([...(marks ?? [])], edits).sort((p, q) => p.y - q.y),
-      seaList: applyDecor([...(sea ?? [])], edits),
+      landmarks: applyDecor([...(marks ?? [])], edits, ['windmill', 'church', 'tower', 'ruin']).sort((p, q) => p.y - q.y),
+      seaList: applyDecor([...(sea ?? [])], edits, ['ship', 'serpent']),
     };
   }
 
@@ -1208,6 +1212,14 @@ export class Renderer {
     if (!this.style.symbols || this.quickFrame) return false;
     const px = this.camera.zoom * (this.canvas.width / this.cssW);
     return sea ? this.layers.seaDecor && !!this.features : this.layers.symbols && !!this.roads && px >= LOD_PX[0];
+  }
+
+  /** Would a decoration of this kind and look, standing at (x, y), be left out of the picture (under a name, a town, the title…)? */
+  decorHiddenAt(kind: DecorKind, look: DecorLook, x: number, y: number): boolean {
+    const sea = kind === 'ship' || kind === 'serpent';
+    if (sea ? !this.decorVisible(true) : !this.decorVisible(false)) return false;
+    const b = this.decorBox({ kind, x, y, variant: look.variant, size: look.size ?? 6, flip: look.flip ?? false, ox: x, oy: y } as unknown as PlacedDecor<SeaDecor>);
+    return sea ? this.seaDecorHidden(b) : this.landmarkKeepOut.some((k) => k.x0 < b.x1 && k.x1 > b.x0 && k.y0 < b.y1 && k.y1 > b.y0);
   }
 
   /** Would a ship or serpent in this box be left out of the picture (title, compass, scale bar)? */
@@ -1237,7 +1249,7 @@ export class Renderer {
         const dist = Math.hypot(wx - d.x, wy - (b.y0 + b.y1) / 2);
         if (dist < best) {
           best = dist;
-          hit = { kind: d.kind as DecorKind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: b };
+          hit = { kind: d.kind as DecorKind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: b, look: lookOf(d) };
         }
       }
     };
@@ -1249,7 +1261,7 @@ export class Renderer {
   /** A decoration by kind and generated spot, wherever it stands now (null if it is gone). */
   findDecor(kind: DecorKind, ox: number, oy: number): DecorHit | null {
     for (const d of [...this.placedLandmarks(), ...this.placedSea()] as (PlacedDecor<Landmark> | PlacedDecor<SeaDecor>)[])
-      if (d.kind === kind && Math.abs(d.ox - ox) < 0.5 && Math.abs(d.oy - oy) < 0.5) return { kind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: this.decorBox(d) };
+      if (d.kind === kind && Math.abs(d.ox - ox) < 0.5 && Math.abs(d.oy - oy) < 0.5) return { kind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: this.decorBox(d), look: lookOf(d) };
     return null;
   }
 

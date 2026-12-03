@@ -412,3 +412,22 @@ describe('tidying up after a sketch', () => {
     expect(spit.political.settlements).toHaveLength(0);
   });
 });
+
+describe('small bumps on an existing coast', () => {
+  it('get no village under 30 new cells, but an islet of the same size does', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const base = sketchWorld(blankWorld(params), sketch(circle(144, 96, 45)));
+    const count = (w: typeof base) => w.political.settlements.length;
+    // A small bump on the west coast: new land joined to the old.
+    const R = 45;
+    const bump = sketchWorld(base, sketch(circle(144 - R + 1, 96, 3.4, 16), { roughness: 0 }));
+    let fresh = 0;
+    for (let c = 0; c < bump.heights.length; c++) if (bump.hydro.water[c] === 0 && base.hydro.water[c] !== 0) fresh++;
+    expect(fresh).toBeGreaterThanOrEqual(8);
+    expect(fresh).toBeLessThan(30);
+    expect(count(bump)).toBe(count(base));
+    // The same size out at sea is an islet: a village.
+    const isle = sketchWorld(base, sketch(circle(144 + R + 20, 96, 3.4, 16), { roughness: 0 }));
+    expect(count(isle)).toBe(count(base) + 1);
+  });
+});

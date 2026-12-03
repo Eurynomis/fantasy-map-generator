@@ -65,6 +65,17 @@ export interface DecorEdit {
   oy: number;
   x?: number;
   y?: number;
+  /** What it looked like (picture variant; width in cells and facing for ships), so a moved one is still drawn if the generator stops making it. */
+  v?: number;
+  s?: number;
+  f?: boolean;
+}
+
+/** How a moved decoration looks, kept with the edit. */
+export interface DecorLook {
+  variant: number;
+  size?: number;
+  flip?: boolean;
 }
 
 const DECOR_TOL = 0.35;
@@ -73,13 +84,23 @@ const sameDecor = (e: DecorEdit, kind: string, x: number, y: number) => e.kind =
 /** A generated decoration with where it stands now; `ox`, `oy` are where it was generated. */
 export type PlacedDecor<T> = T & { ox: number; oy: number };
 
-/** The generated decorations after the user's edits: deleted ones dropped, moved ones moved. */
-export function applyDecor<T extends { kind: string; x: number; y: number }>(items: T[], edits: DecorEdit[] | undefined): PlacedDecor<T>[] {
+/**
+ * The generated decorations after the user's edits: deleted ones dropped, moved ones moved. Of the
+ * `kinds` given, a moved one the generator no longer makes (adding a town reshuffles the landmarks) is
+ * still drawn where the user put it, from the look kept with the edit, so a move is never lost.
+ */
+export function applyDecor<T extends { kind: string; x: number; y: number }>(items: T[], edits: DecorEdit[] | undefined, kinds: readonly string[] = []): PlacedDecor<T>[] {
   const out: PlacedDecor<T>[] = [];
+  const used = new Set<DecorEdit>();
   for (const it of items) {
     const e = edits?.find((q) => sameDecor(q, it.kind, it.x, it.y));
+    if (e) used.add(e);
     if (e && e.x === undefined) continue;
     out.push({ ...it, ox: it.x, oy: it.y, ...(e && e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : {}) });
+  }
+  for (const e of edits ?? []) {
+    if (used.has(e) || e.x === undefined || e.y === undefined || !kinds.includes(e.kind)) continue;
+    out.push({ kind: e.kind, x: e.x, y: e.y, variant: e.v ?? 0, size: e.s ?? 6, flip: e.f ?? false, ox: e.ox, oy: e.oy } as unknown as PlacedDecor<T>);
   }
   return out;
 }
@@ -88,11 +109,16 @@ export function applyDecor<T extends { kind: string; x: number; y: number }>(ite
  * Record that the decoration generated at (`ox`, `oy`) now stands at `to`, or is deleted (`to` null).
  * Putting it back where it was generated drops the edit. The list is replaced, never changed in place.
  */
-export function setDecor(notes: Notes, kind: DecorKind, ox: number, oy: number, to: [number, number] | null): void {
+export function setDecor(notes: Notes, kind: DecorKind, ox: number, oy: number, to: [number, number] | null, look?: DecorLook): void {
   const rest = (notes.decor ?? []).filter((e) => !sameDecor(e, kind, ox, oy));
   const r = (v: number) => Math.round(v * 10) / 10;
   const back = to && Math.hypot(to[0] - ox, to[1] - oy) < 0.15;
-  if (!back) rest.push(to ? { kind, ox: r(ox), oy: r(oy), x: r(to[0]), y: r(to[1]) } : { kind, ox: r(ox), oy: r(oy) });
+  if (!back)
+    rest.push(
+      to
+        ? { kind, ox: r(ox), oy: r(oy), x: r(to[0]), y: r(to[1]), ...(look ? { v: look.variant, ...(look.size !== undefined ? { s: look.size } : {}), ...(look.flip !== undefined ? { f: look.flip } : {}) } : {}) }
+        : { kind, ox: r(ox), oy: r(oy) },
+    );
   notes.decor = rest.slice(-MAX_DECOR_EDITS);
 }
 

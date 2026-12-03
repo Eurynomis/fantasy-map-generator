@@ -9,7 +9,7 @@ import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
-import { DECOR_NAMES, setDecor, type DecorKind, addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
+import { DECOR_NAMES, setDecor, type DecorKind, type DecorLook, addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
 export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city' | 'pin' | 'text' | 'measure';
 
@@ -139,7 +139,7 @@ export class Tools {
   /** Dragging a grip of the selected area name: its curve as it was, and which grip. */
   private gripDrag: { id: number; grip: number; orig: [number, number][]; moved: boolean; sx: number; sy: number } | null = null;
   /** Dragging a windmill, ship…: the ghost follows the pointer, the move is made on release. */
-  private decorDrag: { kind: DecorKind; ox: number; oy: number; gx: number; gy: number; sx: number; sy: number; moved: boolean; to: [number, number] } | null = null;
+  private decorDrag: { kind: DecorKind; look: DecorLook; ox: number; oy: number; gx: number; gy: number; sx: number; sy: number; moved: boolean; to: [number, number] } | null = null;
   private pinDrag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private spaceDown = false;
   private mouse: { x: number; y: number } | null = null;
@@ -641,7 +641,7 @@ export class Tools {
         const [wx0, wy0] = this.host.renderer.screenToWorld(p.x, p.y);
         const d = this.hostDecorAt(wx0, wy0);
         if (!d) return false;
-        this.decorDrag = { kind: d.kind, ox: d.ox, oy: d.oy, gx: wx0 - d.x, gy: wy0 - d.y, sx: p.x, sy: p.y, moved: false, to: [d.x, d.y] };
+        this.decorDrag = { kind: d.kind, look: d.look, ox: d.ox, oy: d.oy, gx: wx0 - d.x, gy: wy0 - d.y, sx: p.x, sy: p.y, moved: false, to: [d.x, d.y] };
         return true;
       }
       this.drag = { id, moved: false, sx: p.x, sy: p.y };
@@ -791,8 +791,13 @@ export class Tools {
           renderer.requestOverlay();
           return;
         }
+        if (renderer.decorHiddenAt(d.kind, d.look, d.to[0], d.to[1])) {
+          this.host.toast('A name or a town is in the way there: it would be hidden. Drop it in a clear spot.');
+          renderer.requestOverlay();
+          return;
+        }
         doc.begin();
-        setDecor(notesOf(doc.world), d.kind, d.ox, d.oy, d.to);
+        setDecor(notesOf(doc.world), d.kind, d.ox, d.oy, d.to, d.look);
         doc.commit(`Move ${DECOR_NAMES[d.kind].toLowerCase()}`, { kind: 'meta' });
       }
       return;

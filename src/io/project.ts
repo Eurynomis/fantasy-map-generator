@@ -272,7 +272,16 @@ function readNotes(v: unknown, params: MapParams): Notes | undefined {
     if (!d || !DECOR_KINDS.includes(d.kind as DecorKind) || !inMap(d.ox, d.oy)) continue;
     const moved = d.x !== undefined || d.y !== undefined;
     if (moved && !inMap(d.x, d.y)) continue;
-    decor.push(moved ? { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number, x: d.x as number, y: d.y as number } : { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number });
+    const base = { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number };
+    if (!moved) {
+      decor.push(base);
+      continue;
+    }
+    const look: Partial<DecorEdit> = {};
+    if (Number.isInteger(d.v) && (d.v as number) >= 0 && (d.v as number) < 20) look.v = d.v as number;
+    if (typeof d.s === 'number' && Number.isFinite(d.s)) look.s = Math.min(40, Math.max(1, d.s));
+    if (typeof d.f === 'boolean') look.f = d.f;
+    decor.push({ ...base, x: d.x as number, y: d.y as number, ...look });
   }
   n.decor = decor;
   return n;

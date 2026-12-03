@@ -274,23 +274,36 @@ describe('moving and deleting generated decorations', () => {
     setDecor(n, 'windmill', 50, 40, [50, 40]);
     expect(n.decor).toHaveLength(0);
   });
-  it('ignores an edit whose decoration is no longer generated', () => {
+  it('ignores a deletion whose decoration is no longer generated', () => {
     const n = emptyNotes();
     setDecor(n, 'tower', 10, 10, null);
-    expect(applyDecor(items, n.decor)).toHaveLength(3);
+    expect(applyDecor(items, n.decor, ['windmill', 'church', 'tower', 'ruin'])).toHaveLength(3);
+  });
+  it('still draws a moved decoration the generator stopped making, from the look kept with the move', () => {
+    const n = emptyNotes();
+    setDecor(n, 'church', 12, 13, [20, 21], { variant: 1 });
+    setDecor(n, 'ship', 5, 6, [8, 9], { variant: 0, size: 6, flip: true });
+    const land = applyDecor(items, n.decor, ['windmill', 'church', 'tower', 'ruin']);
+    expect(land).toHaveLength(4);
+    expect(land.find((d) => d.x === 20)).toMatchObject({ kind: 'church', y: 21, ox: 12, oy: 13, variant: 1 });
+    const sea = applyDecor([] as { kind: string; x: number; y: number }[], n.decor, ['ship', 'serpent']);
+    expect(sea).toEqual([{ kind: 'ship', x: 8, y: 9, variant: 0, size: 6, flip: true, ox: 5, oy: 6 }]);
+    // Deleting it again removes it for good.
+    setDecor(n, 'church', 12, 13, null);
+    expect(applyDecor(items, n.decor, ['windmill', 'church', 'tower', 'ruin'])).toHaveLength(3);
   });
   it('is one undo step, survives the project file, and drops malformed edits', async () => {
     const doc = new MapDoc(generateWorld(params));
     doc.begin();
-    setDecor(notesOf(doc.world), 'church', 70, 41, [72, 43]);
+    setDecor(notesOf(doc.world), 'church', 70, 41, [72, 43], { variant: 1 });
     expect(doc.commit('Move church', { kind: 'meta' })).toBe(true);
     doc.undo();
     expect(doc.world.notes?.decor ?? []).toHaveLength(0);
     doc.redo();
-    expect(doc.world.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43 }]);
+    expect(doc.world.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43, v: 1 }]);
     const o = JSON.parse(JSON.stringify(await serializeProject(doc.world)));
     o.notes.decor.push({ kind: 'dragon', ox: 1, oy: 1 }, { kind: 'ship', ox: 5, oy: 5, x: 9999, y: 1 }, { kind: 'ship', ox: -3, oy: 2 }, 7);
     const back = (await parseProject(JSON.stringify(o))).world;
-    expect(back.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43 }]);
+    expect(back.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43, v: 1 }]);
   });
 });

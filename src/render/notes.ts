@@ -1,4 +1,5 @@
 import { gridSegments, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
+import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
 import type { DecorLayout } from './decorations';
 import { layout, letterWidths, soften, toScreen } from './feature-labels';
@@ -30,10 +31,17 @@ export function drawGrid(ctx: CanvasRenderingContext2D, notes: Notes | undefined
     ctx.moveTo(seg[i], seg[i + 1]);
     ctx.lineTo(seg[i + 2], seg[i + 3]);
   }
-  ctx.strokeStyle = style.labels.color;
-  ctx.globalAlpha = 0.3;
   // About one device pixel, a little more when zoomed right in.
-  ctx.lineWidth = Math.min(0.25, Math.max(1, Math.min(2, pxPerUnit / 6)) / pxPerUnit);
+  const lw = Math.min(0.25, Math.max(1, Math.min(2, pxPerUnit / 6)) / pxPerUnit);
+  // A pale halo under the ink line: the grid then reads on dark forest and pale
+  // plains alike, not only over the sea.
+  ctx.strokeStyle = style.labels.halo;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = lw * 2.6;
+  ctx.stroke();
+  ctx.strokeStyle = style.labels.color;
+  ctx.globalAlpha = 0.62;
+  ctx.lineWidth = lw;
   ctx.stroke();
   ctx.restore();
 }
@@ -72,28 +80,112 @@ export function legendRows(world: World, hasRoads: boolean): LegendRow[] {
   return rows;
 }
 
-/** Where the legend goes: the corner of the map the title, compass and scale bar leave free. */
-export function legendRect(world: World, decor: DecorLayout, rows: number): { x: number; y: number; w: number; h: number; row: number } {
+type LRect = { x: number; y: number; w: number; h: number; row: number };
+
+/** Summed-area table of land cells, one per terrain (O(1) land count for any rectangle). */
+const landTables = new WeakMap<Uint8Array, Int32Array>();
+function landTable(world: World): Int32Array {
+  const water = world.hydro.water;
+  let t = landTables.get(water);
+  if (t) return t;
+  const { width: W, height: H } = world.params;
+  t = new Int32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let row = 0;
+    for (let x = 0; x < W; x++) {
+      row += water[y * W + x] === LAND ? 1 : 0;
+      t[(y + 1) * (W + 1) + x + 1] = t[y * (W + 1) + x + 1] + row;
+    }
+  }
+  landTables.set(water, t);
+  return t;
+}
+
+function landCells(world: World, r: { x: number; y: number; w: number; h: number }): number {
+  const { width: W, height: H } = world.params;
+  const t = landTable(world);
+  const x0 = Math.max(0, Math.min(W, Math.floor(r.x)));
+  const y0 = Math.max(0, Math.min(H, Math.floor(r.y)));
+  const x1 = Math.max(0, Math.min(W, Math.ceil(r.x + r.w)));
+  const y1 = Math.max(0, Math.min(H, Math.ceil(r.y + r.h)));
+  const S = W + 1;
+  return t[y1 * S + x1] - t[y0 * S + x1] - t[y1 * S + x0] + t[y0 * S + x0];
+}
+
+const legendCache = new WeakMap<World, { key: string; rect: LRect }>();
+
+/**
+ * Where the legend goes: along the map's edge, where it hides the least. Every
+ * spot along each edge is tried at full size and a little smaller; a spot that
+ * touches the title, compass or scale bar is out, then towns under it cost the
+ * most (a capital most of all), then land. Open sea is free.
+ */
+export function legendRect(world: World, decor: DecorLayout, rows: number): LRect {
+  const key = `${rows}|${decor.title.x},${decor.title.y},${decor.title.w},${decor.compass.x},${decor.compass.y},${decor.scale.x},${decor.scale.y}|${world.political.settlements.map((s) => `${s.x},${s.y}${s.kind[0]}`).join(';')}`;
+  const hit = legendCache.get(world);
+  if (hit && hit.key === key) return hit.rect;
+  const rect = placeLegend(world, decor, rows);
+  legendCache.set(world, { key, rect });
+  return rect;
+}
+
+function placeLegend(world: World, decor: DecorLayout, rows: number): LRect {
   const { width: W, height: H } = world.params;
   const m = Math.min(W, H);
   const pad = m * 0.035;
-  const row = m * 0.034;
-  const w = m * 0.27;
-  const h = row * (rows + 1.5);
   const taken = [
     { x: decor.title.x, y: decor.title.y, w: decor.title.w, h: decor.title.h },
     { x: decor.compass.x - decor.compass.r * 1.2, y: decor.compass.y - decor.compass.r * 1.3, w: decor.compass.r * 2.4, h: decor.compass.r * 2.6 },
     { x: decor.scale.x, y: decor.scale.y, w: decor.scale.len, h: decor.scale.h },
   ];
-  const at = (c: string) => ({ x: c[1] === 'l' ? pad : W - pad - w, y: c[0] === 't' ? pad : H - pad - h });
-  const hit = (r: { x: number; y: number }) => taken.filter((t) => r.x < t.x + t.w && r.x + w > t.x && r.y < t.y + t.h && r.y + h > t.y).length;
-  const corner = ['bl', 'br', 'tl', 'tr'].sort((a, b) => hit(at(a)) - hit(at(b)))[0];
-  return { ...at(corner), w, h, row };
+  const towns = world.political.settlements;
+  const fullArea = m * 0.27 * m * 0.034 * (rows + 1.5);
+  let best: LRect | null = null;
+  let bestCost = Infinity;
+  for (const size of [1, 0.85, 0.72]) {
+    const row = m * 0.034 * size;
+    const w = m * 0.27 * size;
+    const h = row * (rows + 1.5);
+    if (w > W - 2 * pad || h > H - 2 * pad) continue;
+    const spots: { x: number; y: number }[] = [];
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const x = pad + ((W - 2 * pad - w) * i) / steps;
+      const y = pad + ((H - 2 * pad - h) * i) / steps;
+      spots.push({ x, y: pad }, { x, y: H - pad - h }, { x: pad, y }, { x: W - pad - w, y });
+    }
+    for (const r of spots) {
+      if (taken.some((t) => r.x < t.x + t.w && r.x + w > t.x && r.y < t.y + t.h && r.y + h > t.y)) continue;
+      // Towns a little round the box count too: their pictures and names spill over it.
+      const mx = row * 1.2;
+      let cost = landCells(world, { x: r.x, y: r.y, w, h });
+      for (const s of towns) {
+        if (s.x < r.x - mx || s.x > r.x + w + mx || s.y < r.y - mx || s.y > r.y + h + mx) continue;
+        cost += s.kind === 'capital' ? 40000 : s.kind === 'village' ? 4000 : 12000;
+      }
+      // A smaller legend is harder to read: only worth it when it hides much less.
+      cost += (1 - size) * fullArea * 0.6;
+      // Corners read best: a small nudge towards them when two spots are equal.
+      const edgeX = Math.min(r.x - pad, W - pad - w - r.x);
+      const edgeY = Math.min(r.y - pad, H - pad - h - r.y);
+      cost += (Math.min(edgeX, edgeY) / m) * 4;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { x: r.x, y: r.y, w, h, row };
+      }
+    }
+  }
+  if (best) return best;
+  // Nothing is free of the title, compass and scale bar (a tiny map): bottom left, small.
+  const row = m * 0.034 * 0.72;
+  const w = m * 0.27 * 0.72;
+  const h = row * (rows + 1.5);
+  return { x: pad, y: H - pad - h, w, h, row };
 }
 
 export interface LegendLayout {
   rows: LegendRow[];
-  rect: { x: number; y: number; w: number; h: number; row: number };
+  rect: LRect;
 }
 
 /** The legend's rows and rectangle (cells), or null when it is off or there is nothing to list. */
@@ -208,6 +300,9 @@ const path = (d: string) => {
   return p;
 };
 
+/** Pin badge radius in screen px (times the UI scale). */
+export const PIN_RADIUS = 12;
+
 /** A pin's badge: a paper disc with an ink ring and the icon. */
 export function drawPinIcon(ctx: CanvasRenderingContext2D, kind: PinKind, x: number, y: number, r: number, style: MapStyle, ring = r * 0.12): void {
   ctx.save();
@@ -218,7 +313,7 @@ export function drawPinIcon(ctx: CanvasRenderingContext2D, kind: PinKind, x: num
   ctx.lineWidth = ring;
   ctx.strokeStyle = style.settlement.stroke;
   ctx.stroke();
-  const k = (r * 1.45) / 24;
+  const k = (r * 1.6) / 24;
   ctx.translate(x - 12 * k, y - 12.4 * k);
   ctx.scale(k, k);
   const icon = ICONS[kind];
@@ -245,8 +340,9 @@ export interface PlacedNote {
 export function drawPins(ctx: CanvasRenderingContext2D, notes: Notes | undefined, style: MapStyle, view: ScreenView, avoid: Box[], highlight: number): PlacedNote[] {
   const out: PlacedNote[] = [];
   if (!notes?.pins.length) return out;
-  const r = 8.5 * view.ui;
-  const size = 11.5 * view.ui;
+  // The badge is a little taller than the name beside it, so the icon reads at a glance.
+  const r = PIN_RADIUS * view.ui;
+  const size = 12 * view.ui;
   ctx.save();
   ctx.font = `italic 600 ${size}px ${style.labels.font}`;
   ctx.textBaseline = 'middle';

@@ -163,6 +163,42 @@ describe('legend', () => {
   });
 });
 
+describe('legend placement', () => {
+  it('hides no town or castle on ember-vale-5894 (Medium), and as little land as it can', () => {
+    const w = generateWorld({ ...DEFAULT_PARAMS, seed: 'ember-vale-5894', width: 576, height: 384 });
+    const d = layoutDecorations(w, fakeCtx(), VINTAGE);
+    const n = legendRows(w, true).length;
+    const r = legendRect(w, d, n);
+    // No settlement (with a margin for its picture) under the box.
+    const m = r.row;
+    const under = w.political.settlements.filter((s) => s.x > r.x - m && s.x < r.x + r.w + m && s.y > r.y - m && s.y < r.y + r.h + m);
+    expect(under.map((s) => s.name)).toEqual([]);
+    // The old rule (first free corner) put it over the bottom-left realm; this spot hides less land than any corner of the same size.
+    let land = 0;
+    let cornerBest = Infinity;
+    const count = (x: number, y: number) => {
+      let k = 0;
+      for (let yy = Math.floor(y); yy < y + r.h; yy++) for (let xx = Math.floor(x); xx < x + r.w; xx++) if (w.hydro.water[yy * 576 + xx] === 0) k++;
+      return k;
+    };
+    land = count(r.x, r.y);
+    const pad = 384 * 0.035;
+    for (const [x, y] of [[pad, pad], [576 - pad - r.w, pad], [pad, 384 - pad - r.h], [576 - pad - r.w, 384 - pad - r.h]]) cornerBest = Math.min(cornerBest, count(x, y));
+    expect(land).toBeLessThanOrEqual(cornerBest);
+  });
+
+  it('is remembered for the same map, and moves when a town is founded under it', () => {
+    const w = generateWorld({ ...params, seed: 'ember-vale-5894' });
+    const d = layoutDecorations(w, fakeCtx(), VINTAGE);
+    const a = legendRect(w, d, 6);
+    expect(legendRect(w, d, 6)).toBe(a);
+    w.political.settlements.push({ id: 9999, name: 'Here', kind: 'capital', x: Math.round(a.x + a.w / 2), y: Math.round(a.y + a.h / 2), kingdom: -1, port: false, population: 1 });
+    const b = legendRect(w, d, 6);
+    expect(b).not.toBe(a);
+    expect(b.x !== a.x || b.y !== a.y || b.w !== a.w).toBe(true);
+  });
+});
+
 describe('pins on the map', () => {
   it('put their names where nothing else is', () => {
     const n = emptyNotes();

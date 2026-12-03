@@ -59,6 +59,11 @@ body {
 #app {
   position: relative;
   height: 100%;
+  /* Nothing may make the page itself scrollable: a cached map frame or a card that
+     sticks out would otherwise let the body scroll (and stay scrolled) when a
+     button takes focus. clip, unlike hidden, cannot be scrolled from script either. */
+  overflow: hidden;
+  overflow: clip;
 }
 
 :focus-visible {
@@ -544,6 +549,8 @@ input[type='checkbox'] {
 #viewport {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  overflow: clip;
 }
 
 @media (min-width: 900px) {

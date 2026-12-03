@@ -142,7 +142,10 @@ export class Tools {
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') this.spaceDown = false;
+      if (e.key === 'Alt' && this.tool === 'level') e.preventDefault();
     });
+    // Space let go in another window: forget it, or every drag would pan.
+    window.addEventListener('blur', () => (this.spaceDown = false));
   }
 
   // ------------------------------------------------------------------ UI
@@ -434,6 +437,9 @@ export class Tools {
     // Typing in a field never triggers a tool; a ticked checkbox or a slider with focus doesn't block them.
     const typing = target && (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || (target.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'button'].includes((target as HTMLInputElement).type)));
     if (typing) return;
+    // Alt+click picks the Level height: keep the Alt key from opening the browser's menu bar
+    // (Windows, Linux), which takes the focus away from the map.
+    if (e.key === 'Alt' && this.tool === 'level') e.preventDefault();
     if (e.code === 'Space') {
       this.spaceDown = true;
       if (e.target === document.body) e.preventDefault();
@@ -480,7 +486,8 @@ export class Tools {
       },
       onPointerDown: (wx, wy, e) => this.down(wx, wy, e),
       onPointerDrag: (wx, wy) => this.move(wx, wy),
-      onPointerUp: () => this.up(),
+      onPointerUp: (e) => this.up(e),
+      onPointerCancel: (e) => this.up(e, true),
       onClick: (wx, wy, e) => this.click(wx, wy, e),
     };
   }
@@ -491,8 +498,16 @@ export class Tools {
   }
 
   private down(wx: number, wy: number, e: PointerEvent): boolean {
-    // While the world is being re-derived, edits wait (the view can still pan).
-    if (this.spaceDown || this.host.isBusy()) return false;
+    this.sampled = false;
+    if (this.spaceDown) return false;
+    // While the world is being re-derived, edits wait. The press is still the tool's,
+    // so the map does not slide away under a brush (Space+drag or the select tool pan).
+    if (this.host.isBusy()) {
+      if (this.tool === 'select' || this.tool === 'measure') return false;
+      this.host.toast('One moment: the map is still updating from your last edit.');
+      this.sampled = true;
+      return true;
+    }
     const { doc } = this.host;
     if (this.tool === 'select' || this.tool === 'pin') {
       const p = this.local(e);
@@ -598,8 +613,11 @@ export class Tools {
     }
   }
 
-  private up(): void {
+  private up(e?: PointerEvent, cancelled = false): void {
     const { doc, renderer } = this.host;
+    // Where the button came up. Not the last hover position: a click with no mouse
+    // movement before it (or a tap on a touch screen) has none.
+    const at = e ? this.local(e) : this.mouse;
     if (this.sampled) {
       this.sampled = false;
       return;
@@ -612,14 +630,14 @@ export class Tools {
       return;
     }
     if (this.tool === 'pin') {
-      if (!this.mouse) return;
-      const [wx, wy] = renderer.screenToWorld(this.mouse.x, this.mouse.y);
+      if (!at || cancelled) return;
+      const [wx, wy] = renderer.screenToWorld(at.x, at.y);
       const { width: W, height: H } = doc.world.params;
       if (wx < 0 || wy < 0 || wx > W - 1 || wy > H - 1) return;
       doc.begin();
       const pin = addPin(notesOf(doc.world), this.pinKind, Math.round(wx * 10) / 10, Math.round(wy * 10) / 10);
       doc.commit(`Add ${PIN_TITLES[pin.kind].toLowerCase()} pin`, { kind: 'meta' });
-      this.host.inspectPin(pin.id, this.mouse.x, this.mouse.y);
+      this.host.inspectPin(pin.id, at.x, at.y);
       return;
     }
     if (this.tool === 'measure') return;
@@ -636,8 +654,8 @@ export class Tools {
       return;
     }
     if (this.tool === 'city') {
-      if (!this.mouse) return;
-      const [wx, wy] = renderer.screenToWorld(this.mouse.x, this.mouse.y);
+      if (!at || cancelled) return;
+      const [wx, wy] = renderer.screenToWorld(at.x, at.y);
       doc.begin();
       const s = addSettlement(doc.world, wx, wy, this.cityKind);
       if (!s) {
@@ -647,7 +665,7 @@ export class Tools {
       }
       doc.commit(`Add ${s.name}`, { kind: 'political' });
       renderer.highlight = s.id;
-      this.host.inspectSettlement(s.id, this.mouse.x, this.mouse.y);
+      this.host.inspectSettlement(s.id, at.x, at.y);
       return;
     }
     if (!this.active) return;
@@ -684,7 +702,7 @@ export class Tools {
         return;
       }
       doc.commit('Add area name', { kind: 'meta' });
-      if (this.mouse) this.host.inspectText(t.id, this.mouse.x, this.mouse.y);
+      if (at) this.host.inspectText(t.id, at.x, at.y);
       return;
     }
     if (stroke.length < 2) return;

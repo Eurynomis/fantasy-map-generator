@@ -805,6 +805,15 @@ function writeParamsToHash(p: MapParams): void {
   history.replaceState(null, '', `#${writeHash(p, renderer.style.id)}`);
 }
 
+// ---------- the page itself never scrolls ----------
+// The map and panel fill the window. If anything ever scrolls the document (a focus
+// jump, find-in-page), put it back so no dark strip opens under the map.
+const unscroll = () => {
+  if (document.documentElement.scrollTop || document.body.scrollTop) document.documentElement.scrollTop = document.body.scrollTop = 0;
+};
+window.addEventListener('scroll', unscroll);
+document.addEventListener('focusin', () => requestAnimationFrame(unscroll));
+
 // ---------- boot ----------
 // Fit the map clear of the status bar in the bottom corner (it can wrap to two lines on a phone).
 const statusBar = $('status');

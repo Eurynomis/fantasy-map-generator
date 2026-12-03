@@ -50,3 +50,12 @@ describe('first-run tour', () => {
     }
   });
 });
+
+describe('page layout', () => {
+  it('clips the map area, so a cached frame larger than the window cannot make the page scroll', () => {
+    const css = require('fs').readFileSync('src/styles.css', 'utf8') as string;
+    const block = (sel: string) => css.match(new RegExp(`\\n${sel} \\{([^}]*)\\}`))?.[1] ?? '';
+    expect(block('#viewport')).toMatch(/overflow: clip/);
+    expect(block('#app')).toMatch(/overflow: clip/);
+  });
+});

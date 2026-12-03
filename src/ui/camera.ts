@@ -11,6 +11,8 @@ export interface CameraHooks {
   onPointerDown?(wx: number, wy: number, e: PointerEvent): boolean;
   onPointerDrag?(wx: number, wy: number, e: PointerEvent): void;
   onPointerUp?(e: PointerEvent): void;
+  /** A tool gesture cut short (a second finger came down): finish strokes, but place nothing. */
+  onPointerCancel?(e: PointerEvent): void;
   /** A press-and-release without dragging that no tool claimed. */
   onClick?(wx: number, wy: number, e: PointerEvent): void;
 }
@@ -21,7 +23,7 @@ export interface CameraHooks {
  */
 export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void {
   const canvas = renderer.canvas;
-  const pointers = new Map<number, { x: number; y: number }>();
+  const pointers = new Map<number, { x: number; y: number; mouse?: boolean }>();
   let panning = false;
   let toolDrag = false;
   let lastPinch = 0;
@@ -56,8 +58,16 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
   );
 
   canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    const p = local(e);
+    // A mouse has one pointer: an entry still held from an earlier press lost its
+    // pointerup (an Alt+click the window manager kept, a release outside the window).
+    // Finish that gesture first, or this press would be read as a second finger.
+    for (const [id, q] of pointers) if (q.mouse && e.pointerType === 'mouse') end(e, id);
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic or already released pointer */
+    }
+    const p = { ...local(e), mouse: e.pointerType === 'mouse' };
     pointers.set(e.pointerId, p);
     if (pointers.size === 1) {
       downAt = p;
@@ -68,7 +78,7 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
       panning = !toolDrag;
     } else {
       // Second finger: switch to pinch, cancel tools.
-      if (toolDrag) hooks.onPointerUp?.(e);
+      if (toolDrag) (hooks.onPointerCancel ?? hooks.onPointerUp)?.(e);
       toolDrag = false;
       panning = false;
       lastPinch = pinchDistance();
@@ -82,7 +92,10 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
   };
 
   canvas.addEventListener('pointermove', (e) => {
-    const p = local(e);
+    const prev0 = pointers.get(e.pointerId);
+    // The button is up but no pointerup arrived: end the gesture rather than keep dragging.
+    if (prev0?.mouse && e.buttons === 0) end(e, e.pointerId);
+    const p = { ...local(e), mouse: e.pointerType === 'mouse' };
     const prev = pointers.get(e.pointerId);
     if (prev) {
       if (pointers.size === 2) {
@@ -114,9 +127,9 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
     hooks.onHover?.(wx, wy);
   });
 
-  const end = (e: PointerEvent) => {
-    if (!pointers.has(e.pointerId)) return;
-    pointers.delete(e.pointerId);
+  function end(e: PointerEvent, id = e.pointerId): void {
+    if (!pointers.has(id)) return;
+    pointers.delete(id);
     if (toolDrag && pointers.size === 0) hooks.onPointerUp?.(e);
     else if (panning && pointers.size === 0 && !dragged && e.button === 0 && e.type === 'pointerup') {
       const p = local(e);
@@ -130,9 +143,10 @@ export function attachCamera(renderer: Renderer, hooks: CameraHooks = {}): void 
     if (pointers.size < 2) lastPinch = 0;
     if (pointers.size === 0) downAt = null;
     canvas.classList.remove('panning');
-  };
-  canvas.addEventListener('pointerup', end);
-  canvas.addEventListener('pointercancel', end);
+  }
+  canvas.addEventListener('pointerup', (e) => end(e));
+  canvas.addEventListener('pointercancel', (e) => end(e));
+  canvas.addEventListener('lostpointercapture', (e) => end(e));
   canvas.addEventListener('pointerleave', () => hooks.onLeave?.());
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 

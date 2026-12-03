@@ -129,6 +129,9 @@ export class Tools {
   private active = false;
   private buttons = new Map<ToolId, HTMLButtonElement>();
   private undoBtn!: HTMLButtonElement;
+  private chips = new Map<string, HTMLButtonElement>();
+  private tray!: HTMLElement;
+  private trayGroup: string | null = null;
   private redoBtn!: HTMLButtonElement;
 
   constructor(
@@ -175,6 +178,7 @@ export class Tools {
     if (this.host.openSearch) {
       const find = iconButton(svg('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>'), 'Find a place (Ctrl+F or /)', () => this.host.openSearch?.());
       find.id = 'btn-search';
+      find.addEventListener('click', () => this.closeTray());
       find.setAttribute('aria-keyshortcuts', 'Control+F /');
       this.tip(find, () => ({ name: 'Find a place', key: 'Ctrl+F or /', desc: 'Type a name: towns, realms, mountains, seas, pins. The map flies there' }));
       top.append(find);
@@ -191,6 +195,31 @@ export class Tools {
       for (const t of TOOLS) if (t.group === grp.id) add(g, t);
       tb.append(head, g);
     }
+    // Phone layout (styles.css hides the group grids): one chip per group opens a tray of labelled buttons.
+    const chips = document.createElement('div');
+    chips.className = 'rail-chips';
+    chips.setAttribute('role', 'group');
+    chips.setAttribute('aria-label', 'Tool groups');
+    for (const grp of TOOL_GROUPS) {
+      const chip = document.createElement('button');
+      chip.className = 'rail-chip';
+      chip.textContent = grp.name;
+      chip.title = grp.title;
+      chip.dataset.group = grp.id;
+      chip.setAttribute('aria-expanded', 'false');
+      chip.setAttribute('aria-controls', 'rail-tray');
+      chip.addEventListener('click', () => this.toggleTray(grp.id));
+      chips.append(chip);
+      this.chips.set(grp.id, chip);
+    }
+    tb.append(chips);
+    const tray = document.createElement('div');
+    tray.id = 'rail-tray';
+    tray.className = 'rail-tray';
+    tray.setAttribute('role', 'group');
+    tray.hidden = true;
+    this.tray = tray;
+    tb.after(tray);
     this.undoBtn = iconButton(svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 010 10h-3"/>'), 'Undo', this.onUndo);
     this.redoBtn = iconButton(svg('<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 000 10h3"/>'), 'Redo', this.onRedo);
     const d = this.host.doc;
@@ -254,8 +283,54 @@ export class Tools {
     this.redoBtn.setAttribute('aria-label', d.canRedo ? `Redo ${d.redoLabel}` : 'Nothing to redo');
   }
 
+  /** The phone tray: labelled buttons for one group of tools (icons alone do not say what a tool is without hover). */
+  toggleTray(group: string): void {
+    if (this.trayGroup === group) return this.closeTray();
+    this.trayGroup = group;
+    const grp = TOOL_GROUPS.find((g) => g.id === group);
+    this.tray.replaceChildren();
+    this.tray.setAttribute('aria-label', grp?.title ?? '');
+    for (const t of TOOLS) {
+      if (t.group !== group) continue;
+      const b = document.createElement('button');
+      b.className = 'tray-tool';
+      b.dataset.tool = t.id;
+      b.setAttribute('aria-pressed', String(t.id === this.tool));
+      b.title = t.desc;
+      const ic = document.createElement('span');
+      ic.className = 'tray-icon';
+      ic.innerHTML = t.icon;
+      const nm = document.createElement('span');
+      nm.textContent = t.name;
+      b.append(ic, nm);
+      b.addEventListener('click', () => this.setTool(t.id));
+      this.tray.append(b);
+    }
+    this.tray.hidden = false;
+    for (const [id, c] of this.chips) c.setAttribute('aria-expanded', String(id === group));
+    this.refreshChips();
+  }
+
+  closeTray(): void {
+    this.trayGroup = null;
+    this.tray.hidden = true;
+    for (const c of this.chips.values()) c.setAttribute('aria-expanded', 'false');
+  }
+
+  /** A chip is lit when the tool in use belongs to its group. */
+  private refreshChips(): void {
+    const g = TOOLS.find((t) => t.id === this.tool)?.group;
+    for (const [id, c] of this.chips) {
+      c.classList.toggle('active', id === g);
+      // The lit chip never hides off the end of the row.
+      if (id === g) c.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+
   setTool(id: ToolId): void {
     this.tool = id;
+    this.closeTray();
+    this.refreshChips();
     for (const [tid, b] of this.buttons) b.setAttribute('aria-pressed', String(tid === id));
     const canvas = this.host.renderer.canvas;
     canvas.classList.remove('tool-brush', 'tool-crosshair', 'tool-select');

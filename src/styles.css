@@ -775,6 +775,12 @@ input[type='checkbox'] {
   margin: 8px 2px 0;
 }
 
+/* Phone-only parts of the rail: hidden on a wide screen. */
+.rail-chips,
+.rail-tray {
+  display: none;
+}
+
 /* ---------- tool rail ---------- */
 .toolbar-wrap {
   position: absolute;
@@ -1601,12 +1607,87 @@ input[type='checkbox'] {
     border-left: 1px solid var(--line);
     height: 28px;
   }
-  .rail-group {
-    flex: none;
-    width: 0;
-    overflow: hidden;
-    color: transparent;
+  /* The group grids give way to named chips and a tray. */
+  .rail-group,
+  .rail-grid[role='group'] {
+    display: none;
   }
+  .rail-grid + .rail-group,
+  .rail-grid + .rail-grid {
+    margin: 0;
+  }
+  .rail-chips {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    gap: 4px;
+    margin: 0 4px;
+    padding: 0 6px 0 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-left: 1px solid var(--line);
+    border-right: 1px solid var(--line);
+    /* The row scrolls: its right edge fades so a cut-off chip reads as "more". */
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+  }
+  .rail-chip {
+    flex: none;
+    width: auto !important;
+    height: 38px !important;
+    padding: 0 12px;
+    border-radius: 19px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .rail-chip.active {
+    color: var(--accent-2);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent);
+  }
+  .rail-chip[aria-expanded='true'] {
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  }
+  .rail-tray {
+    display: flex;
+    gap: 6px;
+    padding: 6px;
+    overflow-x: auto;
+    pointer-events: auto;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    scrollbar-width: none;
+  }
+  .rail-tray[hidden] {
+    display: none;
+  }
+  .tray-tool {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 12px 0 8px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .tray-tool[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+    border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+    color: var(--accent-2);
+  }
+  .tray-icon svg {
+    width: 22px;
+    height: 22px;
+    display: block;
+  }
+
   .rail-foot {
     padding-left: 4px;
     height: auto;

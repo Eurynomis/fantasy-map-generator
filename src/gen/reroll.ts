@@ -78,7 +78,28 @@ export function rerollWorld(input: World, o: RerollOptions): World {
   };
 }
 
-/** Land heights dealt out again over the same land, sea floor untouched. */
+/**
+ * How high the land is at quantile q (0 = lowest, 1 = highest) in a generated map: measured over several seeds
+ * and sizes. Re-rolls draw from this profile and not from the map's present heights, so a re-roll never depends on
+ * an earlier one (flattening the map and rolling again used to leave it flat for good).
+ */
+const LAND_PROFILE: readonly (readonly [number, number])[] = [
+  [0, 0], [0.05, 0.003], [0.1, 0.009], [0.2, 0.027], [0.3, 0.052], [0.4, 0.082], [0.5, 0.118], [0.6, 0.159],
+  [0.7, 0.213], [0.8, 0.284], [0.9, 0.391], [0.95, 0.48], [0.98, 0.584], [0.995, 0.715], [1, 1],
+];
+
+export function landHeightAt(q: number): number {
+  for (let i = 1; i < LAND_PROFILE.length; i++) {
+    const [q1, h1] = LAND_PROFILE[i];
+    if (q <= q1) {
+      const [q0, h0] = LAND_PROFILE[i - 1];
+      return h0 + ((h1 - h0) * (q - q0)) / (q1 - q0);
+    }
+  }
+  return 1;
+}
+
+/** Land heights dealt out again over the same land (from LAND_PROFILE), sea floor untouched. */
 export function rerollHeights(world: World, key: string): Float32Array {
   const { width: W, height: H } = world.params;
   const N = W * H;
@@ -150,14 +171,13 @@ export function rerollHeights(world: World, key: string): Float32Array {
     score[c] = inland * 0.55 + big * 0.25 * inland + detail * detailAmt + rid * rid * ridgeAmt * inland;
   }
   const order = Int32Array.from(land).sort((a, b) => score[a] - score[b] || a - b);
-  const heightsSorted = Float32Array.from(land, (c) => old[c]).sort();
   // Mountain amount: the quantile each rank draws its height from shifts up (more high ground) or down.
   const amount = tune?.mountains ?? 0;
   const last = order.length - 1;
   const kq = 2 ** (1.5 * amount);
   for (let r = 0; r < order.length; r++) {
     const i = amount ? Math.min(last, Math.round((1 - (1 - r / last) ** kq) * last)) : r;
-    out[order[r]] = heightsSorted[i];
+    out[order[r]] = landHeightAt(last ? i / last : 0);
   }
   // Ruggedness also lifts (or flattens) the whole range: peaks stay at their top, the slopes below them rise or sink.
   if (rug) {

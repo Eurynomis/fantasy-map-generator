@@ -181,3 +181,27 @@ describe('themes and dark volcanic rock', () => {
     }
   });
 });
+
+describe('re-roll does not depend on the previous re-roll', () => {
+  const high = (w: World) => w.heights.reduce((n, h) => n + (h > 0.45 ? 1 : 0), 0);
+  const go = (w: World, tuning: Tuning | undefined) => rerollWorld(w, { terrain: true, climate: false, realms: false, key: 'same', tuning: tuning ?? {} });
+
+  it('fewer mountains, then back to middle, brings the mountains back (same result as from the start)', () => {
+    const flat = go(base, { mountains: -1 });
+    expect(high(flat)).toBeLessThan(high(go(base, undefined)) / 3);
+    const back = go(flat, undefined);
+    expect(Array.from(back.heights)).toEqual(Array.from(go(base, undefined).heights));
+    // And with the sliders that also reshape heights.
+    const t = { mountains: 0.6, ruggedness: 0.8, direction: 'ns' as const };
+    expect(Array.from(go(go(go(base, { ruggedness: -1, mountains: -1 }), { ruggedness: 1 }), t).heights)).toEqual(Array.from(go(base, t).heights));
+  });
+
+  it('a drawn map that is flat everywhere still gets a normal amount of mountains at middle', () => {
+    const flat = { ...base, heights: Float32Array.from(base.heights, (h) => (h >= 0 ? 0.05 : h)) } as World;
+    const n = high(go(flat, undefined));
+    const ref = high(go(base, undefined));
+    expect(n).toBeGreaterThan(ref * 0.5);
+    expect(n).toBeLessThan(ref * 1.6);
+    expect(Array.from(go(flat, undefined).heights)).toEqual(Array.from(go(base, undefined).heights));
+  });
+});

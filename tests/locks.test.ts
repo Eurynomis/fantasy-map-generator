@@ -79,24 +79,17 @@ describe('Lock area', () => {
     expect(pulled / n).toBeGreaterThan(0.5);
   });
 
-  it('locking every mountain leaves none of their heights to be dealt out again to the free ground', () => {
+  it('locking every mountain leaves the rest of the land with a normal spread of heights, and the peaks untouched', () => {
     const w = structuredClone(base);
     w.locks = new Uint8Array(W * H);
     for (let c = 0; c < w.heights.length; c++) if (w.heights[c] > 0.5) w.locks[c] = 1;
-    const high = w.locks.reduce((a, v) => a + v, 0);
-    expect(high).toBeGreaterThan(50);
+    expect(w.locks.reduce((a, v) => a + v, 0)).toBeGreaterThan(50);
     const next = rerollWorld(w, opts());
-    // Free land well away from the locked peaks never reaches their heights.
-    let dup = 0;
-    for (let y = 0; y < H; y++)
-      for (let x = 0; x < W; x++) {
-        const c = y * W + x;
-        if (w.locks[c] || base.heights[c] < 0) continue;
-        let near = false;
-        for (let dy = -6; dy <= 6 && !near; dy++) for (let dx = -6; dx <= 6; dx++) if (w.locks[Math.min(H - 1, Math.max(0, y + dy)) * W + Math.min(W - 1, Math.max(0, x + dx))]) { near = true; break; }
-        if (!near && next.heights[c] > 0.5001) dup++;
-      }
-    expect(dup).toBe(0);
+    for (let c = 0; c < w.heights.length; c++) if (w.locks[c]) expect(next.heights[c]).toBe(base.heights[c]);
+    // Free land is dealt out from the whole profile, as in any re-roll: it reaches heights the locked ground does not hold.
+    let free = 0;
+    for (let c = 0; c < w.heights.length; c++) if (!w.locks[c] && base.heights[c] >= 0 && next.heights[c] > 0.3) free++;
+    expect(free).toBeGreaterThan(20);
   });
 
   it('locked ground keeps its biomes when the climate is re-rolled and the world turned hot and dry', () => {

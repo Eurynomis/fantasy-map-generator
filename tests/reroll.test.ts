@@ -32,14 +32,18 @@ describe('re-roll terrain on this coastline', () => {
     expect(same(ocean(next), ocean(base))).toBe(true);
   });
 
-  it('really redraws the inland: most land heights move, the set of heights is the same', () => {
+  it('really redraws the inland: most land heights move, with the same sort of spread of heights', () => {
     const next = rerollWorld(base, opts());
     let land = 0;
     for (const h of base.heights) if (h >= 0) land++;
     expect(changedLand(base, next)).toBeGreaterThan(land * 0.8);
     const a = Float32Array.from(base.heights.filter((h) => h >= 0)).sort();
     const b = Float32Array.from(next.heights.filter((h) => h >= 0)).sort();
-    expect(same(a, b)).toBe(true);
+    // The usual spread of a generated map (median, upper decile and peak), not the old map's own heights.
+    const at = (x: Float32Array, q: number) => x[Math.floor(q * (x.length - 1))];
+    expect(at(b, 0.5)).toBeCloseTo(at(a, 0.5), 1);
+    expect(Math.abs(at(b, 0.9) - at(a, 0.9))).toBeLessThan(0.15);
+    expect(b[b.length - 1]).toBe(1);
     // A different key is a different roll; the same key repeats.
     expect(same(rerollWorld(base, opts({ key: 'b' })).heights, next.heights)).toBe(false);
     expect(same(rerollWorld(base, opts()).heights, next.heights)).toBe(true);

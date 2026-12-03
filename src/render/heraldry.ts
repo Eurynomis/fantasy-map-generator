@@ -1,4 +1,4 @@
-import { armsKey, PAINT, type Arms, type Charge, type ShieldShape, type Tincture } from '../gen/heraldry';
+import { armsKey, counterchanged, PAINT, type Arms, type Charge, type ShieldShape, type Tincture } from '../gen/heraldry';
 
 /**
  * Drawing coats of arms. A shield is drawn in a 100 × 120 box; charges in a
@@ -166,6 +166,7 @@ export function drawArms(ctx: CanvasRenderingContext2D, a: Arms, x: number, y: n
   ctx.fillRect(0, 0, 100, 120);
   if (a.division !== 'plain') drawDivision(ctx, a, tinctureColor(a.field[1], muted));
   if (a.charge !== 'none') {
+    const base = ctx.getTransform();
     const p = P(CHARGE_PATHS[a.charge]);
     for (const spot of chargeSpots(a)) {
       ctx.save();
@@ -176,8 +177,25 @@ export function drawArms(ctx: CanvasRenderingContext2D, a: Arms, x: number, y: n
       ctx.lineJoin = 'round';
       ctx.strokeStyle = 'rgba(30, 24, 18, 0.55)';
       ctx.stroke(p);
-      ctx.fillStyle = tinctureColor(a.chargeTincture, muted);
-      ctx.fill(p, HOLED.has(a.charge) ? 'evenodd' : 'nonzero');
+      const rule = HOLED.has(a.charge) ? 'evenodd' : 'nonzero';
+      if (counterchanged(a)) {
+        // The part over the first colour takes the second, and the other way round.
+        ctx.fillStyle = tinctureColor(a.field[1], muted);
+        ctx.fill(p, rule);
+        ctx.save();
+        const m = ctx.getTransform();
+        ctx.clip(p, rule);
+        ctx.setTransform(base);
+        drawDivision(ctx, a, tinctureColor(a.field[0], muted));
+        ctx.setTransform(m);
+        ctx.restore();
+        ctx.lineWidth = 3 / spot.s;
+        ctx.strokeStyle = 'rgba(30, 24, 18, 0.55)';
+        ctx.stroke(p);
+      } else {
+        ctx.fillStyle = tinctureColor(a.chargeTincture, muted);
+        ctx.fill(p, rule);
+      }
       ctx.restore();
     }
   }

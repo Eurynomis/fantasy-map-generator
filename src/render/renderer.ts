@@ -608,6 +608,7 @@ export class Renderer {
    * shows at once; the full frame follows a moment later.
    */
   private firstPaint = true;
+  private fullFrameMarked = false;
   private quickFrame = false;
 
   requestDraw(): void {
@@ -848,6 +849,11 @@ export class Renderer {
       if (this.layers.symbols && !this.quickFrame) this.computeKeepOut(screen);
       this.drawMap(ctx, zoom * dpr, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
       this.quickFrame = false;
+      // Marks for measuring start-up in the browser's Performance panel (or performance.getEntriesByType('mark')).
+      if (!this.fullFrameMarked) {
+        performance.mark(this.firstPaint ? 'fmg:first-quick-frame' : 'fmg:first-full-frame');
+        this.fullFrameMarked = !this.firstPaint;
+      }
       if (this.firstPaint) {
         this.firstPaint = false;
         // Let the browser show this frame, then draw the full one.

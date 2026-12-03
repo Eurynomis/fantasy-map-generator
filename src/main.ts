@@ -665,11 +665,15 @@ async function openProjectFile(file: File): Promise<void> {
   busy('Opening project…', async () => openProjectText(await file.text(), file.name));
 }
 
-async function pictureOpenMap(world: World): Promise<void> {
+async function pictureOpenMap(world: World, tries = 0): Promise<void> {
   const id = world.mapId;
   if (!id || doc.world !== world || pictured.has(id)) return;
   const thumb = renderer.thumbnail({ draw: true });
-  if (!thumb) return;
+  if (!thumb) {
+    // Busy panning or previewing: try again a little later.
+    if (tries < 3) window.setTimeout(() => void pictureOpenMap(world, tries + 1), 2500);
+    return;
+  }
   if (await library.setThumb(id, thumb).catch(() => false)) pictured.add(id);
 }
 

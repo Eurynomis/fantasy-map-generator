@@ -121,7 +121,7 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `gen/search.ts`, `ui/search.ts` | ค้นหาสถานที่ (Ctrl+F, /): index ชื่อทั้งหมด + จัดอันดับ, `renderer.flyTo`/`markPlace` |
 | `io/pdf.ts` | layout กระดาษ A4/A3/A2 ที่ 300 dpi และเขียน PDF หน้าเดียว (JPEG) เอง ไม่ใช้ไลบรารี |
 | `io/project.ts` | รูปแบบไฟล์โปรเจกต์ (มีเวอร์ชันและ `migrate`) |
-| `io/library.ts`, `ui/library.ts` | My maps: เก็บหลายแผนที่ใน IndexedDB (meta+ภาพย่อ แยกกับไฟล์โปรเจกต์), หน้ารวมแผนที่; `world.mapId` อยู่ใน undo history |
+| `io/library.ts`, `ui/library.ts` | My maps: เก็บหลายแผนที่ใน IndexedDB (meta+ภาพย่อ แยกกับไฟล์โปรเจกต์), หน้ารวมแผนที่; `world.mapId` แยกแต่ละแผนที่ และการเปลี่ยนแผนที่ (Generate/Blank/Open) เรียก `doc.reset` ล้างประวัติ undo/redo ทั้งหมด |
 | `io/codec.ts`, `io/png16.ts`, `io/download.ts` | บีบอัด, export heightmap 16-bit PNG, ดาวน์โหลด |
 | `worker/*` | รัน generate/derive/build/roads นอก main thread (fallback ทำบนหน้าเว็บถ้าไม่มี worker) |
 

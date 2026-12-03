@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { armsKey, armsOf, chargeContrast, defaultArms, MIN_CHARGE_CONTRAST, readArms, TINCTURES, type Arms } from '../src/gen/heraldry';
+import { armsKey, armsOf, chargeContrast, defaultArms, MIN_CHARGE_CONTRAST, counterchanged, readArms, TINCTURES, type Arms } from '../src/gen/heraldry';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import {
   defaultGovernment,
@@ -49,6 +49,17 @@ describe('coats of arms', () => {
         expect(chargeContrast(a), `${culture} ${armsKey(a)}`).toBeGreaterThanOrEqual(MIN_CHARGE_CONTRAST);
       }
     expect(divided).toBeGreaterThan(300);
+  });
+
+  it('counterchange an emblem lying across two tinctures, never on a plain field', () => {
+    const base: Arms = { shape: 'heater', division: 'pale', field: ['or', 'azure'], charge: 'crescent', chargeTincture: 'azure', count: 1 };
+    expect(counterchanged(base)).toBe(true);
+    expect(counterchanged({ ...base, chargeTincture: 'sable' })).toBe(true); // black on blue is too close
+    for (const division of ['fess', 'bend', 'quarterly', 'chevron', 'saltire', 'cross'] as const) expect(counterchanged({ ...base, division })).toBe(true);
+    expect(counterchanged({ ...base, division: 'plain' })).toBe(false);
+    expect(counterchanged({ ...base, division: 'chief' })).toBe(false);
+    expect(counterchanged({ ...base, charge: 'none' })).toBe(false);
+    expect(counterchanged({ ...base, count: 3 })).toBe(false);
   });
 
   it('look like their culture', () => {

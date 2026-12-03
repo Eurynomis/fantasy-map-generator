@@ -129,6 +129,21 @@ export function chargeContrast(a: Pick<Arms, 'division' | 'field' | 'chargeTinct
   return Math.min(...underCharge(a.division, a.field).map((t) => tinctureContrast(a.chargeTincture, t)));
 }
 
+/** Divisions the central emblem straddles, so it lies on both tinctures of the field. */
+const STRADDLED: Division[] = ['pale', 'fess', 'bend', 'quarterly', 'chevron', 'saltire', 'cross'];
+
+/** Below this a straddling emblem is counterchanged: dark on dark reads badly even above the minimum. */
+export const COUNTERCHANGE_BELOW = 3.5;
+
+/**
+ * Whether the emblem is drawn counterchanged: each part of it takes the colour
+ * of the opposite part of the field (a field is always one metal and one colour,
+ * so this always stands out). Used whenever the chosen emblem colour would not.
+ */
+export function counterchanged(a: Pick<Arms, 'division' | 'field' | 'chargeTincture' | 'charge' | 'count'>): boolean {
+  return a.charge !== 'none' && a.count === 1 && STRADDLED.includes(a.division) && a.field[0] !== a.field[1] && chargeContrast(a) < COUNTERCHANGE_BELOW;
+}
+
 /**
  * A colour for the charge that stands out from all it lies on: `preferred`
  * when it does, else one of those that do (picked with `pick`), else the best

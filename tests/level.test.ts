@@ -92,6 +92,44 @@ describe('Level tool', () => {
     expect(ringKept).toBeGreaterThan(64);
   });
 
+  it('with the drainage channel off, a levelled bowl stays and becomes a lake seeded in it', () => {
+    const ring = () => {
+      const w = islandWithMountain();
+      for (let y = 0; y < H; y++)
+        for (let x = 0; x < W; x++) {
+          const d = Math.hypot(x - CX, y - CY);
+          if (d > 18 && d < 26) w.heights[y * W + x] = Math.max(w.heights[y * W + x], 0.38 - Math.abs(d - 22) * 0.04);
+        }
+      return rederiveWorld(w);
+    };
+    const lakeCells = (world: ReturnType<typeof rederiveWorld>) => {
+      let n = 0;
+      for (let c = 0; c < W * H; c++) if (world.hydro.water[c] === LAKE) n++;
+      return n;
+    };
+    const stroke = (before: ReturnType<typeof rederiveWorld>) => {
+      const s = new LevelStroke(before.heights, W, H, 14, 0.5, 0.1, before.hydro.water, before.hydro.filled);
+      for (let dx = -3; dx <= 3; dx += 0.5) s.dab(CX + dx, CY);
+      return s;
+    };
+    // Off: nothing is cut, and a seed names a cell of the flat.
+    const off = ring();
+    const sOff = stroke(off);
+    const flat = off.heights.slice();
+    expect(sOff.finish(off.hydro.water, off.hydro.filled, false)).toBeNull();
+    expect(sOff.basinSeed).not.toBeNull();
+    expect(Array.from(off.heights)).toEqual(Array.from(flat));
+    expect(Math.hypot((sOff.basinSeed! % W) - CX, Math.floor(sOff.basinSeed! / W) - CY)).toBeLessThan(6);
+    const lake = rederiveWorld({ ...off, lakeSeeds: [sOff.basinSeed!] });
+    expect(lakeCells(lake)).toBeGreaterThan(20);
+    // On (the default): the channel is cut and there is no lake, as before.
+    const on = ring();
+    const sOn = stroke(on);
+    expect(sOn.finish(on.hydro.water, on.hydro.filled)).not.toBeNull();
+    expect(sOn.basinSeed).toBeNull();
+    expect(lakeCells(rederiveWorld(on))).toBe(0);
+  });
+
   it('cuts nothing when the levelled ground already drains', () => {
     const w = islandWithMountain();
     const target = w.heights[CY * W + CX + 16];

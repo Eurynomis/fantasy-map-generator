@@ -57,7 +57,9 @@ function setup(opts: { busy?: boolean } = {}) {
     inspectText() {},
     closeInspector() {},
   };
-  const tools = new Tools(host, document.createElement('div'), document.createElement('div'), () => {}, () => {});
+  const optionsBar = document.createElement('div');
+  document.body.append(optionsBar);
+  const tools = new Tools(host, document.createElement('div'), optionsBar, () => {}, () => {});
   attachCamera(renderer, tools.hooks());
   const fire = (type: string, x: number, y: number, more: Partial<PointerEventInit> = {}) =>
     renderer.canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, ...more }));
@@ -185,5 +187,22 @@ describe('reshaping an area name', () => {
     fire('pointerdown', g[0] * 4, g[1] * 4);
     fire('pointerup', g[0] * 4, g[1] * 4);
     expect(doc.undoLabel).toBe('Add area name');
+  });
+});
+
+describe('level tool drainage option', () => {
+  it('is on by default, can be turned off from its panel and is remembered', () => {
+    localStorage.removeItem('fmg.levelDrain');
+    const a = setup();
+    expect(a.tools.levelDrain).toBe(true);
+    a.tools.setTool('level');
+    const cb = document.querySelector<HTMLInputElement>('.level-drain input')!;
+    expect(cb.checked).toBe(true);
+    cb.checked = false;
+    cb.dispatchEvent(new Event('change'));
+    expect(a.tools.levelDrain).toBe(false);
+    expect(localStorage.getItem('fmg.levelDrain')).toBe('0');
+    expect(setup().tools.levelDrain).toBe(false);
+    localStorage.removeItem('fmg.levelDrain');
   });
 });

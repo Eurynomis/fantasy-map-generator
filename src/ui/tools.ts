@@ -79,6 +79,22 @@ export const TOOLS: ToolDef[] = [
 ];
 
 const BRUSH_TOOLS = new Set<ToolId>(['raise', 'lower', 'smooth', 'level', 'biome']);
+function readFlag(key: string, dflt: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? dflt : v === '1';
+  } catch {
+    return dflt;
+  }
+}
+function writeFlag(key: string, on: boolean): void {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    /* private mode: the choice lasts for this visit only */
+  }
+}
+
 const STROKE_TOOLS = new Set<ToolId>(['sketch', 'ridge', 'river', 'lake', 'text']);
 
 const PAINTABLE = [
@@ -108,6 +124,8 @@ export class Tools {
   private levelCell = -1;
   /** Level tool: the next click picks a height instead of levelling. */
   private picking = false;
+  /** Level tool: cut a drainage channel from a flat that would fill with water (off: it becomes a lake). */
+  levelDrain = readFlag('fmg.levelDrain', true);
   /** The current press only picked a height (nothing to commit on release). */
   private sampled = false;
   /** Pin tool: the kind of the next pin. */
@@ -794,7 +812,12 @@ export class Tools {
     const tool = this.tool;
     if (BRUSH_TOOLS.has(tool)) {
       // A levelled flat below the ground round it gets an outlet, so it doesn't fill into a lake.
-      if (this.brushStroke instanceof LevelStroke) this.brushStroke.finish(doc.world.hydro.water, doc.world.hydro.filled);
+      if (this.brushStroke instanceof LevelStroke) {
+        const ls = this.brushStroke;
+        ls.finish(doc.world.hydro.water, doc.world.hydro.filled, this.levelDrain);
+        // No channel wanted: the basin stays, as a lake seeded inside it (same undo step).
+        if (ls.basinSeed !== null && !doc.world.lakeSeeds.includes(ls.basinSeed)) doc.world.lakeSeeds = [...doc.world.lakeSeeds, ls.basinSeed];
+      }
       this.brushStroke = null;
       const label = { raise: 'Raise land', lower: 'Lower land', smooth: 'Smooth terrain', level: 'Level ground', biome: 'Paint biome' }[tool as 'raise'];
       // Every terrain edit is re-derived in the worker into a new world (biome paint too:
@@ -1044,6 +1067,18 @@ export class Tools {
       this.host.renderer.requestOverlay();
     });
     box.append(sw, text, pick);
+    const drain = document.createElement('label');
+    drain.className = 'level-drain';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = this.levelDrain;
+    cb.addEventListener('change', () => {
+      this.levelDrain = cb.checked;
+      writeFlag('fmg.levelDrain', cb.checked);
+    });
+    drain.append(cb, document.createTextNode(' Dig a drainage channel'));
+    drain.title = 'On: a flat lower than the ground round it gets a narrow outlet, so its water runs off as a river. Off: it is left to fill and becomes a lake.';
+    box.append(drain);
     return box;
   }
 

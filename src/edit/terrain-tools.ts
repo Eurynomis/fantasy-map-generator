@@ -130,6 +130,8 @@ export function levelPull(f: number, strength: number): number {
 export class LevelStroke {
   private readonly base: Float32Array;
   private readonly pull: Float32Array;
+  /** With `drain` off: a cell of the flat to seed a lake at, when the flat holds water (else null). */
+  basinSeed: number | null = null;
 
   constructor(
     private readonly heights: Float32Array,
@@ -170,6 +172,28 @@ export class LevelStroke {
     return rect;
   }
 
+  /** The fully levelled cell nearest the centre of the flat. */
+  private flatCentre(): number | null {
+    const { W, pull } = this;
+    let n = 0, sx = 0, sy = 0;
+    for (let c = 0; c < pull.length; c++) {
+      if (pull[c] < 1) continue;
+      n++;
+      sx += c % W;
+      sy += Math.floor(c / W);
+    }
+    if (!n) return null;
+    sx /= n;
+    sy /= n;
+    let best = -1, bd = Infinity;
+    for (let c = 0; c < pull.length; c++) {
+      if (pull[c] < 1) continue;
+      const d = Math.hypot((c % W) - sx, Math.floor(c / W) - sy);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
   /**
    * End the stroke. Ground levelled below the hills round it would hold
    * water: a basin that the re-derive turns into a lake. So if the flat has
@@ -178,8 +202,13 @@ export class LevelStroke {
    * part of the rim, falling steadily from the target to the ground beyond,
    * which the water then follows as a river. The flat itself is untouched.
    * Returns the cells cut, or null when the flat already drains.
+   *
+   * With `drain` off no channel is cut: a flat that would hold water is left to
+   * become a lake, and `basinSeed` names a cell of it to seed the lake at (so even
+   * a shallow basin, which the river model would otherwise breach, stays a lake).
    */
-  finish(water: Uint8Array, filled: ArrayLike<number>): Rect | null {
+  finish(water: Uint8Array, filled: ArrayLike<number>, drain = true): Rect | null {
+    this.basinSeed = null;
     const { W, H, heights, pull, target } = this;
     const N = W * H;
     const EPS = 1e-4;
@@ -226,12 +255,19 @@ export class LevelStroke {
         }
       }
     }
-    if (exit < 0) return null;
+    if (exit < 0) {
+      if (!drain) this.basinSeed = this.flatCentre();
+      return null;
+    }
     const path: number[] = [];
     for (let c = exit; c >= 0; c = prev[c]) path.push(c);
     path.reverse();
     // Already drains: nothing on the way out stands above the target.
     if (path.every((c) => heights[c] <= target + EPS)) return null;
+    if (!drain) {
+      this.basinSeed = this.flatCentre();
+      return null;
+    }
     // From the last flat cell, fall steadily to the outlet's level.
     let start = 0;
     for (let i = 0; i < path.length; i++) if (pull[path[i]] >= 1) start = i;

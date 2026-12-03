@@ -992,8 +992,21 @@ input[type='checkbox'] {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+.level-target {
+  flex-wrap: wrap;
+}
+
 .level-target .btn {
   margin-left: auto;
+}
+
+.level-drain {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85em;
+  cursor: pointer;
 }
 
 .level-swatch {

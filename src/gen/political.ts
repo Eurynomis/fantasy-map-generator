@@ -41,6 +41,8 @@ export interface Kingdom {
   arms?: Arms;
   /** Form of government, when the user chose it (otherwise read from the name and culture). */
   government?: Government;
+  /** True once the user typed the realm's name themselves: a new government then asks before touching it. */
+  nameEdited?: boolean;
   /** The user's notes on the realm's history. */
   notes?: string;
   /** The user's own names for places in this realm, used before generated ones (see names.ts). */

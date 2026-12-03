@@ -1163,6 +1163,24 @@ input[type='checkbox'] {
   margin-bottom: 6px;
 }
 
+.inspector .gov-match {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.inspector .gov-ask {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--desk);
+}
+
+.inspector .gov-ask .meta {
+  margin: 0 0 6px;
+}
+
 .inspector .fact-list {
   display: grid;
   grid-template-columns: auto 1fr;

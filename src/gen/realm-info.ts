@@ -13,28 +13,56 @@ import type { World } from './world';
 
 export const GOVERNMENTS = {
   monarchy: 'Monarchy',
+  kingdom: 'Kingdom',
+  queendom: 'Queendom',
   empire: 'Empire',
-  republic: 'Republic',
-  theocracy: 'Theocracy',
-  sultanate: 'Sultanate',
-  khanate: 'Khanate',
-  jarldom: 'Jarldom',
-  clans: 'Clan council',
-  shogunate: 'Shogunate',
   dynasty: 'Imperial dynasty',
   principality: 'Principality',
   duchy: 'Duchy',
+  sultanate: 'Sultanate',
+  shogunate: 'Shogunate',
+  republic: 'Republic',
   oligarchy: 'Merchant oligarchy',
   council: 'Council of elders',
+  freeCities: 'Free Cities',
+  theocracy: 'Theocracy',
+  clans: 'Clan council',
+  jarldom: 'Jarldom',
   thanedom: 'Thanedom',
-  tyranny: 'Tyranny',
+  khanate: 'Khanate',
   horde: 'Warband horde',
+  tyranny: 'Tyranny',
+  tribalConfederation: 'Tribal Confederation',
+  magocracy: 'Magocracy',
+  elvenCourt: 'Elven High Court',
+  dwarvenHolds: 'Dwarven Holds',
+  necrocracy: 'Necrocracy',
+  dragonDominion: 'Dragon Dominion',
 } as const;
 export type Government = keyof typeof GOVERNMENTS;
 export const GOVERNMENT_IDS = Object.keys(GOVERNMENTS) as Government[];
 
-/** Words in a realm's name that say how it is ruled ("Sultanate of …", "… Clans"). */
+/** The government list as the realm card shows it: grouped, every government in exactly one group. */
+export const GOVERNMENT_GROUPS: { title: string; ids: Government[] }[] = [
+  { title: 'Kings & emperors', ids: ['monarchy', 'kingdom', 'queendom', 'empire', 'dynasty', 'principality', 'duchy', 'sultanate', 'shogunate'] },
+  { title: 'Republics & councils', ids: ['republic', 'oligarchy', 'council', 'freeCities'] },
+  { title: 'Faith', ids: ['theocracy'] },
+  { title: 'Tribes & warlords', ids: ['clans', 'jarldom', 'thanedom', 'khanate', 'horde', 'tyranny', 'tribalConfederation'] },
+  { title: 'Fantasy', ids: ['magocracy', 'elvenCourt', 'dwarvenHolds', 'necrocracy', 'dragonDominion'] },
+];
+
+/** Words in a realm's name that say how it is ruled ("Sultanate of …", "… Clans"). Specific forms first. */
 const BY_NAME: [RegExp, Government][] = [
+  [/\bdragon dominion\b/i, 'dragonDominion'],
+  [/\bfree cit(?:y|ies)\b/i, 'freeCities'],
+  [/\btribal confederation\b|\bconfederation\b/i, 'tribalConfederation'],
+  [/\belven(?:hold| high court| court)\b|\bhigh court\b/i, 'elvenCourt'],
+  [/\bmagocracy\b/i, 'magocracy'],
+  [/\bnecrocracy\b/i, 'necrocracy'],
+  [/\btheocracy\b/i, 'theocracy'],
+  [/\bmerchant league\b/i, 'oligarchy'],
+  [/\bcouncil of\b/i, 'council'],
+  [/\bqueendom\b/i, 'queendom'],
   [/\bempire\b|\bimperium\b/i, 'empire'],
   [/\brepublic\b/i, 'republic'],
   [/\bsultanate\b|\bcaliphate\b|\bemirate\b/i, 'sultanate'],
@@ -45,11 +73,12 @@ const BY_NAME: [RegExp, Government][] = [
   [/\bdynasty\b|\bcelestial\b/i, 'dynasty'],
   [/\bprincipality\b/i, 'principality'],
   [/\bduchy\b|\bcounty\b|shire\b/i, 'duchy'],
-  [/\bthanedom\b|\bholds\b/i, 'thanedom'],
+  [/\bthanedom\b/i, 'thanedom'],
+  [/\bholds\b/i, 'dwarvenHolds'],
   [/\bdominion\b|\bdread\b/i, 'tyranny'],
   [/\bhorde\b|\bwarlands\b/i, 'horde'],
-  [/\belvenhold\b/i, 'council'],
-  [/\bkingdom\b|\brealm\b|mark\b/i, 'monarchy'],
+  [/\bkingdom\b/i, 'kingdom'],
+  [/\brealm\b|mark\b/i, 'monarchy'],
 ];
 
 const BY_CULTURE: Record<string, Government> = {
@@ -58,7 +87,7 @@ const BY_CULTURE: Record<string, Government> = {
   imperial: 'empire',
   desert: 'sultanate',
   eastern: 'dynasty',
-  saxon: 'monarchy',
+  saxon: 'kingdom',
   dwarven: 'thanedom',
   dark: 'tyranny',
 };
@@ -70,6 +99,82 @@ export function defaultGovernment(k: Pick<Kingdom, 'name' | 'culture'>): Governm
 
 export function governmentOf(k: Pick<Kingdom, 'name' | 'culture' | 'government'>): Government {
   return k.government && k.government in GOVERNMENTS ? k.government : defaultGovernment(k);
+}
+
+// ------------------------------------------------------------------ names that match the government
+
+/** How a realm's name is written under each government: "Empire of Line", "Line Clans". */
+export const GOV_NAME_FORM: Record<Government, { before?: string; after?: string }> = {
+  monarchy: { before: 'Realm of' },
+  kingdom: { before: 'Kingdom of' },
+  queendom: { before: 'Queendom of' },
+  empire: { before: 'Empire of' },
+  dynasty: { after: 'Dynasty' },
+  principality: { before: 'Principality of' },
+  duchy: { before: 'Duchy of' },
+  sultanate: { before: 'Sultanate of' },
+  shogunate: { before: 'Shogunate of' },
+  republic: { before: 'Republic of' },
+  oligarchy: { before: 'Merchant League of' },
+  council: { before: 'Council of' },
+  freeCities: { before: 'Free Cities of' },
+  theocracy: { before: 'Theocracy of' },
+  clans: { after: 'Clans' },
+  jarldom: { before: 'Jarldom of' },
+  thanedom: { before: 'Thanedom of' },
+  khanate: { before: 'Khanate of' },
+  horde: { after: 'Horde' },
+  tyranny: { before: 'Dominion of' },
+  tribalConfederation: { before: 'Tribal Confederation of' },
+  magocracy: { before: 'Magocracy of' },
+  elvenCourt: { before: 'High Court of' },
+  dwarvenHolds: { after: 'Holds' },
+  necrocracy: { before: 'Necrocracy of' },
+  dragonDominion: { before: 'Dragon Dominion of' },
+};
+
+/** Forms the name generator itself uses (names.ts) that are not one of the above; removed to find the bare name. */
+const OLD_BEFORE = ['Caliphate of', 'County of', 'Imperium of', 'Elvenhold of', 'Elven High Court of', 'Confederation of', 'Mountain Kingdom of', 'Under-realm of', 'Dread Realm of', 'Warlands of', 'Celestial'];
+const OLD_AFTER = ['Emirate', 'Vale', 'Empire'];
+const OLD_JOINED = ['mark', 'shire'];
+
+const ALL_BEFORE = [...new Set([...Object.values(GOV_NAME_FORM).flatMap((f) => (f.before ? [f.before] : [])), ...OLD_BEFORE])].sort((a, b) => b.length - a.length);
+const ALL_AFTER = [...new Set([...Object.values(GOV_NAME_FORM).flatMap((f) => (f.after ? [f.after] : [])), ...OLD_AFTER])].sort((a, b) => b.length - a.length);
+
+/**
+ * The bare name inside a realm's name ("Empire of Line" → "Line"), and whether the name was in a
+ * form the generator or this editor writes (`known`). A single bare word counts as known too.
+ */
+export function realmCore(name: string): { core: string; known: boolean } {
+  const n = name.trim().replace(/\s+/g, ' ');
+  const low = n.toLowerCase();
+  for (const b of ALL_BEFORE) {
+    const p = `${b.toLowerCase()} `;
+    if (low.startsWith(p) && n.length > p.length) return { core: n.slice(p.length), known: true };
+  }
+  for (const a of ALL_AFTER) {
+    const s = ` ${a.toLowerCase()}`;
+    if (low.endsWith(s) && n.length > s.length) return { core: n.slice(0, n.length - s.length), known: true };
+  }
+  for (const j of OLD_JOINED) {
+    if (low.endsWith(j) && n.length > j.length + 2 && !n.includes(' ')) return { core: n.slice(0, n.length - j.length), known: true };
+  }
+  return { core: n, known: !n.includes(' ') };
+}
+
+/** The realm's name written the way government `g` writes it: "Line" + empire → "Empire of Line". */
+export function nameForGovernment(name: string, g: Government): string {
+  const { core } = realmCore(name);
+  const f = GOV_NAME_FORM[g];
+  return f.before ? `${f.before} ${core}` : `${core} ${f.after}`;
+}
+
+/**
+ * Whether a realm's name is still the generated kind, so it may follow the government without asking:
+ * not once the user typed one (`nameEdited`), and for older maps (no mark) only when it has a known form.
+ */
+export function nameLooksGenerated(k: Pick<Kingdom, 'name' | 'nameEdited'>): boolean {
+  return !k.nameEdited && realmCore(k.name).known;
 }
 
 export interface RealmStats {

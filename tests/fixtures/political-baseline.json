@@ -1,0 +1,44 @@
+{
+ "winter-crown-1228": {
+  "hash": "3722701670-3842611233-4125104440-3533094915",
+  "settlements": 110,
+  "kingdoms": [
+   "Hejeisheto Dynasty",
+   "Shogunate of Chesen",
+   "Republic of Quopulia",
+   "Arerith",
+   "Principality of Mam",
+   "Realm of Rialas",
+   "Puntena"
+  ],
+  "firstTowns": [
+   "Leika@274,169:192027",
+   "Raichaika@165,360:148724",
+   "Auriona@553,184:180700",
+   "Melallewen@83,164:118584",
+   "Rona@225,25:103227",
+   "Ariathlas@465,119:153934"
+  ]
+ },
+ "ember-vale-5894": {
+  "hash": "3845515039-2029793691-3848834729-2211870215",
+  "settlements": 117,
+  "kingdoms": [
+   "Purea Empire",
+   "Hedravald",
+   "County of Ceabroton",
+   "Realm of Nosiarar",
+   "Sultanate of Haara",
+   "Kingdom of Varorith",
+   "Mountain Kingdom of Draridum"
+  ],
+  "firstTowns": [
+   "Coruxtelora@235,191:129014",
+   "Kindbogard@539,236:198958",
+   "Chesdale@423,239:189468",
+   "Fesiath@459,113:112182",
+   "Zimistan@371,146:167994",
+   "Itheth@112,334:146657"
+  ]
+ }
+}

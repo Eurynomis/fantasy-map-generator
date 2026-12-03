@@ -20,7 +20,7 @@ import type { Renderer } from '../render/renderer';
 import { DECOR_NAMES, setDecor, type DecorKind, deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { KM_PER_CELL } from '../gen/params';
 import { armsOf, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
-import { defaultRole, formatPopulation, GOVERNMENT_IDS, GOVERNMENTS, governmentOf, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
+import { defaultRole, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
 import { armsCanvas, tinctureColor } from '../render/heraldry';
 
 /**
@@ -30,6 +30,10 @@ import { armsCanvas, tinctureColor } from '../render/heraldry';
 export class Inspector {
   private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature' | 'pin' | 'text'; id: number } | { kind: 'decor'; id: 0; what: DecorKind; ox: number; oy: number } | null = null;
   private at = { x: 0, y: 0 };
+  /** "Update name to match" ticked: a new government renames a generated name. Kept across re-renders. */
+  private matchName = true;
+  /** A rename waiting for the user's answer (their own name, offered a government's form). Kept across re-renders. */
+  private pendingRename: { kingdom: number; to: string } | null = null;
 
   constructor(
     private el: HTMLElement,
@@ -44,6 +48,7 @@ export class Inspector {
   close(): void {
     this.el.hidden = true;
     this.target = null;
+    this.pendingRename = null;
     if (this.renderer.highlightDecor) {
       this.renderer.highlightDecor = null;
       this.renderer.requestOverlay();
@@ -65,6 +70,7 @@ export class Inspector {
   }
 
   kingdom(id: number, sx: number, sy: number): void {
+    if (this.pendingRename && this.pendingRename.kingdom !== id) this.pendingRename = null;
     this.target = { kind: 'kingdom', id };
     this.at = { x: sx, y: sy };
     this.render();
@@ -268,12 +274,20 @@ export class Inspector {
       shield.title = 'The realm’s coat of arms (change it below)';
       const right = document.createElement('div');
       right.className = 'realm-head';
-      right.append(nameRow(k.name, (v) => this.edit(`Rename ${k.name}`, () => (this.doc.world.political.kingdoms[t.id].name = v)), () => suggestKingdomName(w, k)));
       right.append(
-        selectField('Government', GOVERNMENT_IDS.map((g) => [g, GOVERNMENTS[g]]), governmentOf(k), (v) =>
-          this.edit(`${k.name}: ${GOVERNMENTS[v as Government].toLowerCase()}`, () => (this.doc.world.political.kingdoms[t.id].government = v as Government)),
-          'How the realm is ruled. Until you choose, it is read from the realm’s name and culture'),
+        nameRow(
+          k.name,
+          (v, dice) =>
+            this.edit(`Rename ${k.name}`, () => {
+              const kk = this.doc.world.political.kingdoms[t.id];
+              kk.name = v;
+              // A name made by the dice is still a generated one; only typing makes it the user's own.
+              if (!dice) kk.nameEdited = true;
+            }),
+          () => suggestKingdomName(w, k),
+        ),
       );
+      right.append(this.governmentField(t.id, governmentOf(k)));
       top.append(shield, right);
       el.append(top);
       const st = realmStats(w, k.id);
@@ -364,6 +378,81 @@ export class Inspector {
       );
     }
     this.place();
+  }
+
+  /**
+   * The Government list (grouped) with "Update name to match". Choosing a government renames a generated
+   * name in the same undo step; a name the user made themselves is only offered the new form.
+   */
+  private governmentField(id: number, current: Government): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'gov-field';
+    const sel = document.createElement('select');
+    for (const g of GOVERNMENT_GROUPS) {
+      const og = document.createElement('optgroup');
+      og.label = g.title;
+      for (const gid of g.ids) {
+        const o = document.createElement('option');
+        o.value = gid;
+        o.textContent = GOVERNMENTS[gid];
+        og.append(o);
+      }
+      sel.append(og);
+    }
+    sel.value = current;
+    sel.addEventListener('change', () => this.setGovernment(id, sel.value as Government));
+    box.append(labelled('Government', sel, 'How the realm is ruled. Until you choose, it is read from the realm’s name and culture'));
+    const match = document.createElement('label');
+    match.className = 'check gov-match';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = this.matchName;
+    cb.addEventListener('change', () => {
+      this.matchName = cb.checked;
+      if (!cb.checked) this.pendingRename = null;
+    });
+    match.title = 'When you change the government, write the realm’s name to match it: “Empire of Line”, “Kingdom of Line”. A name you typed yourself is never changed without asking';
+    match.append(cb, 'Update name to match');
+    box.append(match);
+    const p = this.pendingRename;
+    const k = this.doc.world.political.kingdoms[id];
+    if (p && p.kingdom === id && k && p.to !== k.name) {
+      const ask = document.createElement('div');
+      ask.className = 'gov-ask';
+      ask.setAttribute('role', 'alert');
+      const q = document.createElement('p');
+      q.className = 'meta';
+      q.textContent = `You named this realm yourself. Rename it to “${p.to}”?`;
+      const row = document.createElement('div');
+      row.className = 'actions';
+      row.append(
+        button('Rename', () => {
+          this.pendingRename = null;
+          this.edit(`Rename ${k.name} to match`, () => (this.doc.world.political.kingdoms[id].name = p.to));
+        }),
+        button('Keep my name', () => {
+          this.pendingRename = null;
+          this.refresh();
+        }),
+      );
+      ask.append(q, row);
+      box.append(ask);
+    }
+    return box;
+  }
+
+  private setGovernment(id: number, g: Government): void {
+    const k = this.doc.world.political.kingdoms[id];
+    if (!k) return;
+    const proposed = this.matchName ? nameForGovernment(k.name, g) : k.name;
+    const rename = proposed !== k.name;
+    const auto = rename && nameLooksGenerated(k);
+    this.pendingRename = rename && !auto ? { kingdom: id, to: proposed } : null;
+    this.edit(`${k.name}: ${GOVERNMENTS[g].toLowerCase()}`, () => {
+      const kk = this.doc.world.political.kingdoms[id];
+      kk.government = g;
+      if (auto) kk.name = proposed;
+    });
   }
 
   /** Whether the "Change the arms" section is open (kept across re-renders). */
@@ -699,18 +788,18 @@ function button(text: string, onClick: () => void, danger = false): HTMLButtonEl
 }
 
 /** Text field + dice button; commits on Enter or blur. */
-function nameRow(value: string, onCommit: (v: string) => void, suggest: () => string): HTMLElement {
+function nameRow(value: string, onCommit: (v: string, dice?: boolean) => void, suggest: () => string): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row';
   const input = document.createElement('input');
   input.type = 'text';
   input.value = value;
   input.spellcheck = false;
-  const commit = () => {
+  const commit = (dice = false) => {
     const v = input.value.trim();
     if (v && v !== value) {
       value = v;
-      onCommit(v);
+      onCommit(v, dice);
     }
   };
   input.addEventListener('keydown', (e) => {
@@ -724,14 +813,14 @@ function nameRow(value: string, onCommit: (v: string) => void, suggest: () => st
     }
     e.stopPropagation();
   });
-  input.addEventListener('change', commit);
+  input.addEventListener('change', () => commit());
   const dice = document.createElement('button');
   dice.className = 'btn-icon';
   dice.textContent = '🎲';
   dice.title = 'Suggest a name';
   dice.addEventListener('click', () => {
     input.value = suggest();
-    commit();
+    commit(true);
   });
   row.append(input, dice);
   return row;

@@ -257,6 +257,7 @@ function realmExtras(e: Obj): Partial<Kingdom> {
   const arms = readArms(e.arms);
   if (arms) out.arms = arms;
   if (typeof e.government === 'string' && e.government in GOVERNMENTS) out.government = e.government as Government;
+  if (e.nameEdited === true) out.nameEdited = true;
   if (typeof e.notes === 'string' && e.notes) out.notes = e.notes.slice(0, MAX_NOTE);
   if (Array.isArray(e.customNames)) {
     const names = e.customNames.filter((n): n is string => typeof n === 'string').map((n) => n.trim().slice(0, 60)).filter(Boolean).slice(0, 1000);

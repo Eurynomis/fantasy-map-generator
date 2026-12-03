@@ -7,6 +7,8 @@ import { drawGlyphDirect, getAtlas, tierIndex, TIERS } from './sprites';
 import { PLACE_CELLS } from './scale';
 import { DESIGNS, roofOfCulture } from './sprites-oblique';
 import type { MapStyle } from './style';
+import { armsOf } from '../gen/heraldry';
+import { ARMS_ASPECT, armsBitmap } from './heraldry';
 
 /** Maps world coordinates to the target context's pixel space. */
 export interface ScreenView {
@@ -97,8 +99,10 @@ export function drawKingdomLabels(
   style: MapStyle,
   view: ScreenView,
   pictures: Box[] = [],
+  opts: { arms?: boolean } = {},
 ): Box[] {
   const boxes: Box[] = [];
+  const muted = style.id === 'vintage';
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -120,9 +124,14 @@ export function drawKingdomLabels(
     const measure = (str: string, size: number) => (ctx.measureText(str).width + spacing * 100 * (str.length - 1)) * (size / 100);
     // About the realm's own width (its free radius on each side, a little over): no further.
     const { lines, px } = realmLines(text, measure, sh.room * 2.2 * view.scale, maxPx, 10 * view.ui);
-    const width = Math.max(...lines.map((l) => measure(l, px)));
+    const textW = Math.max(...lines.map((l) => measure(l, px)));
     const lineGap = px * 1.15;
-    const half = ((lines.length - 1) * lineGap) / 2 + px * 0.6;
+    // The realm's arms stand to the left of its name, as tall as the name's lines.
+    const armsH = opts.arms ? Math.max(px * 1.45, (lines.length - 1) * lineGap + px * 1.3) : 0;
+    const armsW = armsH * ARMS_ASPECT;
+    const armsGap = opts.arms ? px * 0.4 : 0;
+    const width = textW + armsW + armsGap;
+    const half = Math.max(((lines.length - 1) * lineGap) / 2 + px * 0.6, armsH / 2);
     // Keep the name inside the map frame.
     const mapLeft = -0.5 * view.scale + view.ox;
     const mapRight = (world.params.width - 0.5) * view.scale + view.ox;
@@ -150,7 +159,15 @@ export function drawKingdomLabels(
     ctx.strokeStyle = style.labels.kingdomHalo;
     ctx.lineWidth = Math.max(2 * view.ui, px * 0.16);
     ctx.lineJoin = 'round';
-    lines.forEach((line, i) => drawSpaced(ctx, line, sx, sy + (i - (lines.length - 1) / 2) * lineGap, spacing * px, true));
+    const tx = sx + (armsW + armsGap) / 2;
+    lines.forEach((line, i) => drawSpaced(ctx, line, tx, sy + (i - (lines.length - 1) / 2) * lineGap, spacing * px, true));
+    if (opts.arms) {
+      const cap = world.political.settlements.find((s) => s.id === k.capital);
+      const bmp = armsBitmap(armsOf(world.params.seed, k, !!cap?.port), armsH, muted);
+      // The bitmap has a 2 px margin round the shield.
+      const scale = armsH / (bmp.height - 4);
+      ctx.drawImage(bmp, sx - width / 2 - 2 * scale, sy - armsH / 2 - 2 * scale, bmp.width * scale, bmp.height * scale);
+    }
     boxes.push(box);
   }
   ctx.restore();

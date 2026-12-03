@@ -23,6 +23,8 @@ import { sketchChanged, type Sketch } from './gen/sketch';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
+import { armsOf } from './gen/heraldry';
+import { armsCanvas } from './render/heraldry';
 import { MapLibrary, newMapId, whenEdited } from './io/library';
 import { LibraryDialog } from './ui/library';
 import { downloadBlob, slug } from './io/download';
@@ -431,6 +433,7 @@ const LAYER_LABELS: Record<keyof LayerVisibility, string> = {
   decorations: 'Compass & scale',
   title: 'Title',
   notes: 'Pins, notes & grid',
+  arms: 'Coats of arms',
 };
 const savedLayers = (() => {
   try {
@@ -480,15 +483,17 @@ function renderKingdomList(): void {
     const sw = document.createElement('span');
     sw.className = 'swatch';
     sw.style.background = palette[k.color % palette.length];
+    const capS = world.political.settlements.find((s) => s.id === k.capital);
+    const arms = armsCanvas(armsOf(world.params.seed, k, !!capS?.port), 20, renderer.style.id === 'vintage');
     const name = document.createElement('span');
     name.className = 'kname';
     name.textContent = k.name;
     const cap = world.political.settlements.find((s) => s.id === k.capital);
-    name.title = `${k.name}\nCapital: ${cap?.name ?? '—'}\nCulture: ${cultureById(k.culture).name}\nClick to view and edit`;
+    name.title = `${k.name}\nCapital: ${cap?.name ?? '—'}\nCulture: ${cultureById(k.culture).name}\nClick for the realm's card: arms, government, people, history`;
     const meta = document.createElement('span');
     meta.className = 'kmeta';
     meta.textContent = `${Math.round(((area.get(k.id) ?? 0) * 16) / 1000)}k km²`;
-    li.append(sw, name, meta);
+    li.append(sw, arms, name, meta);
     li.addEventListener('click', () => {
       if (!cap) return;
       const z = Math.max(renderer.camera.zoom, renderer.fitZoom() * 2.5);

@@ -17,6 +17,9 @@ import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
 import { deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { KM_PER_CELL } from '../gen/params';
+import { armsOf, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
+import { defaultRole, formatPopulation, GOVERNMENT_IDS, GOVERNMENTS, governmentOf, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
+import { armsCanvas, tinctureColor } from '../render/heraldry';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
@@ -172,7 +175,18 @@ export class Inspector {
       el.append(g);
       const c = s.y * w.params.width + s.x;
       const realm = s.kingdom >= 0 ? w.political.kingdoms[s.kingdom]?.name : 'Unclaimed land';
-      el.append(meta(`${realm} · ${BIOMES[w.biome[c]].name}${s.port ? ' · port' : ''} · pop. ${s.population.toLocaleString('en')}`));
+      el.append(meta(`${realm} · ${BIOMES[w.biome[c]].name}${s.port ? ' · on the coast' : ''}`));
+      const facts = document.createElement('div');
+      facts.className = 'facts';
+      const role = roleOf(w, s);
+      facts.append(
+        selectField('Role', ROLE_IDS.map((r) => [r, ROLES[r] + (r === defaultRole(w, s) ? ' (auto)' : '')]), role, (v) =>
+          this.edit(`Make ${s.name} a ${ROLES[v as Role].toLowerCase()}`, () => (findSettlement(this.doc.world, t.id)!.role = v as Role)),
+          'What the place lives by. Until you choose, it is read from the map: coast, hills, rivers'),
+        numberField('Population', s.population, 0, 5_000_000, (v) => this.edit(`Population of ${s.name}`, () => (findSettlement(this.doc.world, t.id)!.population = v)), 'People living in the town itself'),
+      );
+      el.append(facts);
+      el.append(notesField(s.notes ?? '', 'Notes: who rules here, trade, rumours, what travellers see…', (v) => this.edit(`Notes on ${s.name}`, () => setNote(findSettlement(this.doc.world, t.id)!, v))));
       const actions = document.createElement('div');
       actions.className = 'actions';
       if (s.kind !== 'capital') {
@@ -193,11 +207,43 @@ export class Inspector {
       const k = w.political.kingdoms[t.id];
       if (!k) return this.close();
       el.append(header('Realm', () => this.close()));
-      el.append(nameRow(k.name, (v) => this.edit(`Rename ${k.name}`, () => (this.doc.world.political.kingdoms[t.id].name = v)), () => suggestKingdomName(w, k)));
       const cap = findSettlement(w, k.capital);
-      el.append(meta(`Capital: ${cap?.name ?? '—'} · ${cultureById(k.culture).name} culture`));
+      const arms = armsOf(w.params.seed, k, !!cap?.port);
+      const top = document.createElement('div');
+      top.className = 'realm-top';
+      const shield = armsCanvas(arms, 76, this.renderer.style.id === 'vintage');
+      shield.title = 'The realm’s coat of arms (change it below)';
+      const right = document.createElement('div');
+      right.className = 'realm-head';
+      right.append(nameRow(k.name, (v) => this.edit(`Rename ${k.name}`, () => (this.doc.world.political.kingdoms[t.id].name = v)), () => suggestKingdomName(w, k)));
+      right.append(
+        selectField('Government', GOVERNMENT_IDS.map((g) => [g, GOVERNMENTS[g]]), governmentOf(k), (v) =>
+          this.edit(`${k.name}: ${GOVERNMENTS[v as Government].toLowerCase()}`, () => (this.doc.world.political.kingdoms[t.id].government = v as Government)),
+          'How the realm is ruled. Until you choose, it is read from the realm’s name and culture'),
+      );
+      top.append(shield, right);
+      el.append(top);
+      const st = realmStats(w, k.id);
+      const facts = document.createElement('dl');
+      facts.className = 'fact-list';
+      const fact = (name: string, value: string, tip = '') => {
+        const dt = document.createElement('dt');
+        dt.textContent = name;
+        const dd = document.createElement('dd');
+        dd.textContent = value;
+        if (tip) dd.title = tip;
+        facts.append(dt, dd);
+      };
+      fact('Capital', cap?.name ?? '—');
+      fact('Population', formatPopulation(st.population), `About ${st.urban.toLocaleString('en')} in towns and villages and ${st.rural.toLocaleString('en')} on the land around them (an estimate from the realm's size and how fertile it is)`);
+      fact('Land', `${Math.round(st.area).toLocaleString('en')} km²`);
+      fact('Places', `${st.towns} town${st.towns === 1 ? '' : 's'}, ${st.villages} village${st.villages === 1 ? '' : 's'}${st.forts ? `, ${st.forts} fort${st.forts === 1 ? '' : 's'}` : ''}`);
+      fact('Culture', cultureById(k.culture).name);
+      el.append(facts);
+      el.append(this.armsEditor(t.id, arms));
       const sw = document.createElement('div');
       sw.className = 'swatches row';
+      sw.title = 'The realm’s colour on the map';
       this.renderer.style.political.palette.forEach((color, i) => {
         const b = document.createElement('button');
         b.style.background = color;
@@ -207,6 +253,7 @@ export class Inspector {
         sw.append(b);
       });
       el.append(sw);
+      el.append(notesField(k.notes ?? '', 'History: how the realm was founded, its wars, its rulers…', (v) => this.edit(`History of ${k.name}`, () => setNote(this.doc.world.political.kingdoms[t.id], v))));
       const actions = document.createElement('div');
       actions.className = 'actions';
       actions.append(
@@ -263,6 +310,69 @@ export class Inspector {
       );
     }
     this.place();
+  }
+
+  /** Whether the "Change the arms" section is open (kept across re-renders). */
+  private armsOpen = false;
+
+  /** Shape, division, colours and charge of a realm's arms; every change is one undo step. */
+  private armsEditor(id: number, arms: Arms): HTMLElement {
+    const box = document.createElement('details');
+    box.className = 'more arms-editor';
+    box.open = this.armsOpen;
+    box.addEventListener('toggle', () => {
+      this.armsOpen = box.open;
+      // Taller now: keep the whole card on screen.
+      this.place();
+    });
+    const sum = document.createElement('summary');
+    sum.textContent = 'Change the coat of arms';
+    box.append(sum);
+    const set = (label: string, fn: (a: Arms) => void) =>
+      this.edit(label, () => {
+        const k = this.doc.world.political.kingdoms[id];
+        const a: Arms = { ...arms, field: [...arms.field] as Arms['field'] };
+        fn(a);
+        k.arms = a;
+      });
+    const muted = this.renderer.style.id === 'vintage';
+    const tinctures = (label: string, value: Tincture, on: (t: Tincture) => void, help: string) => {
+      const g = document.createElement('div');
+      g.className = 'swatches tinctures';
+      for (const tid of TINCTURE_IDS) {
+        const b = document.createElement('button');
+        b.style.background = tinctureColor(tid, muted);
+        b.title = TINCTURES[tid].name;
+        b.setAttribute('aria-label', `${label}: ${TINCTURES[tid].name}`);
+        b.setAttribute('aria-pressed', String(value === tid));
+        b.addEventListener('click', () => on(tid));
+        g.append(b);
+      }
+      return labelled(label, g, help);
+    };
+    box.append(
+      selectField('Shield', SHAPE_IDS.map((x) => [x, SHAPES[x]]), arms.shape, (v) => set('Change shield', (a) => (a.shape = v as Arms['shape']))),
+      selectField('Pattern', DIVISION_IDS.map((x) => [x, DIVISIONS[x]]), arms.division, (v) => set('Change pattern', (a) => (a.division = v as Arms['division']))),
+      tinctures('Field', arms.field[0], (x) => set('Change field colour', (a) => (a.field[0] = x)), 'The main colour'),
+      tinctures('Pattern colour', arms.field[1], (x) => set('Change pattern colour', (a) => (a.field[1] = x)), 'Used by the pattern (split, cross, border…)'),
+      selectField('Emblem', CHARGE_IDS.map((x) => [x, CHARGES[x]]), arms.charge, (v) => set('Change emblem', (a) => (a.charge = v as Arms['charge']))),
+      tinctures('Emblem colour', arms.chargeTincture, (x) => set('Change emblem colour', (a) => (a.chargeTincture = x)), 'Gold or silver on a colour (or a colour on gold or silver) reads best'),
+      selectField('How many', [['1', 'One emblem'], ['3', 'Three emblems']], String(arms.count), (v) => set('Change emblem count', (a) => (a.count = v === '3' ? 3 : 1))),
+    );
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(
+      button('🎲 New arms', () => {
+        const k = this.doc.world.political.kingdoms[id];
+        const cap = findSettlement(this.doc.world, k.capital);
+        this.edit(`New arms for ${k.name}`, () => (k.arms = defaultArms(`${this.doc.world.params.seed}/${Math.random()}`, k.id, k.culture, !!cap?.port)));
+      }),
+    );
+    if (this.doc.world.political.kingdoms[id]?.arms) {
+      actions.append(button('Back to the culture’s arms', () => this.edit('Reset arms', () => delete this.doc.world.political.kingdoms[id].arms)));
+    }
+    box.append(actions);
+    return box;
   }
 
   private renderPin(id: number): void {
@@ -432,4 +542,66 @@ function nameRow(value: string, onCommit: (v: string) => void, suggest: () => st
   });
   row.append(input, dice);
   return row;
+}
+
+/** A labelled control with a one-line explanation (shown as a tooltip). */
+function labelled(label: string, control: HTMLElement, help = ''): HTMLElement {
+  const l = document.createElement('label');
+  l.className = 'field';
+  const name = document.createElement('span');
+  name.className = 'field-label';
+  name.textContent = label;
+  if (help) l.title = help;
+  l.append(name, control);
+  return l;
+}
+
+function selectField(label: string, options: [string, string][], value: string, onChange: (v: string) => void, help = ''): HTMLElement {
+  const sel = document.createElement('select');
+  for (const [v, text] of options) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = text;
+    sel.append(o);
+  }
+  sel.value = value;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return labelled(label, sel, help);
+}
+
+function numberField(label: string, value: number, min: number, max: number, onChange: (v: number) => void, help = ''): HTMLElement {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = '10';
+  input.value = String(value);
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') input.blur();
+  });
+  input.addEventListener('change', () => {
+    const v = Math.round(Math.min(max, Math.max(min, Number(input.value) || 0)));
+    if (v !== value) onChange(v);
+  });
+  return labelled(label, input, help);
+}
+
+/** A notes box that records one undo step when you leave it. */
+function notesField(value: string, placeholder: string, onCommit: (v: string) => void): HTMLElement {
+  const note = document.createElement('textarea');
+  note.className = 'note-field';
+  note.rows = 3;
+  note.placeholder = placeholder;
+  note.value = value;
+  note.addEventListener('keydown', (e) => e.stopPropagation());
+  note.addEventListener('change', () => {
+    if (note.value !== value) onCommit(note.value.slice(0, 8000));
+  });
+  return note;
+}
+
+function setNote(o: { notes?: string }, v: string): void {
+  if (v.trim()) o.notes = v;
+  else delete o.notes;
 }

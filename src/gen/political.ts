@@ -6,6 +6,8 @@ import type { Climate } from './climate';
 import { LAKE, LAND, OCEAN, type Hydrology } from './hydrology';
 import { CULTURES, NameBook, cultureById, type Culture } from './names';
 import type { MapParams } from './params';
+import type { Arms } from './heraldry';
+import type { Government, Role } from './realm-info';
 
 export type SettlementKind = 'capital' | 'town' | 'village' | 'fort';
 
@@ -19,6 +21,10 @@ export interface Settlement {
   kingdom: number;
   port: boolean;
   population: number;
+  /** What the place is for (harbour, fortress, market town…), when the user chose it (see realm-info.ts). */
+  role?: Role;
+  /** The user's notes about the place. */
+  notes?: string;
 }
 
 export interface Kingdom {
@@ -31,6 +37,16 @@ export interface Kingdom {
   color: number;
   /** >1 expands further, <1 stays compact. */
   expansion: number;
+  /** Coat of arms, once the user changed it (otherwise made from the seed, see heraldry.ts). */
+  arms?: Arms;
+  /** Form of government, when the user chose it (otherwise read from the name and culture). */
+  government?: Government;
+  /** The user's notes on the realm's history. */
+  notes?: string;
+  /** The user's own names for places in this realm, used before generated ones (see names.ts). */
+  customNames?: string[];
+  /** 'list': take names from customNames in turn; 'similar': make new names that sound like them. */
+  nameMode?: 'list' | 'similar';
 }
 
 export interface Political {

@@ -1,6 +1,8 @@
 import { BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
+import { readArms } from '../gen/heraldry';
+import { GOVERNMENTS, ROLES, type Government, type Role } from '../gen/realm-info';
 import type { MapParams } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
 import { emptyNotes, GRID_KM, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
@@ -168,6 +170,7 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
       capital: int(e.capital, 'kingdom capital', -1, 1e9),
       color: ((int(e.color, 'kingdom colour', 0, 1e6) % PALETTE) + PALETTE) % PALETTE,
       expansion: typeof e.expansion === 'number' && Number.isFinite(e.expansion) ? Math.min(3, Math.max(0.3, e.expansion)) : 1,
+      ...realmExtras(e),
     };
   });
 
@@ -188,10 +191,29 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
       kingdom: -1, // recomputed from territory
       port: e.port === true,
       population: typeof e.population === 'number' && Number.isFinite(e.population) ? Math.max(0, Math.round(e.population)) : 0,
+      ...(typeof e.role === 'string' && e.role in ROLES ? { role: e.role as Role } : {}),
+      ...(typeof e.notes === 'string' && e.notes ? { notes: e.notes.slice(0, MAX_NOTE) } : {}),
     };
   });
   repairCapitals(settlements, kingdoms);
   return { settlements, kingdoms };
+}
+
+const MAX_NOTE = 8000;
+
+/** A realm's arms, government, notes and own names: optional, and dropped (not fatal) when malformed. */
+function realmExtras(e: Obj): Partial<Kingdom> {
+  const out: Partial<Kingdom> = {};
+  const arms = readArms(e.arms);
+  if (arms) out.arms = arms;
+  if (typeof e.government === 'string' && e.government in GOVERNMENTS) out.government = e.government as Government;
+  if (typeof e.notes === 'string' && e.notes) out.notes = e.notes.slice(0, MAX_NOTE);
+  if (Array.isArray(e.customNames)) {
+    const names = e.customNames.filter((n): n is string => typeof n === 'string').map((n) => n.trim().slice(0, 60)).filter(Boolean).slice(0, 1000);
+    if (names.length) out.customNames = names;
+  }
+  if (e.nameMode === 'list' || e.nameMode === 'similar') out.nameMode = e.nameMode;
+  return out;
 }
 
 const FEATURE_KINDS: readonly FeatureKind[] = ['range', 'forest', 'desert', 'lake', 'ocean', 'sea', 'bay'];

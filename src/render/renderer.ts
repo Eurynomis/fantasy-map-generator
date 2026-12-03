@@ -45,6 +45,8 @@ export interface LayerVisibility {
   title: boolean;
   /** The worldbuilder's pins, area names, grid and legend. */
   notes: boolean;
+  /** A small coat of arms beside each realm's name. */
+  arms: boolean;
 }
 
 export const DEFAULT_LAYERS: LayerVisibility = {
@@ -62,6 +64,7 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   decorations: true,
   title: true,
   notes: true,
+  arms: true,
 };
 
 /** Keeps exports inside what browsers can allocate (and well under desktop limits). */
@@ -1299,7 +1302,7 @@ export class Renderer {
     }
     const pictures = L.settlements ? pictureBoxes(world, view) : [];
     // Realm names keep clear of the pictures and of the title, compass and scale bar too.
-    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, [...pictures, ...avoid]) : [];
+    const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, [...pictures, ...avoid], { arms: L.arms }) : [];
     avoid.push(...realmBoxes);
     this.overlayNameBoxes = [...realmBoxes];
     this.overlayFeatures = [];

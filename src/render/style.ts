@@ -117,6 +117,13 @@ export function hexColors(list: Record<number, string>): Record<number, RGB> {
   return out;
 }
 
+const VOLCANIC_ROCK = hexToRgb('#38312e');
+
+/** The glyph colours with dark volcanic rock for mountains and hills (outlines and snow stay). */
+export function volcanicSymbols(sym: SymbolStyle): SymbolStyle {
+  return { ...sym, paper: '#7a6e66', paperLow: '#4a403b', rockShade: 'rgba(14, 10, 14, 0.5)' };
+}
+
 /** Biome colour with altitude cues: beaches, rocky highlands, snowcaps. */
 export function biomeLandColor(world: World, c: number, palette: Record<number, RGB>, rock: RGB, snow: RGB, sand: RGB): RGB {
   const h = world.heights[c];
@@ -124,7 +131,10 @@ export function biomeLandColor(world: World, c: number, palette: Record<number, 
   let col = palette[b] ?? palette[B.GRASSLAND];
   const painted = world.biomeOverride[c] !== 255;
   if (!painted && h < 0.012 && world.climate.coastDist[c] <= 2 && b !== B.WETLAND && b !== B.GLACIER) col = mix(col, sand, 0.7);
-  if (h > 0.5) col = mix(col, rock, Math.min(0.6, (h - 0.5) * 2));
+  if (world.params.tuning?.volcanic) {
+    // Volcanic: highlands turn to dark basalt from lower down, and more completely.
+    if (h > 0.34) col = mix(col, VOLCANIC_ROCK, Math.min(0.85, (h - 0.34) * 2.4));
+  } else if (h > 0.5) col = mix(col, rock, Math.min(0.6, (h - 0.5) * 2));
   if (h > 0.62 && world.climate.temperature[c] < -2) col = mix(col, snow, Math.min(1, (-2 - world.climate.temperature[c]) / 5));
   return col;
 }

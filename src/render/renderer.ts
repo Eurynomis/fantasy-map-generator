@@ -7,7 +7,7 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
 import { drawKingdomLabels, drawSettlements, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
-import type { LandColoring, MapStyle } from './style';
+import { volcanicSymbols, type LandColoring, type MapStyle, type SymbolStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
 import { applyDecor, type DecorKind, type DecorLook, type PlacedDecor } from '../gen/notes';
@@ -155,6 +155,7 @@ export class Renderer {
   private vectors: VectorLayers | null = null;
   private kingdoms: KingdomShape[] = [];
   private symbols: Symbols | null = null;
+  private volcanicSyms = new Map<string, SymbolStyle>();
   /** Woods' outlines as one path, for the symbols it was made from. */
   private forestPath: { of: Symbols; path: Path2D } | null = null;
   private frame = 0;
@@ -1337,7 +1338,10 @@ export class Renderer {
    */
   private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
     const sym = this.symbols!;
-    const style = this.style.symbols!;
+    const volcanic = !!this.world?.params.tuning?.volcanic;
+    const style = volcanic ? (this.volcanicSyms.get(this.style.id) ?? this.volcanicSyms.set(this.style.id, volcanicSymbols(this.style.symbols!)).get(this.style.id)!) : this.style.symbols!;
+    // A separate atlas for dark rock, or the sprites drawn for the ordinary look would keep showing.
+    const atlasId = volcanic ? `${this.style.id}+volcanic` : this.style.id;
     const list = sym.lod(lodFor(pxPerUnit));
     // Each sprite comes from the atlas whose resolution is just above what it needs
     // on screen, so it is never shrunk by more than ~2× and plain bilinear sampling
@@ -1346,7 +1350,7 @@ export class Renderer {
     const atlasFor = (big: boolean, need: number): Atlas => {
       const ti = tierIndex(need);
       const k = ti * 2 + (big ? 1 : 0);
-      return (atlases[k] ??= getAtlas(this.style.id, style, TIERS[ti], big ? 'big' : 'small'));
+      return (atlases[k] ??= getAtlas(atlasId, style, TIERS[ti], big ? 'big' : 'small'));
     };
     ctx.save();
     ctx.imageSmoothingQuality = 'low';

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { B } from '../src/gen/biomes';
-import { DEFAULT_PARAMS, normalizeTuning, type Tuning } from '../src/gen/params';
+import { DEFAULT_PARAMS, normalizeTuning, THEMES, type Tuning } from '../src/gen/params';
 import { rerollWorld } from '../src/gen/reroll';
 import { generateWorld, type World } from '../src/gen/world';
+import { VINTAGE, VIVID, volcanicSymbols } from '../src/render/style';
 import { deserializeProject, serializeProject } from '../src/io/project';
 
 const hashWorld = (w: World) => {
@@ -138,5 +139,45 @@ describe('tuning: saved with the project', () => {
     expect((await roundTrip(o)).params.tuning).toEqual({ mountains: 1 });
     o.params.tuning = 'oops';
     expect((await roundTrip(o)).params.tuning).toBeUndefined();
+  });
+});
+
+describe('themes and dark volcanic rock', () => {
+  it('Volcanic has many tall mountains in dark rock; Temperate is the neutral middle', () => {
+    const v = THEMES.find((t) => t.id === 'volcanic')!.tuning;
+    expect(v.volcanic).toBe(true);
+    expect(v.mountains!).toBeGreaterThan(0.5);
+    expect(normalizeTuning(THEMES.find((t) => t.id === 'temperate')!.tuning)).toBeUndefined();
+    expect(THEMES.map((t) => t.id)).toEqual(['temperate', 'frozen', 'desert', 'tropical', 'volcanic']);
+  });
+
+  it('highlands are darker in both looks when volcanic, and the lowlands are not touched', () => {
+    const plain = base;
+    const dark = { ...base, params: { ...base.params, tuning: { volcanic: true } } } as World;
+    const lum = (c: number[]) => c[0] + c[1] + c[2];
+    for (const style of [VINTAGE, VIVID]) {
+      let high = -1;
+      let low = -1;
+      for (let c = 0; c < base.heights.length; c++) {
+        if (high < 0 && base.heights[c] > 0.5 && base.biome[c] !== B.GLACIER && base.climate.temperature[c] > 0) high = c;
+        if (low < 0 && base.heights[c] > 0.05 && base.heights[c] < 0.2) low = c;
+      }
+      expect(high).toBeGreaterThan(-1);
+      expect(lum(style.landColor(dark, high, 'biome') as number[])).toBeLessThan(lum(style.landColor(plain, high, 'biome') as number[]) - 40);
+      expect(style.landColor(dark, low, 'biome')).toEqual(style.landColor(plain, low, 'biome'));
+    }
+  });
+
+  it('the glyph colours darken the rock only', () => {
+    for (const style of [VINTAGE, VIVID]) {
+      const s = style.symbols!;
+      const d = volcanicSymbols(s);
+      expect(d.paper).not.toBe(s.paper);
+      expect(d.paperLow).not.toBe(s.paperLow);
+      expect(d.rockShade).not.toBe(s.rockShade);
+      expect(d.ink).toBe(s.ink);
+      expect(d.snow).toBe(s.snow);
+      expect(d.trees).toBe(s.trees);
+    }
   });
 });

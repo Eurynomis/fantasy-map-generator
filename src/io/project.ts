@@ -27,6 +27,8 @@ export interface ProjectFile {
   biomeOverride: string;
   /** Cells shaped by hand, as bytes (optional; absent: none, as in older files). */
   sculpt?: string;
+  /** Painted borders per cell (0 worked out, 255 = -1 no owner, k+1 realm k), as bytes (optional). */
+  claims?: string;
   springs: number[];
   /** Cells inside hand-drawn lakes (optional; older files have none). */
   lakeSeeds?: number[];
@@ -62,6 +64,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     heights: await encodeFloat32(world.heights),
     biomeOverride: await encodeUint8(world.biomeOverride),
     ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
+    ...(world.claims?.some((v) => v) ? { claims: await encodeUint8(new Uint8Array(world.claims.buffer, world.claims.byteOffset, world.claims.length)) } : {}),
     springs: [...world.springs],
     lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
@@ -112,13 +115,25 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   const lakeSeeds = o.lakeSeeds === undefined ? [] : arr(o.lakeSeeds, 'lakeSeeds').map((v) => int(v, 'lake', 0, N - 1));
   const { settlements, kingdoms } = readPolitical(o, params);
 
+  // Painted borders: optional and never fatal; a claim for a realm that is not there is dropped.
+  let claims: Int8Array | undefined;
+  if (typeof o.claims === 'string') {
+    try {
+      const raw = Int8Array.from(await decodeUint8(o.claims, N), (b) => (b << 24) >> 24);
+      claims = raw.map((v) => (v === -1 || (v > 0 && v <= kingdoms.length) ? v : 0));
+      if (!claims.some((v) => v)) claims = undefined;
+    } catch {
+      claims = undefined;
+    }
+  }
+
   const natural = deriveNatural(params, heights, override, springs, lakeSeeds);
-  const political = retarget(natural, { settlements, kingdoms });
+  const political = retarget(natural, { settlements, kingdoms }, claims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, ...(sculpt ? { sculpt } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
+    world: { ...natural, ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };

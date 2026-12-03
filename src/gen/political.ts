@@ -420,6 +420,26 @@ export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], set
   return territory;
 }
 
+/**
+ * Borders the user painted win over the computed ones. `claims` per cell: 0 = computed,
+ * -1 = no owner, k+1 = realm k. Only dry land is touched, a claim for a realm that no
+ * longer exists is ignored, and a capital's own cell always stays its realm's.
+ */
+export function applyClaims(territory: Int16Array, claims: Int8Array | undefined, water: Uint8Array, kingdoms: Kingdom[], settlements: Settlement[], W: number): void {
+  if (!claims || claims.length !== territory.length) return;
+  const seat = new Set<number>();
+  for (const k of kingdoms) {
+    const cap = settlements.find((s) => s.id === k.capital);
+    if (cap) seat.add(cap.y * W + cap.x);
+  }
+  for (let c = 0; c < claims.length; c++) {
+    const v = claims[c];
+    if (v === 0 || water[c] !== LAND || seat.has(c)) continue;
+    if (v === -1) territory[c] = -1;
+    else if (v - 1 < kingdoms.length) territory[c] = v - 1;
+  }
+}
+
 /** Greedy graph colouring so neighbouring kingdoms never share a colour. */
 export function assignColors(kingdoms: Kingdom[], territory: Int16Array, W: number, H: number, paletteSize = 10): void {
   const adj = kingdoms.map(() => new Set<number>());

@@ -238,6 +238,15 @@ export function dissolveSeatlessRealms(world: World): void {
 
 function removeKingdom(world: World, kingdomId: number): void {
   const pol = world.political;
+  // Painted borders follow the renumbering: the removed realm's paint goes back to "worked out".
+  const claims = world.claims;
+  if (claims) {
+    for (let i = 0; i < claims.length; i++) {
+      const v = claims[i];
+      if (v > 0) claims[i] = v - 1 === kingdomId ? 0 : v - 1 > kingdomId ? v - 1 : v;
+    }
+    if (!claims.some((v) => v)) world.claims = undefined;
+  }
   pol.kingdoms = pol.kingdoms.filter((k) => k.id !== kingdomId);
   // Kingdom ids are array indices: renumber and fix references.
   const remap = new Map<number, number>();
@@ -279,4 +288,59 @@ export function freeColor(world: World, kingdomId: number, paletteSize = 10): nu
 export function rerollRealms(world: World, variant: number): void {
   const params = { ...world.params, seed: `${world.params.seed}#realms${variant}` };
   world.political = generatePolitical({ ...world, params });
+  // New realms are not the old ones: painted borders would point at the wrong realms.
+  world.claims = undefined;
+}
+
+/** Are there borders the user painted? */
+export function hasPaintedBorders(world: World): boolean {
+  return !!world.claims?.some((v) => v);
+}
+
+/**
+ * Paint a round dab of border: dry land within `radius` cells of (cx, cy) goes to realm `owner`
+ * (-1: no owner). A capital's own cell is never taken. Updates `world.claims` and, for the picture
+ * while dragging, `territory` in place (the stroke's end works borders out properly). Returns the
+ * cells it changed and whether a capital was in the way.
+ */
+export function paintClaims(world: World, cx: number, cy: number, radius: number, owner: number): { cells: number[]; skippedCapital: boolean } {
+  const { width: W, height: H } = world.params;
+  const N = W * H;
+  if (!world.claims || world.claims.length !== N) world.claims = new Int8Array(N);
+  const claims = world.claims;
+  const value = owner < 0 ? -1 : owner + 1;
+  const seat = new Set<number>();
+  for (const k of world.political.kingdoms) {
+    const cap = findSettlement(world, k.capital);
+    if (cap) seat.add(cap.y * W + cap.x);
+  }
+  const r = Math.max(0.5, radius);
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const x1 = Math.min(W - 1, Math.ceil(cx + r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const y1 = Math.min(H - 1, Math.ceil(cy + r));
+  let skipped = false;
+  const cells: number[] = [];
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (Math.hypot(x - cx, y - cy) > r) continue;
+      const c = y * W + x;
+      if (world.hydro.water[c] !== LAND) continue;
+      if (seat.has(c)) {
+        skipped = true;
+        continue;
+      }
+      if (claims[c] === value) continue;
+      claims[c] = value;
+      world.political.territory[c] = owner;
+      cells.push(c);
+    }
+  }
+  return { cells, skippedCapital: skipped };
+}
+
+/** Forget every painted border: the realms' borders are worked out from the terrain again. */
+export function resetClaims(world: World): void {
+  world.claims = undefined;
+  refreshTerritory(world);
 }

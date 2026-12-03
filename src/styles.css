@@ -1767,3 +1767,24 @@ input[type='checkbox'] {
     display: none;
   }
 }
+
+/* Paint realm: one chip per realm, led by its colour; long lists scroll instead of covering the map. */
+.realm-chips {
+  max-height: 9.5rem;
+  overflow-y: auto;
+}
+
+.realm-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.realm-chips .swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}

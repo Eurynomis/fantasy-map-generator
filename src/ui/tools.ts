@@ -1,6 +1,6 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
-import { addSettlement, findSettlement, moveSettlement, refreshTerritory } from '../edit/political-edit';
+import { addSettlement, findSettlement, hasPaintedBorders, moveSettlement, paintClaims, refreshTerritory, resetClaims } from '../edit/political-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
 import { LAND } from '../gen/hydrology';
@@ -11,7 +11,7 @@ import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
 import { DECOR_NAMES, setDecor, type DecorKind, type DecorLook, addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
-export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city' | 'pin' | 'text' | 'measure';
+export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'realm' | 'city' | 'pin' | 'text' | 'measure';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -74,6 +74,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'river', key: 'I', group: 'water', name: 'River', desc: 'Drag from the source towards the sea; a channel is carved where needed', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
   { id: 'lake', key: 'K', group: 'water', name: 'Lake', desc: 'Click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
   { id: 'biome', key: 'B', group: 'climate', name: 'Paint biome', desc: 'Paint forest, desert, tundra and more over what the climate chose', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
+  { id: 'realm', key: 'W', group: 'realms', name: 'Paint realm', desc: 'Pick a realm and drag to paint its land; pick No owner to take land out of every realm', icon: svg('<path d="M5 20V4"/><path d="M5 5h11l-2 3.5 2 3.5H5"/><path d="M9 20h11" opacity=".6"/>') },
   { id: 'city', key: 'C', group: 'realms', name: 'Add settlement', desc: 'Click on land to found a town or village, or build a fort', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
   { id: 'pin', key: 'P', group: 'notes', name: 'Pin', desc: 'Mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
   { id: 'text', key: 'T', group: 'notes', name: 'Area name', desc: 'Drag a curve along a plain or a sea route, then name it. Drag its dots later to reshape it', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
@@ -121,6 +122,11 @@ export class Tools {
   strength = 0.5;
   biome: number = B.TEMPERATE_FOREST;
   cityKind: 'town' | 'village' | 'fort' = 'town';
+  /** Paint realm: the realm being painted (-1: No owner), and whether the stroke ran into a capital. */
+  realmId = 0;
+  private realmSkipped = false;
+  /** The cells painted by the stroke so far, drawn as a light wash while dragging (the real borders are rebuilt when you let go). */
+  private realmWash: Path2D | null = null;
   /** Level tool: the height picked with Alt+click (null until one is picked), and the cell it came from. */
   levelTarget: number | null = null;
   private levelCell = -1;
@@ -358,7 +364,7 @@ export class Tools {
     for (const [tid, b] of this.buttons) b.setAttribute('aria-pressed', String(tid === id));
     const canvas = this.host.renderer.canvas;
     canvas.classList.remove('tool-brush', 'tool-crosshair', 'tool-select');
-    canvas.classList.add(BRUSH_TOOLS.has(id) ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
+    canvas.classList.add(BRUSH_TOOLS.has(id) || id === 'realm' ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
     if (id !== 'select') this.host.closeInspector();
     this.buildOptions();
     this.host.renderer.requestOverlay();
@@ -432,7 +438,7 @@ export class Tools {
         o.append(clear);
       }
     }
-    if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t)) && t !== 'sketch') {
+    if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t) || t === 'realm') && t !== 'sketch') {
       o.append(
         slider(
           t === 'river' ? 'Valley' : t === 'text' ? 'Brush' : 'Size',
@@ -485,6 +491,7 @@ export class Tools {
       swatch(NO_OVERRIDE, 'Eraser — back to the natural biome', '#2b333e', '⌫');
       o.append(optGroup('Biome', sw, 'Hover a swatch for its name; the last one wipes your paint'));
     }
+    if (t === 'realm') o.append(...this.realmPanel());
     if (t === 'pin') {
       const g = document.createElement('div');
       g.className = 'chip-group';
@@ -530,6 +537,7 @@ export class Tools {
       river: 'Drag from the source towards the sea — a channel is carved if needed',
       lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
+      realm: 'Drag over land to give it to the chosen realm · a capital keeps its own ground · [ ] resize',
       city: 'Click on land to found a town or village, or build a fort',
       pin: 'Click the map to place a pin · drag a pin to move it · click it to name it and write a note',
       text: 'Drag along the area, left to right; the name follows your curve',
@@ -672,6 +680,13 @@ export class Tools {
       }
     }
     this.active = true;
+    if (this.tool === 'realm') {
+      doc.begin();
+      this.lastDab = null;
+      this.realmSkipped = false;
+      this.realmDab(wx, wy);
+      return true;
+    }
     if (BRUSH_TOOLS.has(this.tool)) {
       doc.begin();
       this.lastDab = null;
@@ -760,7 +775,9 @@ export class Tools {
       return;
     }
     if (!this.active) return;
-    if (BRUSH_TOOLS.has(this.tool)) {
+    if (this.tool === 'realm') {
+      this.realmDab(wx, wy);
+    } else if (BRUSH_TOOLS.has(this.tool)) {
       this.dab(wx, wy);
     } else if (STROKE_TOOLS.has(this.tool)) {
       this.stroke.push([wx, wy]);
@@ -861,6 +878,10 @@ export class Tools {
     if (!this.active) return;
     this.active = false;
     const tool = this.tool;
+    if (tool === 'realm') {
+      this.finishRealm();
+      return;
+    }
     if (BRUSH_TOOLS.has(tool)) {
       // A levelled flat below the ground round it gets an outlet, so it doesn't fill into a lake.
       if (this.brushStroke instanceof LevelStroke) {
@@ -1199,6 +1220,103 @@ export class Tools {
     this.queuePreview();
   }
 
+  // ------------------------------------------------------------------ paint realm
+
+  /** The realm being painted, or -1 for No owner; falls back to the first realm if it no longer exists. */
+  private realmTarget(): number {
+    const n = this.host.doc.world.political.kingdoms.length;
+    if (this.realmId >= n) this.realmId = n ? 0 : -1;
+    return this.realmId;
+  }
+
+  private realmColour(): string {
+    const id = this.realmTarget();
+    const pal = this.host.renderer.style.political.palette;
+    const k = this.host.doc.world.political.kingdoms[id];
+    return k ? pal[k.color % pal.length] : '#ffffff';
+  }
+
+  private realmDab(wx: number, wy: number): void {
+    const w = this.host.doc.world;
+    const owner = this.realmTarget();
+    const spacing = Math.max(0.4, this.size * 0.3);
+    const from = this.lastDab ?? [wx, wy];
+    const dist = Math.hypot(wx - from[0], wy - from[1]);
+    const steps = this.lastDab ? Math.floor(dist / spacing) : 1;
+    const { width: W } = w.params;
+    let any = false;
+    for (let i = 1; i <= steps; i++) {
+      const t = this.lastDab ? (i * spacing) / dist : 1;
+      const x = from[0] + (wx - from[0]) * t;
+      const y = from[1] + (wy - from[1]) * t;
+      const r = paintClaims(w, x, y, this.size, owner);
+      if (r.skippedCapital) this.realmSkipped = true;
+      if (r.cells.length) {
+        this.realmWash ??= new Path2D();
+        for (const c of r.cells) this.realmWash.rect(c % W, Math.floor(c / W), 1, 1);
+        any = true;
+      }
+      this.lastDab = [x, y];
+    }
+    // Redrawing the borders costs a quarter of a second on a big map: while you drag, the painted cells show as a wash.
+    if (any) this.host.renderer.requestOverlay();
+  }
+
+  private finishRealm(): void {
+    const { doc } = this.host;
+    this.realmWash = null;
+    // Towns follow the land they stand on, and borders are worked out with the painted ones laid over.
+    refreshTerritory(doc.world);
+    const erasing = this.realmTarget() < 0;
+    if (!doc.commit(erasing ? 'Remove realm land' : 'Paint realm', { kind: 'political' })) doc.cancel();
+    if (this.realmSkipped) this.host.toast('A capital keeps its own ground. To move a capital, change another town into one.');
+    this.realmSkipped = false;
+    this.buildOptions();
+  }
+
+  private realmPanel(): HTMLElement[] {
+    const w = this.host.doc.world;
+    const pal = this.host.renderer.style.political.palette;
+    const g = document.createElement('div');
+    g.className = 'chip-group realm-chips';
+    const current = this.realmTarget();
+    const chip = (id: number, label: string, colour: string | null) => {
+      const b = document.createElement('button');
+      b.setAttribute('aria-pressed', String(current === id));
+      if (colour) {
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        sw.style.background = colour;
+        b.append(sw);
+      }
+      b.append(label);
+      b.title = id < 0 ? 'Land painted this way belongs to no realm' : `Paint ${label}`;
+      b.addEventListener('click', () => {
+        this.realmId = id;
+        for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+        this.host.renderer.requestOverlay();
+      });
+      g.append(b);
+    };
+    for (const k of w.political.kingdoms) chip(k.id, k.name, pal[k.color % pal.length]);
+    chip(-1, 'No owner', null);
+    const reset = document.createElement('button');
+    reset.className = 'btn';
+    reset.textContent = 'Reset borders';
+    const painted = hasPaintedBorders(w);
+    reset.disabled = !painted;
+    reset.title = painted ? 'Forget every border you painted; realms reach as far as the terrain lets them (one undo step)' : 'No borders are painted yet';
+    reset.addEventListener('click', () => {
+      const { doc } = this.host;
+      doc.begin();
+      resetClaims(doc.world);
+      if (!doc.commit('Reset borders', { kind: 'political' })) doc.cancel();
+      this.host.toast('Borders are worked out from the terrain again. Ctrl+Z brings your painting back.');
+      this.buildOptions();
+    });
+    return [optGroup('Realm', g, 'Pick the realm to paint with, or No owner to take land out of every realm'), reset];
+  }
+
   private queuePreview(): void {
     if (this.previewQueued) return;
     this.previewQueued = true;
@@ -1337,8 +1455,17 @@ export class Tools {
       }
       ctx.restore();
     }
+    if (this.realmWash && this.tool === 'realm') {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(zoom, zoom);
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = this.realmColour();
+      ctx.fill(this.realmWash);
+      ctx.restore();
+    }
     if (this.tool === 'measure' && this.measurePts.length) this.drawMeasure(ctx);
-    if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake')) return;
+    if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake' || this.tool === 'realm')) return;
     const rad = Math.max(2, this.size * zoom);
     ctx.save();
     ctx.beginPath();
@@ -1347,7 +1474,7 @@ export class Tools {
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.stroke();
     ctx.lineWidth = 1.2;
-    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : this.tool === 'level' ? '#ffd27a' : '#fff2cc';
+    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : this.tool === 'realm' ? this.realmColour() : this.tool === 'level' ? '#ffd27a' : '#fff2cc';
     if (this.tool === 'level' && (this.picking || this.levelTarget === null)) ctx.setLineDash([4, 3]);
     ctx.stroke();
     ctx.beginPath();

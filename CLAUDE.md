@@ -99,7 +99,7 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `gen/noise.ts` | simplex noise จาก seed, fBm, ridged |
 | `edit/history.ts` | `MapDoc`: begin/commit เป็น diff ของ typed array, undo/redo, kind ของการเปลี่ยน (terrain/political/meta/all) |
 | `edit/terrain-tools.ts` | แปรงยก/กด/เกลี่ย, วาดแม่น้ำ/ทะเลสาบ, ทาไบโอม (คืน rect ที่แก้) |
-| `edit/political-edit.ts` | เพิ่ม/ย้าย/ลบเมือง, แก้อาณาจักร แล้วคำนวณอาณาเขตใหม่ |
+| `edit/political-edit.ts` | เพิ่ม/ย้าย/ลบเมือง, แก้อาณาจักร แล้วคำนวณอาณาเขตใหม่; `paintClaims`/`resetClaims` สำหรับเครื่องมือ Paint realm (`world.claims` ต่อเซลล์: 0 อัตโนมัติ, −1 ไม่มีเจ้าของ, k+1 อาณาจักร k; `applyClaims` ใน gen/political.ts ทับผล Dijkstra ใน `retarget`; เลขอาณาจักรเลื่อนใน `removeKingdom`; อยู่ใน undo และไฟล์โปรเจกต์) |
 | `render/renderer.ts` | คลาส `Renderer`: layer visibility, frame cache (pan/zoom แค่ composite รูปที่ cache ไว้ วาดเต็มเมื่อหยุด), วาดถนน/ทะเล/สัญลักษณ์, overlay ป้ายชื่อใน screen space |
 | `render/build.ts` | ข้อมูลที่ renderer ต้องใช้ (raster, contour, ตำแหน่งสัญลักษณ์) คำนวณใน worker |
 | `render/style.ts` | ธีม `vivid` และ `vintage`: สี, ฟอนต์, สีของ glyph |

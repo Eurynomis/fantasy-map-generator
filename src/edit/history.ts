@@ -7,7 +7,7 @@ import { rederiveWorld, retarget, type World } from '../gen/world';
 /** How much of the world a change touched, so the UI can refresh only what's needed. */
 export type ChangeKind = 'all' | 'political' | 'meta';
 
-type NumArray = Float32Array | Uint8Array;
+type NumArray = Float32Array | Uint8Array | Int8Array;
 
 /** Sparse diff of a typed array, or a full copy when the size changed / most cells changed. */
 interface ArrayDiff<T extends NumArray> {
@@ -36,6 +36,8 @@ interface Entry {
   biome: ArrayDiff<Uint8Array> | null;
   /** Cells the user shaped by hand (World.sculpt). */
   sculpt: ArrayDiff<Uint8Array> | null;
+  /** Painted borders (World.claims). */
+  claims: ArrayDiff<Int8Array> | null;
   before: Meta;
   after: Meta;
   bytes: number;
@@ -45,6 +47,7 @@ interface Snapshot {
   heights: Float32Array;
   biome: Uint8Array;
   sculpt: Uint8Array | undefined;
+  claims: Int8Array | undefined;
   meta: Meta;
 }
 
@@ -148,7 +151,7 @@ export class MapDoc {
   /** Remember the current state; call before mutating the world. */
   begin(): void {
     if (this.snapshot) return;
-    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), meta: meta(this.world) };
+    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), claims: this.world.claims?.slice(), meta: meta(this.world) };
   }
 
   /** Abandon the pending edit without recording it (the world keeps its changes). */
@@ -187,10 +190,11 @@ export class MapDoc {
     const heights = diff(snap.heights, this.world.heights);
     const biome = diff(snap.biome, this.world.biomeOverride);
     const metaChanged = JSON.stringify(after) !== JSON.stringify(snap.meta);
-    if (!heights && !biome && !metaChanged) return false;
+    const claims = this.claimsDiff(snap);
+    if (!heights && !biome && !metaChanged && !claims) return false;
     const sculpt = this.markSculpt(snap, true);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, before: snap.meta, after, bytes });
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.modified = true;
@@ -212,8 +216,9 @@ export class MapDoc {
     // Cells this step changed count as shaped by hand (a sketch does); a re-roll of generated terrain does not.
     this.world = world;
     const sculpt = this.markSculpt(snap, opts.sculpt ?? true);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, before: snap.meta, after, bytes });
+    const claims = this.claimsDiff(snap);
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.world = world;
@@ -291,7 +296,7 @@ export class MapDoc {
   private finishPolitical(e: Entry, next: World): void {
     next.political = retarget(next, next.political);
     this.world = next;
-    this.emit(e.before.political === e.after.political ? 'meta' : 'political');
+    this.emit(e.before.political === e.after.political && !e.claims ? 'meta' : 'political');
   }
 
   /** The world as it was before / after entry `e`, and whether its terrain must be re-derived. */
@@ -302,6 +307,8 @@ export class MapDoc {
     const biomeOverride = e.biome ? apply(w.biomeOverride, e.biome, which) : w.biomeOverride;
     let sculpt = w.sculpt;
     if (e.sculpt) sculpt = apply(sculpt && sculpt.length === heights.length ? sculpt : new Uint8Array(heights.length), e.sculpt, which);
+    let claims = w.claims;
+    if (e.claims) claims = apply(claims && claims.length === heights.length ? claims : new Int8Array(heights.length), e.claims, which);
     const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
     const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join() || m.lakeSeeds.join() !== (w.lakeSeeds ?? []).join();
     const next: World = {
@@ -311,6 +318,7 @@ export class MapDoc {
       heights,
       biomeOverride,
       sculpt: sculpt && sculpt.some((v) => v) ? sculpt : undefined,
+      claims: claims && claims.some((v) => v) ? claims : undefined,
       springs: [...m.springs],
       lakeSeeds: [...m.lakeSeeds],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
@@ -348,6 +356,14 @@ export class MapDoc {
     }
     w.sculpt = next;
     return diff(before, next);
+  }
+
+  /** What changed in the painted borders since `snap` (null: nothing). */
+  private claimsDiff(snap: Snapshot): ArrayDiff<Int8Array> | null {
+    const N = this.world.heights.length;
+    const now = this.world.claims && this.world.claims.length === N ? this.world.claims : new Int8Array(N);
+    const was = snap.claims && snap.claims.length === N ? snap.claims : new Int8Array(N);
+    return diff(was, now);
   }
 
   private trim(): void {

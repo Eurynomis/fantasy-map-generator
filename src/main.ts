@@ -8,7 +8,7 @@ import '@fontsource/alegreya-sans/700.css';
 import './styles.css';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
-import { rerollRealms } from './edit/political-edit';
+import { hasPaintedBorders, rerollRealms } from './edit/political-edit';
 import { BIOMES } from './gen/biomes';
 import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
@@ -379,9 +379,13 @@ $('btn-blank').addEventListener('click', () => {
 // ---------- re-roll terrain on this coastline ----------
 const rerollBoxes = { terrain: $<HTMLInputElement>('rr-terrain'), climate: $<HTMLInputElement>('rr-climate'), realms: $<HTMLInputElement>('rr-realms') };
 const rerollBtn = $<HTMLButtonElement>('btn-reroll-terrain');
+const rerollNote = $('rr-claims-note');
 const syncRerollBtn = () => {
   rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked);
+  // Painted borders belong to the old realms: ticking "Towns and realms" clears them, so say so first.
+  rerollNote.hidden = !(rerollBoxes.realms.checked && hasPaintedBorders(doc.world));
 };
+doc.onChange(syncRerollBtn);
 for (const b of Object.values(rerollBoxes)) b.addEventListener('change', syncRerollBtn);
 syncRerollBtn();
 const rollBase = Math.random().toString(36).slice(2, 8);
@@ -391,11 +395,15 @@ rerollBtn.addEventListener('click', () => {
   const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, key: `${rollBase}-${++terrainRolls}` };
   if (!reroll.terrain && !reroll.climate && !reroll.realms) return;
   busy('Drawing the land again…', async () => {
+    const hadPaint = reroll.realms && hasPaintedBorders(doc.world);
     const world = await worldJob({ op: 'reroll', world: doc.world, reroll });
     // One undo step; the new ground is generated, not hand-shaped, so a later re-roll may change it again.
     doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false });
     const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ');
-    toast(`Re-rolled the ${what} on the same coastline. Ctrl+Z undoes it.`, 4500);
+    toast(
+      hadPaint ? `Re-rolled the ${what} on the same coastline. The borders you painted were cleared with the old realms. Ctrl+Z brings them back.` : `Re-rolled the ${what} on the same coastline. Ctrl+Z undoes it.`,
+      hadPaint ? 7000 : 4500,
+    );
   });
 });
 
@@ -404,7 +412,9 @@ $('btn-reroll').addEventListener('click', () => {
   busy('Founding kingdoms…', () => {
     doc.begin();
     doc.world.params = { ...doc.world.params, kingdoms: Number(inKingdoms.value), settlementDensity: Number(inSettlements.value) };
+    const hadPaint = hasPaintedBorders(doc.world);
     rerollRealms(doc.world, ++realmRolls);
+    if (hadPaint) toast('New realms were founded; the borders you painted were cleared. Ctrl+Z brings them back.', 7000);
     doc.commit('Re-roll realms', { kind: 'political' });
     if (doc.world.political.settlements.length === 0) toast('No habitable land yet — raise some land first.');
   });

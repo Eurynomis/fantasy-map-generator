@@ -16,8 +16,8 @@ import { deriveNatural, retarget, type World } from './world';
  *   Rivers and lakes follow, because they are derived from the heights.
  * - climate: new latitudes (so new wind belts, deserts and tundra) via
  *   `params.climateRoll`; biomes follow.
- * - realms: new settlements and kingdoms. Left alone, they, their names and
- *   the user's edits stay (towns now in the sea cannot happen: the coast is fixed).
+ * - realms: new settlements and kingdoms (painted borders are cleared with the old realms). Left alone, they, their names and
+ *   the user's edits stay (painted borders too) (towns now in the sea cannot happen: the coast is fixed).
  * Painted biomes, drawn rivers and lakes, pins, area names and feature names are
  * always kept.
  */
@@ -36,10 +36,12 @@ export function rerollWorld(world: World, o: RerollOptions): World {
   const natural = deriveNatural(params, heights, world.biomeOverride.slice(), [...world.springs], [...(world.lakeSeeds ?? [])]);
   const political = o.realms
     ? generatePolitical({ ...natural, params: { ...params, seed: `${params.seed}#realms${o.key}` } })
-    : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms) });
+    : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms) }, world.claims);
   return {
     ...natural,
     ...(world.sculpt ? { sculpt: world.sculpt } : {}),
+    // Painted borders stay with the same realms; new realms (below) start without any.
+    ...(world.claims && !o.realms ? { claims: world.claims } : {}),
     title: world.title,
     political,
     featureNames: world.featureNames,

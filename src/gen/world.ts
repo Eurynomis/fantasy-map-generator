@@ -7,7 +7,7 @@ import type { Notes } from './notes';
 import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
-import { computeTerritory, generatePolitical, type Political } from './political';
+import { applyClaims, computeTerritory, generatePolitical, type Political } from './political';
 
 /**
  * A world.
@@ -33,6 +33,11 @@ export interface World {
    * keeps those cells; absent means none. Source data: undo and the project file keep it.
    */
   sculpt?: Uint8Array;
+  /**
+   * Borders the user painted, per cell: 0 = worked out from the terrain, -1 = no owner, k+1 = realm k.
+   * They win over the computed borders whatever else changes. Absent means none. Source data.
+   */
+  claims?: Int8Array;
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
@@ -107,11 +112,11 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
-  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}) };
+  return { ...natural, title: world.title, political: retarget(natural, world.political, world.claims), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}), ...(world.claims ? { claims: world.claims } : {}) };
 }
 
 /** Recompute territory for the current terrain. */
-export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>): Political {
+export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>, claims: Int8Array | undefined = natural.claims): Political {
   const { width: W } = natural.params;
   const settlements = political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === LAND);
   const kingdoms = political.kingdoms;
@@ -132,6 +137,7 @@ export function retarget(natural: NaturalWorld, political: Pick<Political, 'sett
     }
   }
   const territory = computeTerritory(natural, kingdoms, settlements);
+  applyClaims(territory, claims, natural.hydro.water, kingdoms, settlements, W);
   for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
   return { settlements, kingdoms, territory };
 }

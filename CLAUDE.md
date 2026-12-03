@@ -94,6 +94,7 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `core/pqueue.ts` | MinHeap ใช้ใน Priority-Flood, Dijkstra, A* |
 | `core/random.ts` | cyrb128 + sfc32, `createRng(seed).fork(label)` |
 | `gen/params.ts` | `MapParams` และขนาดแผนที่ (Small…Huge) |
+| `gen/reroll.ts` | สุ่มภูมิประเทศ/ภูมิอากาศ/อาณาจักรใหม่โดยคงชายฝั่งเป๊ะ (ทำใน worker, op `reroll`); เซลล์ที่ผู้ใช้ปั้นเองเก็บใน `world.sculpt` (ตั้งใน `MapDoc.record/replace`, undo และไฟล์โปรเจกต์เก็บด้วย) |
 | `gen/world.ts` | ประกอบโลก, `deriveNatural`, `blankWorld`, ชื่อแผนที่ |
 | `gen/noise.ts` | simplex noise จาก seed, fBm, ridged |
 | `edit/history.ts` | `MapDoc`: begin/commit เป็น diff ของ typed array, undo/redo, kind ของการเปลี่ยน (terrain/political/meta/all) |

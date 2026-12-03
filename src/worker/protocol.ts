@@ -1,4 +1,5 @@
 import type { MapParams } from '../gen/params';
+import type { RerollOptions } from '../gen/reroll';
 import type { Roads } from '../gen/roads';
 import type { Sketch } from '../gen/sketch';
 import type { World } from '../gen/world';
@@ -17,7 +18,9 @@ export type WorkerRequest =
   | (Base & { op: 'rederive'; world: World })
   | (Base & { op: 'render'; world: World })
   /** Draw a sketched continent (or cut sea) into the world, then re-derive it. */
-  | (Base & { op: 'sketch'; world: World; sketch: Sketch });
+  | (Base & { op: 'sketch'; world: World; sketch: Sketch })
+  /** Draw the ground inside the coast again (see gen/reroll.ts). */
+  | (Base & { op: 'reroll'; world: World; reroll: RerollOptions });
 
 /** Just the roads, after settlements were added, moved or deleted. */
 export interface RoadsRequest {

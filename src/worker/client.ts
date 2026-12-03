@@ -1,4 +1,5 @@
 import { sketchWorld } from '../gen/sketch';
+import { rerollWorld } from '../gen/reroll';
 import { buildRoads, type Roads } from '../gen/roads';
 import { blankWorld, generateWorld, rederiveWorld, type World } from '../gen/world';
 import { buildRender, type RenderBuild, type RenderExtras } from '../render/build';
@@ -69,7 +70,7 @@ function getWorker(): Worker | null {
 
 function runLocally(job: WorldJob): RenderBuild {
   const world =
-    job.op === 'generate' ? generateWorld(job.params) : job.op === 'blank' ? blankWorld(job.params) : job.op === 'rederive' ? rederiveWorld(job.world) : job.op === 'sketch' ? sketchWorld(job.world, job.sketch) : job.world;
+    job.op === 'generate' ? generateWorld(job.params) : job.op === 'blank' ? blankWorld(job.params) : job.op === 'rederive' ? rederiveWorld(job.world) : job.op === 'sketch' ? sketchWorld(job.world, job.sketch) : job.op === 'reroll' ? rerollWorld(job.world, job.reroll) : job.world;
   return buildRender(world, styleById(job.styleId), job.mode);
 }
 

@@ -17,6 +17,8 @@ export interface MapParams {
   settlementDensity: number;
   /** Depressions deep and large enough fill with water on their own (default true). */
   autoLakes?: boolean;
+  /** How many times the climate was re-rolled on this coastline (0 or absent: the seed's own). */
+  climateRoll?: number;
 }
 
 export interface SizePreset {

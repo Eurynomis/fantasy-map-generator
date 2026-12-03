@@ -25,6 +25,8 @@ export interface ProjectFile {
   heights: string;
   /** Painted biomes (255 = none), same encoding as bytes. */
   biomeOverride: string;
+  /** Cells shaped by hand, as bytes (optional; absent: none, as in older files). */
+  sculpt?: string;
   springs: number[];
   /** Cells inside hand-drawn lakes (optional; older files have none). */
   lakeSeeds?: number[];
@@ -59,6 +61,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     title: world.title,
     heights: await encodeFloat32(world.heights),
     biomeOverride: await encodeUint8(world.biomeOverride),
+    ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
     springs: [...world.springs],
     lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
@@ -94,6 +97,17 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   const override = await decode(() => decodeUint8(str(o.biomeOverride, 'biomeOverride'), N), 'painted biomes');
   for (let i = 0; i < N; i++) if (override[i] !== NO_OVERRIDE && override[i] >= BIOMES.length) override[i] = NO_OVERRIDE;
 
+  // Optional, and never fatal: without it a re-roll simply has nothing to protect.
+  let sculpt: Uint8Array | undefined;
+  if (typeof o.sculpt === 'string') {
+    try {
+      const m = await decodeUint8(o.sculpt, N);
+      if (m.some((v) => v)) sculpt = m.map((v) => (v ? 1 : 0));
+    } catch {
+      sculpt = undefined;
+    }
+  }
+
   const springs = arr(o.springs, 'springs').map((v) => int(v, 'spring', 0, N - 1));
   const lakeSeeds = o.lakeSeeds === undefined ? [] : arr(o.lakeSeeds, 'lakeSeeds').map((v) => int(v, 'lake', 0, N - 1));
   const { settlements, kingdoms } = readPolitical(o, params);
@@ -104,7 +118,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
+    world: { ...natural, ...(sculpt ? { sculpt } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
@@ -150,6 +164,7 @@ function readParams(v: unknown): MapParams {
     settlementDensity: num('settlementDensity', 0.1, 3, 1),
     // Stored only when off (the default is on), so older files round-trip unchanged.
     ...(p.autoLakes === false ? { autoLakes: false } : {}),
+    ...(typeof p.climateRoll === 'number' && Number.isInteger(p.climateRoll) && p.climateRoll > 0 && p.climateRoll < 1e6 ? { climateRoll: p.climateRoll } : {}),
   };
 }
 

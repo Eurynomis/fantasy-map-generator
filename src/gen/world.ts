@@ -28,6 +28,11 @@ export interface World {
   springs: number[];
   /** Cells inside hand-drawn lakes (their basin always holds water). */
   lakeSeeds: number[];
+  /**
+   * 1 where the user shaped the ground by hand (brushes, ridges, rivers, sketches). A terrain re-roll
+   * keeps those cells; absent means none. Source data: undo and the project file keep it.
+   */
+  sculpt?: Uint8Array;
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
@@ -102,7 +107,7 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
-  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId };
+  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}) };
 }
 
 /** Recompute territory for the current terrain. */

@@ -36,7 +36,7 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
   const isOcean = isWater;
   const { width: W, height: H } = params;
   const N = W * H;
-  const rng = createRng(params.seed).fork('climate');
+  const rng = createRng(params.climateRoll ? `${params.seed}#climate${params.climateRoll}` : params.seed).fork('climate');
   const latTop = rng.range(50, 74);
   const latBottom = latTop - rng.range(42, 70);
   const tNoise = makeNoise(rng.fork('t-noise'));

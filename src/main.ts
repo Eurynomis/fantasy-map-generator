@@ -20,6 +20,7 @@ import { buildHelp, runGuide, shouldShowGuide } from './ui/help';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
+import type { RerollOptions } from './gen/reroll';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
@@ -118,7 +119,7 @@ function busy(text: string, fn: () => void | Promise<unknown>): void {
 /** Render data computed with a world in the worker, picked up by the renderer when the doc switches to that world. */
 const builds = new WeakMap<World, RenderBuild>();
 
-async function worldJob(job: { op: 'generate' | 'blank'; params: MapParams } | { op: 'rederive'; world: World } | { op: 'sketch'; world: World; sketch: Sketch }): Promise<World> {
+async function worldJob(job: { op: 'generate' | 'blank'; params: MapParams } | { op: 'rederive'; world: World } | { op: 'sketch'; world: World; sketch: Sketch } | { op: 'reroll'; world: World; reroll: RerollOptions }): Promise<World> {
   const b = await runWorldJob({ ...job, styleId: renderer.style.id, mode: renderer.landMode });
   builds.set(b.world, b);
   return b.world;
@@ -372,6 +373,29 @@ $('btn-blank').addEventListener('click', () => {
         : 'Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.',
       hadWork ? 6000 : 5000,
     );
+  });
+});
+
+// ---------- re-roll terrain on this coastline ----------
+const rerollBoxes = { terrain: $<HTMLInputElement>('rr-terrain'), climate: $<HTMLInputElement>('rr-climate'), realms: $<HTMLInputElement>('rr-realms') };
+const rerollBtn = $<HTMLButtonElement>('btn-reroll-terrain');
+const syncRerollBtn = () => {
+  rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked);
+};
+for (const b of Object.values(rerollBoxes)) b.addEventListener('change', syncRerollBtn);
+syncRerollBtn();
+const rollBase = Math.random().toString(36).slice(2, 8);
+let terrainRolls = 0;
+rerollBtn.addEventListener('click', () => {
+  inspector.close();
+  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, key: `${rollBase}-${++terrainRolls}` };
+  if (!reroll.terrain && !reroll.climate && !reroll.realms) return;
+  busy('Drawing the land again…', async () => {
+    const world = await worldJob({ op: 'reroll', world: doc.world, reroll });
+    // One undo step; the new ground is generated, not hand-shaped, so a later re-roll may change it again.
+    doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false });
+    const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ');
+    toast(`Re-rolled the ${what} on the same coastline. Ctrl+Z undoes it.`, 4500);
   });
 });
 

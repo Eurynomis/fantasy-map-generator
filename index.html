@@ -40,6 +40,14 @@
                 <span class="field-label">Map size</span>
                 <select id="in-size"></select>
               </label>
+              <div class="field" id="reroll-box">
+                <span class="field-label">Re-roll on this coastline</span>
+                <span class="field-help">The sea and every island stay exactly as they are. Tick what to draw again; what you painted, drew, pinned or named is kept.</span>
+                <label class="check" title="New mountains and heights inland; rivers and lakes follow. Land you shaped by hand stays"><input id="rr-terrain" type="checkbox" checked /> Mountains and ground inland</label>
+                <label class="check" title="New latitudes and wind belts: forests, deserts and tundra change"><input id="rr-climate" type="checkbox" /> Climate and biomes</label>
+                <label class="check" title="New towns, kingdoms and names. Left off, yours stay"><input id="rr-realms" type="checkbox" /> Towns and realms</label>
+                <button id="btn-reroll-terrain" class="btn btn-wide" title="Draw the ticked parts again (one undo step); press again for another try">Re-roll terrain on this coastline</button>
+              </div>
               <details class="more">
                 <summary>More options</summary>
                 <label class="field">

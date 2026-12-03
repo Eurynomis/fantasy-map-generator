@@ -34,6 +34,8 @@ interface Entry {
   label: string;
   heights: ArrayDiff<Float32Array> | null;
   biome: ArrayDiff<Uint8Array> | null;
+  /** Cells the user shaped by hand (World.sculpt). */
+  sculpt: ArrayDiff<Uint8Array> | null;
   before: Meta;
   after: Meta;
   bytes: number;
@@ -42,6 +44,7 @@ interface Entry {
 interface Snapshot {
   heights: Float32Array;
   biome: Uint8Array;
+  sculpt: Uint8Array | undefined;
   meta: Meta;
 }
 
@@ -145,7 +148,7 @@ export class MapDoc {
   /** Remember the current state; call before mutating the world. */
   begin(): void {
     if (this.snapshot) return;
-    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), meta: meta(this.world) };
+    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), meta: meta(this.world) };
   }
 
   /** Abandon the pending edit without recording it (the world keeps its changes). */
@@ -185,8 +188,9 @@ export class MapDoc {
     const biome = diff(snap.biome, this.world.biomeOverride);
     const metaChanged = JSON.stringify(after) !== JSON.stringify(snap.meta);
     if (!heights && !biome && !metaChanged) return false;
-    const bytes = sizeOf(heights) + sizeOf(biome) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, before: snap.meta, after, bytes });
+    const sculpt = this.markSculpt(snap, true);
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.modified = true;
@@ -198,15 +202,18 @@ export class MapDoc {
    * `edited` says whether the new world counts as user work (a blank canvas or
    * a loaded file does not need a warning on close; a hand-drawn one does).
    */
-  replace(world: World, label: string, opts: { edited?: boolean } = {}): void {
+  replace(world: World, label: string, opts: { edited?: boolean; sculpt?: boolean } = {}): void {
     this.begin();
     const snap = this.snapshot!;
     this.snapshot = null;
     const after = meta(world);
     const heights = diff(snap.heights, world.heights);
     const biome = diff(snap.biome, world.biomeOverride);
-    const bytes = sizeOf(heights) + sizeOf(biome) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, before: snap.meta, after, bytes });
+    // Cells this step changed count as shaped by hand (a sketch does); a re-roll of generated terrain does not.
+    this.world = world;
+    const sculpt = this.markSculpt(snap, opts.sculpt ?? true);
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.world = world;
@@ -293,6 +300,8 @@ export class MapDoc {
     const w = this.world;
     const heights = e.heights ? apply(w.heights, e.heights, which) : w.heights;
     const biomeOverride = e.biome ? apply(w.biomeOverride, e.biome, which) : w.biomeOverride;
+    let sculpt = w.sculpt;
+    if (e.sculpt) sculpt = apply(sculpt && sculpt.length === heights.length ? sculpt : new Uint8Array(heights.length), e.sculpt, which);
     const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
     const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join() || m.lakeSeeds.join() !== (w.lakeSeeds ?? []).join();
     const next: World = {
@@ -301,6 +310,7 @@ export class MapDoc {
       title: m.title,
       heights,
       biomeOverride,
+      sculpt: sculpt && sculpt.some((v) => v) ? sculpt : undefined,
       springs: [...m.springs],
       lakeSeeds: [...m.lakeSeeds],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
@@ -309,6 +319,35 @@ export class MapDoc {
       mapId: m.mapId,
     };
     return { next, terrain: !!sizeOrTerrain };
+  }
+
+  /**
+   * Cells whose height changed since `snap` are now "shaped by hand" (when `mark`); returns the diff of
+   * World.sculpt for undo. The mask is created on first use and carried unchanged otherwise.
+   */
+  private markSculpt(snap: Snapshot, mark: boolean): ArrayDiff<Uint8Array> | null {
+    const w = this.world;
+    const N = w.heights.length;
+    const before = snap.sculpt && snap.sculpt.length === N ? snap.sculpt : new Uint8Array(N);
+    if (!mark || snap.heights.length !== N) {
+      // Same-size maps carry the mask; a different size (never from a re-roll) starts clean.
+      w.sculpt = w.sculpt && w.sculpt.length === N ? w.sculpt : snap.heights.length === N && snap.sculpt ? snap.sculpt.slice() : undefined;
+      return w.sculpt ? diff(before, w.sculpt) : null;
+    }
+    const next = (w.sculpt && w.sculpt.length === N ? w.sculpt : before).slice();
+    let any = false;
+    for (let i = 0; i < N; i++) {
+      if (snap.heights[i] !== w.heights[i] && next[i] === 0) {
+        next[i] = 1;
+        any = true;
+      }
+    }
+    if (!any && !snap.sculpt) {
+      w.sculpt = undefined;
+      return null;
+    }
+    w.sculpt = next;
+    return diff(before, next);
   }
 
   private trim(): void {

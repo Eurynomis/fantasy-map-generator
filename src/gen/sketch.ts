@@ -2,7 +2,7 @@ import { createRng } from '../core/random';
 import { fbm, makeNoise, ridged } from './noise';
 import { LAND, OCEAN } from './hydrology';
 import { createRng as rngFor } from '../core/random';
-import { deleteSettlement, suggestName } from '../edit/political-edit';
+import { dissolveSeatlessRealms, suggestName } from '../edit/political-edit';
 import { computeTerritory, generatePolitical, settlementSuitability, type Kingdom, type Settlement } from './political';
 import { rederiveWorld, type World } from './world';
 
@@ -300,21 +300,9 @@ export function sketchWorld(world: World, sketch: Sketch): World {
     heights,
     political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory },
   });
-  // Towns whose land became sea go the way Delete takes them: a drowned capital's
-  // biggest remaining town is crowned, and a realm with no towns left is dissolved.
-  const survivors = new Set(next.political.settlements.map((s) => s.id));
-  const drowned = keep.settlements.filter((s) => !survivors.has(s.id));
-  // Drowned towns are already gone (and can't inherit); each drowned capital is put back
-  // on its own and deleted, so its heir is chosen among the towns still on land.
-  if (drowned.some((d) => d.kind === 'capital')) {
-    // Re-derived borders had no seat for those realms; their towns still belong to them.
-    const before = new Map(keep.settlements.map((t) => [t.id, t.kingdom]));
-    for (const t of next.political.settlements) t.kingdom = before.get(t.id) ?? t.kingdom;
-  }
-  for (const cap of drowned.filter((d) => d.kind === 'capital')) {
-    next.political.settlements = [...next.political.settlements, { ...cap }];
-    deleteSettlement(next, cap.id);
-  }
+  // Re-deriving already crowned the biggest remaining town of a realm whose capital drowned (as Delete does);
+  // a realm with no towns left has no seat and is dissolved.
+  dissolveSeatlessRealms(next);
   const settlements: Settlement[] = next.political.settlements;
   const kingdoms: Kingdom[] = next.political.kingdoms;
 

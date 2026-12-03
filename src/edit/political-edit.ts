@@ -228,6 +228,14 @@ export function deleteKingdom(world: World, kingdomId: number): void {
   refreshTerritory(world);
 }
 
+/** Dissolve every realm that has no capital (nothing of it is left on land), then recompute borders. */
+export function dissolveSeatlessRealms(world: World): void {
+  const seatless = world.political.kingdoms.filter((k) => k.capital < 0 || !findSettlement(world, k.capital)).map((k) => k.id);
+  if (!seatless.length) return;
+  for (const id of seatless.sort((a, b) => b - a)) removeKingdom(world, id);
+  refreshTerritory(world);
+}
+
 function removeKingdom(world: World, kingdomId: number): void {
   const pol = world.political;
   pol.kingdoms = pol.kingdoms.filter((k) => k.id !== kingdomId);

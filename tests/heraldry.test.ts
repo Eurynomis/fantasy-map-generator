@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { armsKey, armsOf, defaultArms, readArms, TINCTURES, type Arms } from '../src/gen/heraldry';
+import { armsKey, armsOf, chargeContrast, defaultArms, MIN_CHARGE_CONTRAST, readArms, TINCTURES, type Arms } from '../src/gen/heraldry';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import {
   defaultGovernment,
@@ -35,6 +35,20 @@ describe('coats of arms', () => {
         // A divided field always pairs a metal with a colour.
         expect(TINCTURES[a.field[0]].metal).not.toBe(TINCTURES[a.field[1]].metal);
       }
+  });
+
+  it('always show the emblem in a colour that stands out from every part of the field under it', () => {
+    // The Varorith case: a crescent in the blue of the blue half of its field.
+    expect(chargeContrast({ division: 'pale', field: ['or', 'azure'], chargeTincture: 'azure' })).toBeLessThan(MIN_CHARGE_CONTRAST);
+    let divided = 0;
+    for (const culture of CULTURES)
+      for (let id = 0; id < 150; id++) {
+        const a = defaultArms(`clash-${id % 17}`, id, culture, id % 3 === 0);
+        if (a.charge === 'none') continue;
+        if (a.division !== 'plain' && a.division !== 'chief' && a.division !== 'bordure') divided++;
+        expect(chargeContrast(a), `${culture} ${armsKey(a)}`).toBeGreaterThanOrEqual(MIN_CHARGE_CONTRAST);
+      }
+    expect(divided).toBeGreaterThan(300);
   });
 
   it('look like their culture', () => {

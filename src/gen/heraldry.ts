@@ -91,6 +91,59 @@ const CULTURE_ARMS: Record<string, { shapes: ShieldShape[]; charges: Charge[]; c
 
 const METALS: Tincture[] = ['or', 'argent'];
 
+/** Tinctures as painted: vivid colours for the Vivid style, softer inks on Vintage parchment. */
+export const PAINT: Record<'vivid' | 'muted', Record<Tincture, string>> = {
+  vivid: { or: '#e2b23a', argent: '#f3f1ea', gules: '#c0282d', azure: '#2b5fb5', vert: '#2e8a43', sable: '#26231f', purpure: '#76399a' },
+  muted: { or: '#d3a647', argent: '#efe7d2', gules: '#a83a2c', azure: '#3b5f93', vert: '#4a7442', sable: '#2f2a24', purpure: '#6c4371' },
+};
+
+function luminance(hex: string): number {
+  const c = [1, 3, 5].map((i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+
+/** WCAG contrast ratio of two tinctures, the lower of the two palettes (so it reads in both styles). */
+export function tinctureContrast(a: Tincture, b: Tincture): number {
+  let worst = Infinity;
+  for (const p of [PAINT.vivid, PAINT.muted]) {
+    const la = luminance(p[a]);
+    const lb = luminance(p[b]);
+    worst = Math.min(worst, (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05));
+  }
+  return worst;
+}
+
+/** A charge needs at least this much contrast with everything it lies on. */
+export const MIN_CHARGE_CONTRAST = 2.2;
+
+/** The field tinctures the central charge lies over: both halves of a divided field, only the first on a plain, chief or bordure one. */
+export function underCharge(division: Division, field: readonly [Tincture, Tincture]): Tincture[] {
+  return division === 'plain' || division === 'chief' || division === 'bordure' ? [field[0]] : [field[0], field[1]];
+}
+
+/** The worst contrast between a charge colour and what it lies on. */
+export function chargeContrast(a: Pick<Arms, 'division' | 'field' | 'chargeTincture'>): number {
+  return Math.min(...underCharge(a.division, a.field).map((t) => tinctureContrast(a.chargeTincture, t)));
+}
+
+/**
+ * A colour for the charge that stands out from all it lies on: `preferred`
+ * when it does, else one of those that do (picked with `pick`), else the best
+ * there is.
+ */
+function legibleCharge(division: Division, field: [Tincture, Tincture], preferred: Tincture, pick: (n: number) => number, strict = false): Tincture | null {
+  const under = underCharge(division, field);
+  const score = (t: Tincture) => Math.min(...under.map((u) => tinctureContrast(t, u)));
+  if (score(preferred) >= MIN_CHARGE_CONTRAST) return preferred;
+  const ok = TINCTURE_IDS.filter((t) => score(t) >= MIN_CHARGE_CONTRAST);
+  if (ok.length) return ok[pick(ok.length)];
+  if (strict) return null;
+  return [...TINCTURE_IDS].sort((a, b) => score(b) - score(a))[0];
+}
+
 /**
  * The arms a realm bears until the user changes them: the same seed, realm and
  * culture always give the same arms. Follows the rule of tincture (metal on
@@ -106,12 +159,28 @@ export function defaultArms(seed: string, kingdomId: number, culture: string, co
   const metal = rng.pick(METALS);
   // Half the time the field is a colour with a metal charge, half the other way round.
   const colourField = rng.chance(0.6);
-  const field: [Tincture, Tincture] = colourField ? [colour, metal] : [metal, colour];
+  let field: [Tincture, Tincture] = colourField ? [colour, metal] : [metal, colour];
   let charge = pickW(pref.charges);
   if (coastal && rng.chance(0.35)) charge = 'ship';
   // A divided field already makes a pattern: keep the charge alone there.
   const count: 1 | 3 = division === 'plain' && rng.chance(0.25) ? 3 : 1;
-  const chargeTincture: Tincture = division === 'plain' || division === 'bordure' || division === 'chief' ? (colourField ? metal : colour) : rng.chance(0.5) ? metal : colour;
+  const wanted: Tincture = division === 'plain' || division === 'bordure' || division === 'chief' ? (colourField ? metal : colour) : rng.chance(0.5) ? metal : colour;
+  // The picture of the heart of the shield must be readable on every part of the field it covers.
+  const pick = (n: number) => Math.floor(rng.next() * n);
+  let chargeTincture = legibleCharge(division, field, wanted, pick, true);
+  if (!chargeTincture) {
+    // Some pairs (purple and silver…) leave no colour that reads on both halves: use another colour for the field.
+    for (const alt of ['azure', 'gules', 'vert', 'sable'] as Tincture[]) {
+      const f: [Tincture, Tincture] = colourField ? [alt, metal] : [metal, alt];
+      const t = legibleCharge(division, f, wanted, pick, true);
+      if (t) {
+        field = f;
+        chargeTincture = t;
+        break;
+      }
+    }
+  }
+  chargeTincture ??= legibleCharge(division, field, wanted, pick)!;
   return { shape, division, field, charge, chargeTincture, count };
 }
 

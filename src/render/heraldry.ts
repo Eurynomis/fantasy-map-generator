@@ -1,4 +1,4 @@
-import { armsKey, type Arms, type Charge, type ShieldShape, type Tincture } from '../gen/heraldry';
+import { armsKey, PAINT, type Arms, type Charge, type ShieldShape, type Tincture } from '../gen/heraldry';
 
 /**
  * Drawing coats of arms. A shield is drawn in a 100 × 120 box; charges in a
@@ -8,12 +8,6 @@ import { armsKey, type Arms, type Charge, type ShieldShape, type Tincture } from
  */
 
 export const ARMS_ASPECT = 100 / 120;
-
-/** Tinctures as painted: vivid colours for the Vivid style, softer inks on Vintage parchment. */
-const PAINT: Record<'vivid' | 'muted', Record<Tincture, string>> = {
-  vivid: { or: '#e2b23a', argent: '#f3f1ea', gules: '#c0282d', azure: '#2b5fb5', vert: '#2e8a43', sable: '#26231f', purpure: '#76399a' },
-  muted: { or: '#d3a647', argent: '#efe7d2', gules: '#a83a2c', azure: '#3b5f93', vert: '#4a7442', sable: '#2f2a24', purpure: '#6c4371' },
-};
 
 export function tinctureColor(t: Tincture, muted = false): string {
   return PAINT[muted ? 'muted' : 'vivid'][t];

@@ -293,10 +293,36 @@ function readControls(): MapParams {
   };
 }
 
+/**
+ * A seed link (or Generate with settings you already used) should not pile up copies: if My maps already
+ * holds a map made from exactly these settings and not edited since, open that one instead of making a new one.
+ */
+async function openPristine(params: MapParams): Promise<boolean> {
+  if (!library.available) return false;
+  try {
+    const hit = await library.findPristine(writeHash(params, ''));
+    if (!hit) return false;
+    const got = await library.load(hit.id);
+    if (!got) return false;
+    await showWorld(got.world, got.style, `Open ${got.world.title}`);
+    if (!hit.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
+    lastAutosave = null;
+    toast(`Opened “${got.world.title}” from My maps: you already have this seed and these settings.`, 5000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function regenerate(next: MapParams, _label = 'Generate world'): void {
   inspector.close();
   busy('Shaping the world…', async () => {
     const hadWork = doc.modified;
+    if (hadWork) await saveNow();
+    if (await openPristine(next)) {
+      updateStatus();
+      return;
+    }
     const t0 = performance.now();
     const world = await worldJob({ op: 'generate', params: next });
     lastGenMs = performance.now() - t0;
@@ -573,7 +599,7 @@ function updateAutosaveNote(): void {
 }
 
 /** Store `world` in My maps now (with a fresh picture when it is the one on screen). */
-async function storeWorld(world: World): Promise<boolean> {
+async function storeWorld(world: World, edited = world !== doc.world || doc.modified): Promise<boolean> {
   if (!library.available) {
     autosaveError = 'this browser keeps no storage for pages';
     return false;
@@ -582,7 +608,7 @@ async function storeWorld(world: World): Promise<boolean> {
   const id = world.mapId;
   const thumb = renderer.world === world ? (renderer.thumbnail({ draw: !pictured.has(id) }) ?? undefined) : undefined;
   try {
-    const e = await library.save(id, world, renderer.style.id, thumb);
+    const e = await library.save(id, world, renderer.style.id, thumb, Date.now(), edited);
     if (e.thumb) pictured.add(id);
     lastAutosave = new Date(e.updatedAt);
     autosaveError = '';
@@ -1060,6 +1086,11 @@ new ResizeObserver(() => {
 }).observe(canvas);
 renderer.resize();
 busy('Shaping the world…', async () => {
+  if (fromHash.params && (await openPristine(initialParams))) {
+    updateStatus();
+    void offerResume();
+    return;
+  }
   const t0 = performance.now();
   const world = await worldJob({ op: 'generate', params: initialParams });
   lastGenMs = performance.now() - t0;

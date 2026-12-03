@@ -1,5 +1,6 @@
 import type { World } from '../gen/world';
 import { parseProject, serializeProject } from './project';
+import { writeHash } from '../ui/url';
 
 /**
  * "My maps": every map the user has worked on, kept in this browser's
@@ -19,6 +20,10 @@ export interface MapEntry {
   /** Small JPEG as a data URL, or null when none was made yet. */
   thumb: string | null;
   style?: string;
+  /** The generator settings the map was made from (`writeHash`): what "the same map" means for a seed link. */
+  key?: string;
+  /** False while the map is exactly what its seed and settings generate. Absent in entries made before this was kept. */
+  edited?: boolean;
 }
 
 const DB_NAME = 'fmg-library';
@@ -87,13 +92,13 @@ export class MapLibrary {
    * Store `world` as map `id` (new or existing). `thumb` undefined keeps the
    * stored picture; null clears it.
    */
-  async save(id: string, world: World, style?: string, thumb?: string | null, now = Date.now()): Promise<MapEntry> {
+  async save(id: string, world: World, style?: string, thumb?: string | null, now = Date.now(), edited = true): Promise<MapEntry> {
     const project = await serializeProject(world, style);
-    return this.put(id, JSON.stringify(project), { title: world.title, size: `${world.params.width} × ${world.params.height}`, seed: world.params.seed, style }, thumb, now);
+    return this.put(id, JSON.stringify(project), { title: world.title, size: `${world.params.width} × ${world.params.height}`, seed: world.params.seed, style, key: writeHash(world.params, ''), edited }, thumb, now);
   }
 
   /** Store a project file's text as map `id` (used for imports and old autosaves). */
-  async put(id: string, json: string, info: Pick<MapEntry, 'title' | 'size' | 'seed'> & { style?: string }, thumb?: string | null, now = Date.now()): Promise<MapEntry> {
+  async put(id: string, json: string, info: Pick<MapEntry, 'title' | 'size' | 'seed' | 'key' | 'edited'> & { style?: string }, thumb?: string | null, now = Date.now()): Promise<MapEntry> {
     const db = await this.open();
     const old = await this.entry(id);
     const entry: MapEntry = {
@@ -105,12 +110,19 @@ export class MapLibrary {
       seed: info.seed,
       thumb: thumb === undefined ? (old?.thumb ?? null) : thumb,
       ...(info.style ? { style: info.style } : {}),
+      ...(info.key ? { key: info.key } : {}),
+      ...(info.edited !== undefined ? { edited: info.edited } : {}),
     };
     const tx = db.transaction([META, DATA], 'readwrite');
     tx.objectStore(META).put(entry);
     tx.objectStore(DATA).put({ id, json });
     await done(tx);
     return entry;
+  }
+
+  /** A kept map made from exactly these generator settings (`writeHash`) and not edited since, if there is one. */
+  async findPristine(key: string): Promise<MapEntry | null> {
+    return (await this.list()).find((e) => e.key === key && e.edited === false) ?? null;
   }
 
   /** The map's world (with its id set), or null if it is gone or unreadable. */

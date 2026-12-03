@@ -608,12 +608,49 @@ export class Inspector {
     const parent = el.parentElement!.getBoundingClientRect();
     const w = el.offsetWidth;
     const h = el.offsetHeight;
+    const keepClear = this.keepClear();
+    if (keepClear) {
+      // The card must not hide what it edits (an area name and its grips): try the corners of the map
+      // on the far side of it first, and take the first spot that clears it.
+      const mid = (keepClear.y0 + keepClear.y1) / 2;
+      const rows = mid < parent.height / 2 ? [parent.height - h - 8, 8] : [8, parent.height - h - 8];
+      const midX = (keepClear.x0 + keepClear.x1) / 2;
+      // On a wide screen the tool rail stands on the left edge: keep clear of it too.
+      const rail = document.getElementById('toolbar')?.getBoundingClientRect();
+      const left = rail && rail.width < parent.width / 2 && rail.left - parent.left < 60 ? rail.right - parent.left + 8 : 8;
+      const cols = midX < parent.width / 2 ? [parent.width - w - 8, left] : [left, parent.width - w - 8];
+      const clear = (x: number, y: number) => x + w < keepClear.x0 - 6 || x > keepClear.x1 + 6 || y + h < keepClear.y0 - 6 || y > keepClear.y1 + 6;
+      for (const y of rows) for (const x of cols) if (clear(x, y)) return this.moveTo(x, y);
+      return this.moveTo(cols[0], rows[0]);
+    }
     let x = this.at.x + 16;
     let y = this.at.y - 20;
     if (x + w > parent.width - 8) x = this.at.x - w - 16;
     if (y + h > parent.height - 8) y = parent.height - h - 8;
-    el.style.left = `${Math.max(8, x)}px`;
-    el.style.top = `${Math.max(8, y)}px`;
+    this.moveTo(x, y);
+  }
+
+  private moveTo(x: number, y: number): void {
+    this.el.style.left = `${Math.max(8, x)}px`;
+    this.el.style.top = `${Math.max(8, y)}px`;
+  }
+
+  /** Screen box of what the open card edits and must not cover: an area name's whole curve, with room for its grips. */
+  private keepClear(): { x0: number; y0: number; x1: number; y1: number } | null {
+    const t = this.target;
+    if (t?.kind !== 'text') return null;
+    const text = findText(this.doc.world.notes, t.id);
+    if (!text) return null;
+    const { x, y, zoom } = this.renderer.camera;
+    const pad = Math.max(12, text.size * zoom * 0.7);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [px, py] of text.pts) {
+      x0 = Math.min(x0, px * zoom + x);
+      x1 = Math.max(x1, px * zoom + x);
+      y0 = Math.min(y0, py * zoom + y);
+      y1 = Math.max(y1, py * zoom + y);
+    }
+    return { x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad };
   }
 }
 

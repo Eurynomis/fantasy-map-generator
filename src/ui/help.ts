@@ -34,7 +34,7 @@ export const HELP_TOPICS: [string, string][] = [
   ['Reshaping an area name', 'Click an area name (Select tool) and round dots appear along its curve. Drag a dot to bend the name there; the rest of the curve stays as you drew it. One drag is one undo step.'],
   ['Moving decorations', 'With the Select tool, click a windmill, church, tower, ruin, ship or sea serpent to delete it, or drag it to move it (windmills stay on land, ships on water). Each is one undo step; a moved one has a Put back button.'],
   ['Level ground and lakes', 'The Level tool (E) has a Dig a drainage channel option, on by default. On: ground levelled lower than its surroundings gets a narrow outlet, so the water runs off as a river. Off: no channel is cut and the flat fills into a lake. The choice is remembered in this browser.'],
-  ['My maps', 'Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
+  ['My maps', 'Opening a seed link, or generating with settings you already used, opens the kept map if it was never edited, instead of adding a copy. Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
 ];
 
 export function buildHelp(dialog: HTMLDialogElement, onGuide: () => void): void {

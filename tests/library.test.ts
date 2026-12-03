@@ -135,3 +135,24 @@ describe('switching maps forgets the history', () => {
     expect(doc.modified).toBe(true);
   });
 });
+
+describe('one kept copy per seed link', () => {
+  it('finds a kept map made from the same settings that was not edited, and nothing else', async () => {
+    const { writeHash } = await import('../src/ui/url');
+    const lib = fresh();
+    const key = writeHash(world.params, '');
+    const a = newMapId();
+    const b = newMapId();
+    await lib.save(a, world, 'vintage', null, 1000, false);
+    expect((await lib.findPristine(key))?.id).toBe(a);
+    // Different settings (another seed, or another water ratio) are another map.
+    expect(await lib.findPristine(writeHash({ ...world.params, seed: 'other' }, ''))).toBeNull();
+    expect(await lib.findPristine(writeHash({ ...world.params, waterRatio: world.params.waterRatio + 0.1 }, ''))).toBeNull();
+    // Once edited, it is no longer "the same map": a fresh one may be made.
+    await lib.save(a, world, 'vintage', undefined, 2000, true);
+    expect(await lib.findPristine(key)).toBeNull();
+    // Maps kept before the flag existed are never taken for pristine.
+    await lib.put(b, JSON.stringify(await serializeProject(world)), { title: 'Old', size: '96 × 64', seed: world.params.seed });
+    expect(await lib.findPristine(key)).toBeNull();
+  });
+});

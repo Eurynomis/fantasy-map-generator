@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
 import { applyBrush } from '../src/edit/terrain-tools';
-import { B } from '../src/gen/biomes';
+import { B, NO_OVERRIDE } from '../src/gen/biomes';
 import { OCEAN } from '../src/gen/hydrology';
 import { DEFAULT_PARAMS } from '../src/gen/params';
-import { rerollWorld } from '../src/gen/reroll';
+import { hasPaintedWork, rerollWorld } from '../src/gen/reroll';
 import { generateWorld, rederiveWorld, type World } from '../src/gen/world';
 import { deserializeProject, serializeProject } from '../src/io/project';
 
 const params = { ...DEFAULT_PARAMS, seed: 'winter-crown-1228', width: 192, height: 128 };
 const W = params.width;
 const base = generateWorld(params);
-const opts = (o: Partial<{ terrain: boolean; climate: boolean; realms: boolean; key: string }> = {}) => ({ terrain: true, climate: false, realms: false, key: 'a', ...o });
+const opts = (o: Partial<{ terrain: boolean; climate: boolean; realms: boolean; keep: boolean | undefined; key: string }> = {}) => ({ terrain: true, climate: false, realms: false, key: 'a', ...o });
 
 const seaMask = (w: World) => Uint8Array.from(w.heights, (h) => (h < 0 ? 1 : 0));
 const same = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a as ArrayLike<number>).every((v, i) => v === b[i]);
@@ -135,5 +135,70 @@ describe('re-roll terrain on this coastline', () => {
     // A map never shaped by hand writes no mask at all (older files stay byte-compatible).
     expect('sculpt' in (await serializeProject(base))).toBe(false);
     expect(rederiveWorld(rolled).sculpt).toBe(rolled.sculpt);
+  });
+});
+
+describe('Keep what I painted', () => {
+  const painted = () => {
+    const doc = new MapDoc(structuredClone(base));
+    for (let i = 0; i < 40; i++) doc.world.biomeOverride[(60 + (i % 5)) * W + 90 + Math.floor(i / 5)] = B.DESERT;
+    doc.begin();
+    applyBrush(doc.world.heights, W, params.height, 90, 60, 6, 1, 'raise');
+    doc.commit('Raise', { rederive: true });
+    doc.world.springs = [70 * W + 95];
+    doc.world.notes = { ...(doc.world.notes ?? { pins: [], texts: [], grid: { mode: 'none', km: 100 }, legend: false, decor: [] }), pins: [{ id: 1, kind: 'ruins', x: 50, y: 50, name: 'Old ruin', note: '' }] } as World['notes'];
+    return doc;
+  };
+
+  it('on (and by default): painted biomes and hand-shaped ground stay', () => {
+    const doc = painted();
+    for (const keep of [undefined, true]) {
+      const next = rerollWorld(doc.world, opts({ keep }));
+      expect(same(next.biomeOverride, doc.world.biomeOverride)).toBe(true);
+      expect(same(next.sculpt ?? [], doc.world.sculpt ?? [])).toBe(true);
+    }
+  });
+
+  it('off: both are cleared and the ground is drawn again, but rivers, pins and the coast stay', () => {
+    const doc = painted();
+    const w = doc.world;
+    expect(hasPaintedWork(w)).toBe(true);
+    const next = rerollWorld(w, opts({ keep: false }));
+    expect(next.biomeOverride.every((v) => v === NO_OVERRIDE)).toBe(true);
+    expect(next.sculpt).toBeUndefined();
+    expect(hasPaintedWork(next)).toBe(false);
+    // The hand-raised hill is no longer protected, so it changed with the rest.
+    expect(next.heights[60 * W + 90]).not.toBe(w.heights[60 * W + 90]);
+    expect(next.springs).toEqual(w.springs);
+    expect(next.notes?.pins[0].name).toBe('Old ruin');
+    expect(same(seaMask(next), seaMask(w))).toBe(true);
+  });
+
+  it('off is one undo step that brings back the painted biomes and the shaped-ground mask', () => {
+    const doc = painted();
+    const w = doc.world;
+    const biome = w.biomeOverride.slice();
+    const sculpt = w.sculpt!.slice();
+    const heights = w.heights.slice();
+    doc.replace(rerollWorld(w, opts({ keep: false })), 'Re-roll terrain', { edited: true, sculpt: false, clearSculpt: true });
+    expect(doc.world.sculpt).toBeUndefined();
+    expect(doc.world.biomeOverride.every((v) => v === NO_OVERRIDE)).toBe(true);
+    expect(doc.undo()).toBe(true);
+    expect(same(doc.world.biomeOverride, biome)).toBe(true);
+    expect(same(doc.world.sculpt ?? [], sculpt)).toBe(true);
+    expect(same(doc.world.heights, heights)).toBe(true);
+    doc.redo();
+    expect(doc.world.sculpt).toBeUndefined();
+  });
+
+  it('Clear painted biomes (the tool\'s button) is one undo step on the whole map', () => {
+    const doc = painted();
+    const biome = doc.world.biomeOverride.slice();
+    doc.begin();
+    doc.world.biomeOverride.fill(NO_OVERRIDE);
+    expect(doc.commit('Clear painted biomes', { rederive: true })).toBe(true);
+    expect(hasPaintedWork({ ...doc.world, sculpt: undefined })).toBe(false);
+    doc.undo();
+    expect(same(doc.world.biomeOverride, biome)).toBe(true);
   });
 });

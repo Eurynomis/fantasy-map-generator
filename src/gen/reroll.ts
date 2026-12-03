@@ -1,5 +1,6 @@
 import { clamp, DX4, DY4, smoothstep } from '../core/grid';
 import { createRng } from '../core/random';
+import { NO_OVERRIDE } from './biomes';
 import { generatePolitical } from './political';
 import { fbm, makeNoise, ridged } from './noise';
 import { deriveNatural, retarget, type World } from './world';
@@ -25,11 +26,24 @@ export interface RerollOptions {
   terrain: boolean;
   climate: boolean;
   realms: boolean;
+  /**
+   * Keep what the user painted: biomes and hand-shaped ground (default true). Off: both are cleared and
+   * everything is drawn again. Drawn rivers and lakes, pins, names and painted borders stay either way.
+   */
+  keep?: boolean;
   /** Which roll this is: the same world and key give the same result. */
   key: string;
 }
 
-export function rerollWorld(world: World, o: RerollOptions): World {
+/** Has the user painted biomes or shaped ground by hand (what "Keep what I painted" is about)? */
+export function hasPaintedWork(world: World): boolean {
+  return world.biomeOverride.some((v) => v !== NO_OVERRIDE) || !!world.sculpt?.some((v) => v);
+}
+
+export function rerollWorld(input: World, o: RerollOptions): World {
+  const keep = o.keep !== false;
+  // Not keeping: the painted biomes and the hand-shaped ground are forgotten before anything is drawn again.
+  const world: World = keep ? input : { ...input, biomeOverride: new Uint8Array(input.biomeOverride.length).fill(NO_OVERRIDE), sculpt: undefined };
   const params = { ...world.params };
   if (o.climate) params.climateRoll = (params.climateRoll ?? 0) + 1;
   const heights = o.terrain ? rerollHeights(world, o.key) : world.heights.slice();
@@ -39,7 +53,7 @@ export function rerollWorld(world: World, o: RerollOptions): World {
     : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms) }, world.claims);
   return {
     ...natural,
-    ...(world.sculpt ? { sculpt: world.sculpt } : {}),
+    ...(keep && world.sculpt ? { sculpt: world.sculpt } : {}),
     // Painted borders stay with the same realms; new realms (below) start without any.
     ...(world.claims && !o.realms ? { claims: world.claims } : {}),
     title: world.title,

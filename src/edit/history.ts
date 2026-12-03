@@ -206,7 +206,7 @@ export class MapDoc {
    * `edited` says whether the new world counts as user work (a blank canvas or
    * a loaded file does not need a warning on close; a hand-drawn one does).
    */
-  replace(world: World, label: string, opts: { edited?: boolean; sculpt?: boolean } = {}): void {
+  replace(world: World, label: string, opts: { edited?: boolean; sculpt?: boolean; clearSculpt?: boolean } = {}): void {
     this.begin();
     const snap = this.snapshot!;
     this.snapshot = null;
@@ -215,7 +215,7 @@ export class MapDoc {
     const biome = diff(snap.biome, world.biomeOverride);
     // Cells this step changed count as shaped by hand (a sketch does); a re-roll of generated terrain does not.
     this.world = world;
-    const sculpt = this.markSculpt(snap, opts.sculpt ?? true);
+    const sculpt = this.markSculpt(snap, opts.sculpt ?? true, opts.clearSculpt);
     const claims = this.claimsDiff(snap);
     const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + after.political.length * 4 + 512;
     this.undoStack.push({ label, heights, biome, sculpt, claims, before: snap.meta, after, bytes });
@@ -333,10 +333,15 @@ export class MapDoc {
    * Cells whose height changed since `snap` are now "shaped by hand" (when `mark`); returns the diff of
    * World.sculpt for undo. The mask is created on first use and carried unchanged otherwise.
    */
-  private markSculpt(snap: Snapshot, mark: boolean): ArrayDiff<Uint8Array> | null {
+  private markSculpt(snap: Snapshot, mark: boolean, clear = false): ArrayDiff<Uint8Array> | null {
     const w = this.world;
     const N = w.heights.length;
     const before = snap.sculpt && snap.sculpt.length === N ? snap.sculpt : new Uint8Array(N);
+    if (clear) {
+      // The new world starts with no hand-shaped ground; undo brings the old mask back.
+      w.sculpt = undefined;
+      return snap.sculpt ? diff(before, new Uint8Array(N)) : null;
+    }
     if (!mark || snap.heights.length !== N) {
       // Same-size maps carry the mask; a different size (never from a re-roll) starts clean.
       w.sculpt = w.sculpt && w.sculpt.length === N ? w.sculpt : snap.heights.length === N && snap.sculpt ? snap.sculpt.slice() : undefined;

@@ -20,7 +20,7 @@ import { buildHelp, runGuide, shouldShowGuide } from './ui/help';
 import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
-import type { RerollOptions } from './gen/reroll';
+import { hasPaintedWork, type RerollOptions } from './gen/reroll';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
@@ -378,13 +378,17 @@ $('btn-blank').addEventListener('click', () => {
 
 // ---------- re-roll terrain on this coastline ----------
 const rerollBoxes = { terrain: $<HTMLInputElement>('rr-terrain'), climate: $<HTMLInputElement>('rr-climate'), realms: $<HTMLInputElement>('rr-realms') };
+const rerollKeep = $<HTMLInputElement>('rr-keep');
+const keepNote = $('rr-keep-note');
 const rerollBtn = $<HTMLButtonElement>('btn-reroll-terrain');
 const rerollNote = $('rr-claims-note');
 const syncRerollBtn = () => {
   rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked);
   // Painted borders belong to the old realms: ticking "Towns and realms" clears them, so say so first.
   rerollNote.hidden = !(rerollBoxes.realms.checked && hasPaintedBorders(doc.world));
+  keepNote.hidden = rerollKeep.checked || !hasPaintedWork(doc.world);
 };
+rerollKeep.addEventListener('change', syncRerollBtn);
 doc.onChange(syncRerollBtn);
 for (const b of Object.values(rerollBoxes)) b.addEventListener('change', syncRerollBtn);
 syncRerollBtn();
@@ -392,17 +396,19 @@ const rollBase = Math.random().toString(36).slice(2, 8);
 let terrainRolls = 0;
 rerollBtn.addEventListener('click', () => {
   inspector.close();
-  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, key: `${rollBase}-${++terrainRolls}` };
+  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, keep: rerollKeep.checked, key: `${rollBase}-${++terrainRolls}` };
   if (!reroll.terrain && !reroll.climate && !reroll.realms) return;
   busy('Drawing the land again…', async () => {
     const hadPaint = reroll.realms && hasPaintedBorders(doc.world);
+    const clears = reroll.keep === false && hasPaintedWork(doc.world);
     const world = await worldJob({ op: 'reroll', world: doc.world, reroll });
     // One undo step; the new ground is generated, not hand-shaped, so a later re-roll may change it again.
-    doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false });
+    doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false, clearSculpt: reroll.keep === false });
     const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ');
+    const cleared = clears ? ' The biomes you painted and the ground you shaped were cleared.' : '';
     toast(
-      hadPaint ? `Re-rolled the ${what} on the same coastline. The borders you painted were cleared with the old realms. Ctrl+Z brings them back.` : `Re-rolled the ${what} on the same coastline. Ctrl+Z undoes it.`,
-      hadPaint ? 7000 : 4500,
+      hadPaint ? `Re-rolled the ${what} on the same coastline. The borders you painted were cleared with the old realms.${cleared} Ctrl+Z brings them back.` : `Re-rolled the ${what} on the same coastline.${cleared} Ctrl+Z undoes it.`,
+      hadPaint || clears ? 7000 : 4500,
     );
   });
 });

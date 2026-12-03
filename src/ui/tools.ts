@@ -174,6 +174,10 @@ export class Tools {
     this.buildToolbar();
     this.setTool('select');
     host.renderer.toolOverlay = (ctx) => this.drawOverlay(ctx);
+    // The Clear / Reset buttons follow what is painted, after strokes, undo and redo alike.
+    host.doc.onChange(() => {
+      if ((this.tool === 'biome' || this.tool === 'realm') && !this.active) this.buildOptions();
+    });
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') this.spaceDown = false;
@@ -490,6 +494,21 @@ export class Tools {
       }
       swatch(NO_OVERRIDE, 'Eraser — back to the natural biome', '#2b333e', '⌫');
       o.append(optGroup('Biome', sw, 'Hover a swatch for its name; the last one wipes your paint'));
+      const clear = document.createElement('button');
+      clear.className = 'btn';
+      clear.textContent = 'Clear painted biomes';
+      const any = this.host.doc.world.biomeOverride.some((v) => v !== NO_OVERRIDE);
+      clear.disabled = !any;
+      clear.title = any ? 'Wipe all the biomes you painted, on the whole map (one undo step)' : 'No biomes are painted yet';
+      clear.addEventListener('click', () => {
+        const { doc } = this.host;
+        doc.begin();
+        doc.world.biomeOverride.fill(NO_OVERRIDE);
+        this.host.commitTerrain('Clear painted biomes', 'Clearing painted biomes…');
+        this.host.toast('Painted biomes cleared. Ctrl+Z brings them back.');
+        this.buildOptions();
+      });
+      o.append(clear);
     }
     if (t === 'realm') o.append(...this.realmPanel());
     if (t === 'pin') {

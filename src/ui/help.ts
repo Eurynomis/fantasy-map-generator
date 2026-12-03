@@ -12,6 +12,7 @@ export const GENERAL_KEYS: [string, string][] = [
   ['Ctrl+Shift+Z or Ctrl+Y', 'Redo'],
   ['Ctrl+S', 'Keep the map in My maps now'],
   ['O', 'My maps: open, rename, copy or delete your maps'],
+  ['Ctrl+F or /', 'Find a place by name and fly there'],
   ['Delete', 'Remove the selected town, pin or area name'],
   ['Esc', 'Close a card, or go back to Select'],
   ['[ and ]', 'Smaller or bigger brush'],
@@ -25,6 +26,7 @@ export const GENERAL_KEYS: [string, string][] = [
 
 /** Short explanations of the features that are not tools (shown in the help, under the shortcuts). */
 export const HELP_TOPICS: [string, string][] = [
+  ['Find a place', 'Press Ctrl+F or / (or the magnifier at the top of the tool rail) and type part of a name: towns, realms, mountain ranges, woods, seas, pins and area names are all listed, best match first. Letters in order also match (“glhts” finds Glantusk Heights). Choose one and the map flies there and rings it.'],
   ['Realm and town cards', 'Click a realm’s name or a town to see its card: coat of arms, government, estimated population, capital, notes; a town’s role and population. Change anything there; each change is one undo step and is saved with the map. The Coats of arms layer shows or hides the small arms beside realm names.'],
   ['My maps', 'Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
 ];

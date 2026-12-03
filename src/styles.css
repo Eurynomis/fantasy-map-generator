@@ -266,6 +266,7 @@ button {
 }
 
 input[type='text'],
+input[type='search'],
 input[type='number'],
 select,
 textarea {
@@ -280,6 +281,7 @@ textarea {
 }
 
 input[type='text']:focus,
+input[type='search']:focus,
 input[type='number']:focus,
 select:focus,
 textarea:focus {
@@ -660,6 +662,106 @@ input[type='checkbox'] {
 
 #status .unsaved {
   color: #e8b45a;
+}
+
+/* ---------- find a place ---------- */
+.search {
+  pointer-events: auto;
+  width: 300px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.search[hidden] {
+  display: none;
+}
+
+.search-head {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.search-head input {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.search-head input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-head .close {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 22px;
+  line-height: 1;
+  width: 32px;
+  height: 32px;
+}
+
+.search-results {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.search-results:empty {
+  display: none;
+}
+
+.search-results li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.search-results li[aria-selected='true'] {
+  background: rgba(154, 107, 31, 0.16);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.search-mark {
+  color: var(--accent-2);
+  text-align: center;
+  font-size: 15px;
+}
+
+.search-text {
+  display: grid;
+  min-width: 0;
+}
+
+.search-text strong,
+.search-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-text strong {
+  font-weight: 600;
+}
+
+.search-text small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.search .field-help {
+  margin: 8px 2px 0;
 }
 
 /* ---------- tool rail ---------- */
@@ -1484,6 +1586,14 @@ input[type='checkbox'] {
     flex: none;
     width: 44px;
     height: 44px;
+  }
+  .search {
+    width: auto;
+    max-height: 46vh;
+    padding: 8px;
+  }
+  .search-results li {
+    padding: 9px 8px;
   }
   .tool-options {
     width: auto;

@@ -32,6 +32,8 @@ export interface ToolHost {
   inspectPin(id: number, sx: number, sy: number): void;
   inspectText(id: number, sx: number, sy: number): void;
   closeInspector(): void;
+  /** Open the place search (the rail's magnifier). */
+  openSearch?(): void;
 }
 
 const svg = (body: string) =>
@@ -170,6 +172,13 @@ export class Tools {
     };
     const top = grid();
     add(top, TOOLS[0]);
+    if (this.host.openSearch) {
+      const find = iconButton(svg('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>'), 'Find a place (Ctrl+F or /)', () => this.host.openSearch?.());
+      find.id = 'btn-search';
+      find.setAttribute('aria-keyshortcuts', 'Control+F /');
+      this.tip(find, () => ({ name: 'Find a place', key: 'Ctrl+F or /', desc: 'Type a name: towns, realms, mountains, seas, pins. The map flies there' }));
+      top.append(find);
+    }
     tb.append(top);
     for (const grp of TOOL_GROUPS) {
       const head = document.createElement('div');

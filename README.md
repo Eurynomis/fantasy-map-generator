@@ -43,6 +43,7 @@ npm run preview    # serve the production build
 | Zoom | mouse wheel / pinch / <kbd>+</kbd> <kbd>−</kbd> |
 | Pan | drag (Select tool), right/middle-drag or <kbd>Space</kbd>+drag (any tool), arrow keys |
 | Fit map to screen | <kbd>0</kbd> |
+| Find a place | <kbd>Ctrl</kbd>+<kbd>F</kbd> or <kbd>/</kbd>, or the magnifier at the top of the tool rail: type part of a name (towns, realms, mountain ranges, woods, deserts, lakes, seas, pins, area names; accents and case don't matter, letters in order also match). <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>, or tap a result: the map glides there and rings the place for a few seconds |
 | Grid and legend | **Grid and legend** in the side panel: grid (none, squares or hexes) and its size in km, legend on or off |
 | Undo / redo | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> (or <kbd>Ctrl</kbd>+<kbd>Y</kbd>) |
 

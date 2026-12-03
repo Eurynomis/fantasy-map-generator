@@ -26,6 +26,7 @@ import { STYLES, styleById, type MapStyle } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
 import { MapLibrary, newMapId, whenEdited } from './io/library';
+import { PlaceSearch } from './ui/search';
 import { LibraryDialog } from './ui/library';
 import { downloadBlob, slug } from './io/download';
 import { encodeGray16Png, heightmapToUint16, type HeightRange } from './io/png16';
@@ -169,12 +170,29 @@ const tools = new Tools(
     inspectPin: (id, x, y) => inspector.pin(id, x, y),
     inspectText: (id, x, y) => inspector.text(id, x, y),
     closeInspector: () => inspector.close(),
+    openSearch: () => search.toggle(),
   },
   $('toolbar'),
   $('tool-options'),
   () => undo(),
   () => redo(),
 );
+
+// ---------- find a place ----------
+const toolOptions = $('tool-options');
+let optionsWereShown = false;
+const search = new PlaceSearch($('search'), {
+  renderer,
+  world: () => doc.world,
+  onOpenChange: (open) => {
+    // The search card takes the options card's place beside the rail while it is open.
+    if (open) {
+      optionsWereShown = !toolOptions.hidden;
+      toolOptions.hidden = true;
+    } else if (optionsWereShown) toolOptions.hidden = false;
+    $('btn-search')?.setAttribute('aria-pressed', String(open));
+  },
+});
 
 function undo(): void {
   if (!doc.canUndo) return;
@@ -211,6 +229,8 @@ doc.onChange((kind: ChangeKind) => {
     renderer.relayout();
   }
   if (sizeChanged) renderer.fit();
+  search.invalidate();
+  if (kind === 'all') renderer.clearMark();
   scheduleAutosave();
   syncControls();
   renderKingdomList();
@@ -863,6 +883,12 @@ window.addEventListener('keydown', (e) => {
       await saveNow();
       if (!autosaveError) toast(`“${doc.world.title}” is kept in My maps.`);
     });
+    return;
+  }
+  // Ctrl+F finds a place on the map (the page has nothing else worth the browser's find); / too, when not typing.
+  if ((mod && !e.altKey && (e.key === 'f' || e.key === 'F')) || (e.key === '/' && !typing && !mod)) {
+    e.preventDefault();
+    search.open();
     return;
   }
   if (mod && (e.key === 'z' || e.key === 'Z') && !typing) {

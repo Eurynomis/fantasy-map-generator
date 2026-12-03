@@ -485,6 +485,117 @@ export class Renderer {
     this.schedule();
   }
 
+  /** Realm outlines and label anchors (for search). */
+  realmShapes(): readonly KingdomShape[] {
+    return this.kingdoms;
+  }
+
+  /** The zoom at which `span` cells take about half of the free part of the screen. */
+  zoomForSpan(span: number): number {
+    const ins = this.fitInsets;
+    const free = Math.min(this.cssW - (ins.left ?? 0), this.cssH - ins.top - ins.bottom);
+    return (Math.max(80, free) * 0.5) / Math.max(4, span);
+  }
+
+  private flight = 0;
+
+  /**
+   * Glide the camera so that cell (x, y) sits in the middle of the free part of
+   * the screen at `zoom`. Frames on the way are gesture frames (composited
+   * snapshots), so the flight costs no drawing; one sharp frame at the end.
+   */
+  flyTo(x: number, y: number, zoom: number, ms = 600): void {
+    const ins = this.fitInsets;
+    const cx = (ins.left ?? 0) + (this.cssW - (ins.left ?? 0)) / 2;
+    const cy = ins.top + (this.cssH - ins.top - ins.bottom) / 2;
+    const fit = this.fitZoom();
+    const z1 = Math.min(fit * 60, Math.max(fit, zoom));
+    const a = { ...this.camera };
+    // The world point now at the screen's centre, and the zoom: interpolated, so the target never swings off-screen.
+    const ax = (cx - a.x) / a.zoom;
+    const ay = (cy - a.y) / a.zoom;
+    const set = (t: number) => {
+      const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      const z = Math.exp(Math.log(a.zoom) + (Math.log(z1) - Math.log(a.zoom)) * e);
+      const px = ax + (x - ax) * e;
+      const py = ay + (y - ay) * e;
+      this.camera = { x: cx - px * z, y: cy - py * z, zoom: z };
+    };
+    cancelAnimationFrame(this.flight);
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce || ms <= 0) {
+      set(1);
+      this.requestView();
+      return;
+    }
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / ms);
+      set(t);
+      this.requestView();
+      this.flight = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this.flight = requestAnimationFrame(step);
+  }
+
+  /** A ring that marks a place found by search: cell (x, y), `r` cells across at least. */
+  private marker: { x: number; y: number; r: number; t0: number } | null = null;
+  private markerFrame = 0;
+  static readonly MARK_MS = 4200;
+
+  markPlace(x: number, y: number, r: number): void {
+    this.marker = { x, y, r, t0: performance.now() };
+    cancelAnimationFrame(this.markerFrame);
+    const tick = () => {
+      if (!this.marker) return;
+      if (performance.now() - this.marker.t0 > Renderer.MARK_MS) this.marker = null;
+      this.requestOverlay();
+      if (this.marker) this.markerFrame = requestAnimationFrame(tick);
+    };
+    this.markerFrame = requestAnimationFrame(tick);
+  }
+
+  clearMark(): void {
+    if (!this.marker) return;
+    this.marker = null;
+    this.requestOverlay();
+  }
+
+  private drawMarker(ctx: CanvasRenderingContext2D): void {
+    const m = this.marker;
+    if (!m) return;
+    const t = performance.now() - m.t0;
+    const { x, y, zoom } = this.camera;
+    const sx = m.x * zoom + x;
+    const sy = m.y * zoom + y;
+    const r = Math.min(Math.max(16, m.r * zoom * 0.5), Math.min(this.cssW, this.cssH) * 0.42);
+    const fade = t > Renderer.MARK_MS - 900 ? Math.max(0, (Renderer.MARK_MS - t) / 900) : 1;
+    const ink = this.style.id === 'vintage' ? '138, 46, 28' : '214, 64, 40';
+    ctx.save();
+    ctx.lineCap = 'round';
+    // Two rings ripple out from the place, then one stays a moment.
+    for (let i = 0; i < 2; i++) {
+      const p = ((t - i * 450) % 1500) / 1500;
+      if (t < i * 450 || t > 3000) continue;
+      ctx.strokeStyle = `rgba(${ink}, ${(1 - p) * 0.7 * fade})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * (0.6 + p * 0.9), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = `rgba(255, 248, 230, ${0.9 * fade})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(${ink}, ${0.95 * fade})`;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([10, 6]);
+    ctx.lineDashOffset = -t / 40;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   screenToWorld(sx: number, sy: number): [number, number] {
     const { x, y, zoom } = this.camera;
     return [(sx - x) / zoom, (sy - y) / zoom];
@@ -694,10 +805,11 @@ export class Renderer {
   }
 
   private drawToolOverlay(): void {
-    if (!this.toolOverlay) return;
+    if (!this.toolOverlay && !this.marker) return;
     const dpr = this.canvas.width / this.cssW;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.toolOverlay(this.ctx, dpr);
+    this.toolOverlay?.(this.ctx, dpr);
+    this.drawMarker(this.ctx);
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 

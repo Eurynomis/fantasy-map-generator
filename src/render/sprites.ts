@@ -415,6 +415,56 @@ function profile(rng: Rng, shape: Shape, cx: number, by: number, hw: number, h: 
   }
 }
 
+/** One course of rock on a cliff or mesa wall, in glyph units. */
+export interface Course {
+  /** Height of the course (centre) and its left and right ends. */
+  y: number;
+  x0: number;
+  x1: number;
+  /** How far the middle sags below the straight line, and how much the line tilts from end to end. */
+  sag: number;
+  tilt: number;
+  /** Fractions of the run drawn: one, or two with a gap between. */
+  runs: [number, number][];
+}
+
+/**
+ * Where the strata go on a cliff or mesa wall: three or four courses at irregular heights, each
+ * running over part of the wall only and sometimes broken in two, so no two look alike and none
+ * reads as a step in a ladder.
+ */
+export function strataPlan(rng: Rng, cx: number, hw: number, top: number, h: number): Course[] {
+  const lines = 3 + (rng.next() < 0.5 ? 1 : 0);
+  const out: Course[] = [];
+  let y = top + h * rng.range(0.2, 0.3);
+  for (let k = 0; k < lines; k++) {
+    const x0 = cx - hw * rng.range(0.55, 1);
+    const x1 = cx + hw * rng.range(0.4, 1);
+    const sag = rng.range(-0.03, 0.03) * h;
+    const tilt = rng.range(-0.03, 0.03) * h;
+    let runs: [number, number][];
+    if (rng.next() < 0.5) {
+      const gap = rng.range(0.38, 0.6);
+      runs = [[0, gap - 0.05], [gap + 0.05 + rng.range(0, 0.08), 1]];
+    } else runs = [[rng.range(0, 0.25), 1 - rng.range(0, 0.25)]];
+    out.push({ y, x0, x1, sag, tilt, runs });
+    y += h * rng.range(0.09, 0.2);
+  }
+  return out;
+}
+
+/** Rock strata across a cliff or mesa wall (see `strataPlan`): short, uneven, gently wavy lines. */
+function strata(ctx: CanvasRenderingContext2D, rng: Rng, cx: number, hw: number, top: number, h: number): void {
+  for (const c of strataPlan(rng, cx, hw, top, h)) {
+    for (const [a, b] of c.runs) {
+      const ya = c.y + c.tilt * ((a - 0.5) * 2);
+      const yb = c.y + c.tilt * ((b - 0.5) * 2);
+      ctx.moveTo(c.x0 + (c.x1 - c.x0) * a, ya);
+      ctx.quadraticCurveTo(c.x0 + (c.x1 - c.x0) * ((a + b) / 2), (ya + yb) / 2 + c.sag, c.x0 + (c.x1 - c.x0) * b, yb);
+    }
+  }
+}
+
 function strokePts(ctx: CanvasRenderingContext2D, pts: P[], move = true): void {
   if (move) ctx.moveTo(pts[0][0], pts[0][1]);
   for (let i = move ? 1 : 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
@@ -560,14 +610,7 @@ function peak(p: Pen, rng: Rng, shape: Shape, cx: number, by: number, hw: number
     ctx.moveTo(q[0] + hw * 0.04, q[1] + h * 0.02);
     ctx.lineTo(q[0] + hw * 0.04 + len * 0.7, q[1] + h * 0.02 + len);
   }
-  if (shape === 'cliff' || shape === 'mesa') {
-    // Rock strata across the walls.
-    for (let k = 1; k <= 5; k++) {
-      const y = top + h * (0.12 + k * 0.12);
-      ctx.moveTo(cx - hw, y + rng.range(-0.03, 0.03));
-      ctx.lineTo(cx + hw, y + rng.range(-0.03, 0.03));
-    }
-  }
+  if (shape === 'cliff' || shape === 'mesa') strata(ctx, rng, cx, hw, top, h);
   ctx.stroke();
   ctx.restore();
 

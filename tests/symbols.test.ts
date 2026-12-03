@@ -504,3 +504,38 @@ describe('woods', () => {
     }
   });
 });
+
+describe('cliff and mesa strata', () => {
+  const plan = async (seed: string) => {
+    const { strataPlan } = await import('../src/render/sprites');
+    const { createRng } = await import('../src/core/random');
+    return strataPlan(createRng(seed), 10, 3, 2, 9);
+  };
+
+  it('are a few short, uneven courses of rock, never a ladder of full-width rulers', async () => {
+    const spacings = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      const courses = await plan(`strata-${i}`);
+      expect(courses.length).toBeGreaterThanOrEqual(3);
+      expect(courses.length).toBeLessThanOrEqual(4);
+      for (const c of courses) {
+        // Inside the wall (cx ± hw), and not its whole width.
+        expect(c.x0).toBeGreaterThanOrEqual(10 - 3);
+        expect(c.x1).toBeLessThanOrEqual(10 + 3);
+        for (const [a, b] of c.runs) expect((b - a) * (c.x1 - c.x0)).toBeLessThan(6 * 0.99);
+        // In the upper-to-middle wall, not down in the foot.
+        expect(c.y).toBeGreaterThan(2 + 9 * 0.19);
+        expect(c.y).toBeLessThan(2 + 9 * 0.95);
+      }
+      // Not evenly spaced (a staircase has equal steps), and not all the same length.
+      const gaps = courses.slice(1).map((c, k) => Math.round((c.y - courses[k].y) * 1000));
+      expect(Math.max(...gaps) - Math.min(...gaps)).toBeGreaterThan(0);
+      spacings.add(gaps.join(','));
+    }
+    expect(spacings.size).toBeGreaterThan(50);
+  });
+
+  it('are the same every time for the same seed', async () => {
+    expect(await plan('strata-7')).toEqual(await plan('strata-7'));
+  });
+});

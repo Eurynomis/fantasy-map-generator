@@ -94,6 +94,8 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `core/pqueue.ts` | MinHeap ใช้ใน Priority-Flood, Dijkstra, A* |
 | `core/random.ts` | cyrb128 + sfc32, `createRng(seed).fork(label)` |
 | `gen/params.ts` | `MapParams` และขนาดแผนที่ (Small…Huge) |
+| `gen/params.ts` (Tuning, THEMES), `ui/tuning-panel.ts`, `worker/preview.ts`, `render/preview.ts` | แถบปรับของ Re-roll (`params.tuning`, ทุกช่องเป็นกลางเมื่อไม่มีค่า → ไม่กระทบแผนที่เดิม), ธีม, "Show 4 options" (worker แยกต่างหากตัวที่สอง คำนวณ `rerollNatural` แล้ววาดภาพย่อ; กด apply = รัน re-roll ด้วย key เดิม) |
+| `edit/lock-edit.ts` | แปรง Lock area (`world.locks`: 1 = ล็อก, b+2 = ล็อกพร้อม biome b; `rerollHeights` ตัดเซลล์ที่ล็อกออกจาก pool; อยู่ใน undo + ไฟล์โปรเจกต์; ลายเส้นวาดลง canvas ครั้งเดียวต่อการเปลี่ยน) |
 | `gen/reroll.ts` | สุ่มภูมิประเทศ/ภูมิอากาศ/อาณาจักรใหม่โดยคงชายฝั่งเป๊ะ (ทำใน worker, op `reroll`); เซลล์ที่ผู้ใช้ปั้นเองเก็บใน `world.sculpt` (ตั้งใน `MapDoc.record/replace`, undo และไฟล์โปรเจกต์เก็บด้วย) |
 | `gen/world.ts` | ประกอบโลก, `deriveNatural`, `blankWorld`, ชื่อแผนที่ |
 | `gen/noise.ts` | simplex noise จาก seed, fBm, ridged |

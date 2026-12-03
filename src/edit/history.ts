@@ -38,6 +38,8 @@ interface Entry {
   sculpt: ArrayDiff<Uint8Array> | null;
   /** Painted borders (World.claims). */
   claims: ArrayDiff<Int8Array> | null;
+  /** Locked ground (World.locks). */
+  locks: ArrayDiff<Uint8Array> | null;
   before: Meta;
   after: Meta;
   bytes: number;
@@ -48,6 +50,7 @@ interface Snapshot {
   biome: Uint8Array;
   sculpt: Uint8Array | undefined;
   claims: Int8Array | undefined;
+  locks: Uint8Array | undefined;
   meta: Meta;
 }
 
@@ -151,7 +154,7 @@ export class MapDoc {
   /** Remember the current state; call before mutating the world. */
   begin(): void {
     if (this.snapshot) return;
-    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), claims: this.world.claims?.slice(), meta: meta(this.world) };
+    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), claims: this.world.claims?.slice(), locks: this.world.locks?.slice(), meta: meta(this.world) };
   }
 
   /** Abandon the pending edit without recording it (the world keeps its changes). */
@@ -191,10 +194,11 @@ export class MapDoc {
     const biome = diff(snap.biome, this.world.biomeOverride);
     const metaChanged = JSON.stringify(after) !== JSON.stringify(snap.meta);
     const claims = this.claimsDiff(snap);
-    if (!heights && !biome && !metaChanged && !claims) return false;
+    const locks = this.locksDiff(snap);
+    if (!heights && !biome && !metaChanged && !claims && !locks) return false;
     const sculpt = this.markSculpt(snap, true);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, claims, before: snap.meta, after, bytes });
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.modified = true;
@@ -217,8 +221,9 @@ export class MapDoc {
     this.world = world;
     const sculpt = this.markSculpt(snap, opts.sculpt ?? true, opts.clearSculpt);
     const claims = this.claimsDiff(snap);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, claims, before: snap.meta, after, bytes });
+    const locks = this.locksDiff(snap);
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.world = world;
@@ -294,7 +299,9 @@ export class MapDoc {
   }
 
   private finishPolitical(e: Entry, next: World): void {
-    next.political = retarget(next, next.political);
+    // Locking ground changes nothing about the realms, so undoing it needs no new borders.
+    const lockOnly = !!e.locks && !e.claims && e.before.political === e.after.political;
+    if (!lockOnly) next.political = retarget(next, next.political);
     this.world = next;
     this.emit(e.before.political === e.after.political && !e.claims ? 'meta' : 'political');
   }
@@ -307,6 +314,8 @@ export class MapDoc {
     const biomeOverride = e.biome ? apply(w.biomeOverride, e.biome, which) : w.biomeOverride;
     let sculpt = w.sculpt;
     if (e.sculpt) sculpt = apply(sculpt && sculpt.length === heights.length ? sculpt : new Uint8Array(heights.length), e.sculpt, which);
+    let locks = w.locks;
+    if (e.locks) locks = apply(locks && locks.length === heights.length ? locks : new Uint8Array(heights.length), e.locks, which);
     let claims = w.claims;
     if (e.claims) claims = apply(claims && claims.length === heights.length ? claims : new Int8Array(heights.length), e.claims, which);
     const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
@@ -319,6 +328,7 @@ export class MapDoc {
       biomeOverride,
       sculpt: sculpt && sculpt.some((v) => v) ? sculpt : undefined,
       claims: claims && claims.some((v) => v) ? claims : undefined,
+      locks: locks && locks.some((v) => v) ? locks : undefined,
       springs: [...m.springs],
       lakeSeeds: [...m.lakeSeeds],
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
@@ -368,6 +378,14 @@ export class MapDoc {
     const N = this.world.heights.length;
     const now = this.world.claims && this.world.claims.length === N ? this.world.claims : new Int8Array(N);
     const was = snap.claims && snap.claims.length === N ? snap.claims : new Int8Array(N);
+    return diff(was, now);
+  }
+
+  /** What changed in the locked ground since `snap` (null: nothing). */
+  private locksDiff(snap: Snapshot): ArrayDiff<Uint8Array> | null {
+    const N = this.world.heights.length;
+    const now = this.world.locks && this.world.locks.length === N ? this.world.locks : new Uint8Array(N);
+    const was = snap.locks && snap.locks.length === N ? snap.locks : new Uint8Array(N);
     return diff(was, now);
   }
 

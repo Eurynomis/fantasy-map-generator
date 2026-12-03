@@ -38,6 +38,11 @@ export interface World {
    * They win over the computed borders whatever else changes. Absent means none. Source data.
    */
   claims?: Int8Array;
+  /**
+   * The "Lock area" tool: non-zero where the ground is locked against Re-roll. 1 = locked, b + 2 = locked and
+   * showing biome b (as it was when the area was locked, so a re-roll's new climate cannot change it). Source data.
+   */
+  locks?: Uint8Array;
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
@@ -98,6 +103,7 @@ export function deriveNatural(
   biomeOverride: Uint8Array,
   springs: number[],
   lakeSeeds: number[] = [],
+  locks?: Uint8Array,
 ): NaturalWorld {
   const { width: W, height: H } = params;
   const climate = computeClimate(params, heights);
@@ -106,8 +112,8 @@ export function deriveNatural(
     seeds: lakeSeeds,
     depthScale: 2 ** (-1.5 * (params.tuning?.rivers ?? 0)),
   });
-  const biome = classifyBiomes(params, heights, climate, hydro, biomeOverride);
-  return { params, heights, biomeOverride, springs, lakeSeeds, climate, hydro, biome };
+  const biome = classifyBiomes(params, heights, climate, hydro, biomeOverride, locks);
+  return { params, heights, biomeOverride, springs, lakeSeeds, climate, hydro, biome, ...(locks ? { locks } : {}) };
 }
 
 /**
@@ -115,7 +121,7 @@ export function deriveNatural(
  * settlements and kingdoms (settlements that ended up underwater are dropped).
  */
 export function rederiveWorld(world: World): World {
-  const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
+  const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? [], world.locks);
   return { ...natural, title: world.title, political: retarget(natural, world.political, world.claims), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}), ...(world.claims ? { claims: world.claims } : {}) };
 }
 

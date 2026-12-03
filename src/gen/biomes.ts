@@ -64,6 +64,8 @@ export function classifyBiomes(
   climate: Climate,
   hydro: Hydrology,
   override?: Uint8Array,
+  /** World.locks: where set above 1, the biome the area was locked with. */
+  locks?: Uint8Array,
 ): Uint8Array {
   const { width: W, height: H } = params;
   const N = W * H;
@@ -119,6 +121,7 @@ export function classifyBiomes(
       const wet = m + (riverNear > 4 ? 0.25 : riverNear > 1.5 ? 0.12 : 0) + (lakeNear ? 0.2 : 0);
       if (wet > 0.72 && fbm(noise, x * s * 14 + 40, y * s * 14, 2) > -0.05) b = B.WETLAND;
     }
+    if (locks && locks[c] >= 2 && locks[c] - 2 > B.LAKE) b = (locks[c] - 2) as BiomeId;
     out[c] = override && override[c] !== NO_OVERRIDE ? override[c] : b;
   }
   return out;

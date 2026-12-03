@@ -29,6 +29,7 @@ export interface ProjectFile {
   sculpt?: string;
   /** Painted borders per cell (0 worked out, 255 = -1 no owner, k+1 realm k), as bytes (optional). */
   claims?: string;
+  locks?: string;
   springs: number[];
   /** Cells inside hand-drawn lakes (optional; older files have none). */
   lakeSeeds?: number[];
@@ -64,6 +65,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     heights: await encodeFloat32(world.heights),
     biomeOverride: await encodeUint8(world.biomeOverride),
     ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
+    ...(world.locks?.some((v) => v) ? { locks: await encodeUint8(world.locks) } : {}),
     ...(world.claims?.some((v) => v) ? { claims: await encodeUint8(new Uint8Array(world.claims.buffer, world.claims.byteOffset, world.claims.length)) } : {}),
     springs: [...world.springs],
     lakeSeeds: [...world.lakeSeeds],
@@ -116,6 +118,16 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   const { settlements, kingdoms } = readPolitical(o, params);
 
   // Painted borders: optional and never fatal; a claim for a realm that is not there is dropped.
+  let locks: Uint8Array | undefined;
+  if (typeof o.locks === 'string') {
+    try {
+      const m = await decodeUint8(o.locks, N);
+      // 0 free, 1 locked, b + 2 locked with biome b; anything else is a damaged value.
+      if (m.some((v) => v)) locks = m.map((v) => (v > 60 ? 1 : v));
+    } catch {
+      locks = undefined;
+    }
+  }
   let claims: Int8Array | undefined;
   if (typeof o.claims === 'string') {
     try {
@@ -127,7 +139,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
     }
   }
 
-  const natural = deriveNatural(params, heights, override, springs, lakeSeeds);
+  const natural = deriveNatural(params, heights, override, springs, lakeSeeds, locks);
   const political = retarget(natural, { settlements, kingdoms }, claims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
   repairCapitals(political.settlements, political.kingdoms);

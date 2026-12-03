@@ -1,6 +1,7 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findSettlement, hasPaintedBorders, moveSettlement, paintClaims, refreshTerritory, resetClaims } from '../edit/political-edit';
+import { hasLocks, paintLocks } from '../edit/lock-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
 import { LAND } from '../gen/hydrology';
@@ -11,7 +12,7 @@ import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
 import { DECOR_NAMES, setDecor, type DecorKind, type DecorLook, addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
-export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'realm' | 'city' | 'pin' | 'text' | 'measure';
+export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'realm' | 'lock' | 'city' | 'pin' | 'text' | 'measure';
 
 export interface ToolHost {
   doc: MapDoc;
@@ -70,6 +71,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'lower', key: 'L', group: 'terrain', name: 'Lower land', desc: 'Drag to sink the ground; below sea level it becomes sea', icon: svg('<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 20h16"/>') },
   { id: 'smooth', key: 'S', group: 'terrain', name: 'Smooth', desc: 'Drag to soften bumps and sharp edges', icon: svg('<path d="M3 14c3-4 5-4 9 0s6 4 9 0"/><path d="M3 9c3-4 5-4 9 0s6 4 9 0" opacity=".45"/>') },
   { id: 'level', key: 'E', group: 'terrain', name: 'Level ground', desc: 'Alt+click to pick a height, then drag to bring the ground to it', icon: svg('<path d="M3 17h18"/><path d="M5 13l4-6 3 4 2-2 3 4" opacity=".45"/><path d="M8 20h8"/>') },
+  { id: 'lock', key: 'X', group: 'terrain', name: 'Lock area', desc: 'Paint over ground to keep: Re-roll leaves it as it is (heights and biomes). Faint lines show what is locked', icon: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') },
   { id: 'ridge', key: 'M', group: 'terrain', name: 'Mountain range', desc: 'Drag a line and a ridge of peaks rises along it', icon: svg('<path d="M2 19l6-10 4 6 3-4 7 8z"/>') },
   { id: 'river', key: 'I', group: 'water', name: 'River', desc: 'Drag from the source towards the sea; a channel is carved where needed', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
   { id: 'lake', key: 'K', group: 'water', name: 'Lake', desc: 'Click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
@@ -127,6 +129,11 @@ export class Tools {
   private realmSkipped = false;
   /** The cells painted by the stroke so far, drawn as a light wash while dragging (the real borders are rebuilt when you let go). */
   private realmWash: Path2D | null = null;
+  /** Lock area: painting locks or unlocks, and the picture of the locked cells (drawn once per change, never per frame). */
+  lockMode: 'lock' | 'unlock' = 'lock';
+  private lockLayer: HTMLCanvasElement | null = null;
+  private lockDirty = true;
+  private lockPat: CanvasPattern | null = null;
   /** Level tool: the height picked with Alt+click (null until one is picked), and the cell it came from. */
   levelTarget: number | null = null;
   private levelCell = -1;
@@ -176,7 +183,9 @@ export class Tools {
     host.renderer.toolOverlay = (ctx) => this.drawOverlay(ctx);
     // The Clear / Reset buttons follow what is painted, after strokes, undo and redo alike.
     host.doc.onChange(() => {
-      if ((this.tool === 'biome' || this.tool === 'realm') && !this.active) this.buildOptions();
+      this.lockDirty = true;
+      if (this.tool === 'lock') host.renderer.requestOverlay();
+      if ((this.tool === 'biome' || this.tool === 'realm' || this.tool === 'lock') && !this.active) this.buildOptions();
     });
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => {
@@ -368,7 +377,7 @@ export class Tools {
     for (const [tid, b] of this.buttons) b.setAttribute('aria-pressed', String(tid === id));
     const canvas = this.host.renderer.canvas;
     canvas.classList.remove('tool-brush', 'tool-crosshair', 'tool-select');
-    canvas.classList.add(BRUSH_TOOLS.has(id) || id === 'realm' ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
+    canvas.classList.add(BRUSH_TOOLS.has(id) || id === 'realm' || id === 'lock' ? 'tool-brush' : id === 'select' ? 'tool-select' : 'tool-crosshair');
     if (id !== 'select') this.host.closeInspector();
     this.buildOptions();
     this.host.renderer.requestOverlay();
@@ -442,7 +451,7 @@ export class Tools {
         o.append(clear);
       }
     }
-    if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t) || t === 'realm') && t !== 'sketch') {
+    if ((BRUSH_TOOLS.has(t) || STROKE_TOOLS.has(t) || t === 'realm' || t === 'lock') && t !== 'sketch') {
       o.append(
         slider(
           t === 'river' ? 'Valley' : t === 'text' ? 'Brush' : 'Size',
@@ -511,6 +520,7 @@ export class Tools {
       o.append(clear);
     }
     if (t === 'realm') o.append(...this.realmPanel());
+    if (t === 'lock') o.append(...this.lockPanel());
     if (t === 'pin') {
       const g = document.createElement('div');
       g.className = 'chip-group';
@@ -557,6 +567,7 @@ export class Tools {
       lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
       realm: 'Drag over land to give it to the chosen realm · a capital keeps its own ground · [ ] resize',
+      lock: 'Drag over land to lock it against Re-roll · faint lines show locked ground · [ ] resize',
       city: 'Click on land to found a town or village, or build a fort',
       pin: 'Click the map to place a pin · drag a pin to move it · click it to name it and write a note',
       text: 'Drag along the area, left to right; the name follows your curve',
@@ -706,6 +717,12 @@ export class Tools {
       this.realmDab(wx, wy);
       return true;
     }
+    if (this.tool === 'lock') {
+      doc.begin();
+      this.lastDab = null;
+      this.lockDab(wx, wy);
+      return true;
+    }
     if (BRUSH_TOOLS.has(this.tool)) {
       doc.begin();
       this.lastDab = null;
@@ -796,6 +813,8 @@ export class Tools {
     if (!this.active) return;
     if (this.tool === 'realm') {
       this.realmDab(wx, wy);
+    } else if (this.tool === 'lock') {
+      this.lockDab(wx, wy);
     } else if (BRUSH_TOOLS.has(this.tool)) {
       this.dab(wx, wy);
     } else if (STROKE_TOOLS.has(this.tool)) {
@@ -899,6 +918,10 @@ export class Tools {
     const tool = this.tool;
     if (tool === 'realm') {
       this.finishRealm();
+      return;
+    }
+    if (tool === 'lock') {
+      this.finishLock();
       return;
     }
     if (BRUSH_TOOLS.has(tool)) {
@@ -1239,6 +1262,124 @@ export class Tools {
     this.queuePreview();
   }
 
+  // ------------------------------------------------------------------ lock area
+
+  private lockDab(wx: number, wy: number): void {
+    const w = this.host.doc.world;
+    const { width: W, height: H } = w.params;
+    const spacing = Math.max(0.4, this.size * 0.3);
+    const from = this.lastDab ?? [wx, wy];
+    const dist = Math.hypot(wx - from[0], wy - from[1]);
+    const steps = this.lastDab ? Math.floor(dist / spacing) : 1;
+    const lock = this.lockMode === 'lock';
+    const r = this.size;
+    let any = false;
+    for (let i = 1; i <= steps; i++) {
+      const t = this.lastDab ? (i * spacing) / dist : 1;
+      const x = from[0] + (wx - from[0]) * t;
+      const y = from[1] + (wy - from[1]) * t;
+      for (const c of paintLocks(w, x, y, r, lock)) {
+        this.paintLockCell(c % W, Math.floor(c / W), W, H, lock);
+        any = true;
+      }
+      this.lastDab = [x, y];
+    }
+    if (any) this.host.renderer.requestOverlay();
+  }
+
+  private finishLock(): void {
+    const { doc } = this.host;
+    if (doc.world.locks && !doc.world.locks.some((v) => v)) doc.world.locks = undefined;
+    if (!doc.commit(this.lockMode === 'lock' ? 'Lock area' : 'Unlock area', { kind: 'meta' })) doc.cancel();
+    this.buildOptions();
+  }
+
+  private lockPanel(): HTMLElement[] {
+    const w = this.host.doc.world;
+    const g = document.createElement('div');
+    g.className = 'chip-group';
+    for (const [id, label, title] of [['lock', 'Lock', 'Paint ground to keep'], ['unlock', 'Unlock', 'Paint over locked ground to free it']] as const) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.title = title;
+      b.setAttribute('aria-pressed', String(this.lockMode === id));
+      b.addEventListener('click', () => {
+        this.lockMode = id;
+        for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+      });
+      g.append(b);
+    }
+    const clear = document.createElement('button');
+    clear.className = 'btn';
+    clear.textContent = 'Clear locks';
+    const any = hasLocks(w);
+    clear.disabled = !any;
+    clear.title = any ? 'Unlock everything (one undo step)' : 'Nothing is locked yet';
+    clear.addEventListener('click', () => {
+      const { doc } = this.host;
+      doc.begin();
+      doc.world.locks = undefined;
+      if (!doc.commit('Clear locks', { kind: 'meta' })) doc.cancel();
+      this.host.toast('Everything is unlocked. Ctrl+Z locks it again.');
+      this.buildOptions();
+    });
+    const note = document.createElement('small');
+    note.className = 'note';
+    note.textContent = 'Locked ground keeps its heights and biomes when you re-roll the ground or the climate. Rivers can still change, and “Towns and realms” ignores locks.';
+    return [optGroup('Mode', g, 'Lock keeps ground safe from Re-roll; Unlock frees it'), clear, note];
+  }
+
+  /** The hatch picture of the locked cells: a canvas two pixels per cell, drawn here cell by cell and blitted per frame. */
+  private ensureLockLayer(): HTMLCanvasElement | null {
+    const w = this.host.doc.world;
+    const { width: W, height: H } = w.params;
+    const S = 2;
+    let cv = this.lockLayer;
+    if (!cv || cv.width !== W * S || cv.height !== H * S) {
+      cv = document.createElement('canvas');
+      cv.width = W * S;
+      cv.height = H * S;
+      this.lockLayer = cv;
+      this.lockPat = null;
+      this.lockDirty = true;
+    }
+    if (!this.lockDirty) return cv;
+    this.lockDirty = false;
+    const ctx = cv.getContext('2d')!;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    const locks = w.locks;
+    if (!locks) return cv;
+    ctx.fillStyle = this.lockPat ??= lockPattern(ctx);
+    for (let y = 0; y < H; y++) {
+      let x = 0;
+      while (x < W) {
+        if (!locks[y * W + x]) {
+          x++;
+          continue;
+        }
+        const x0 = x;
+        while (x < W && locks[y * W + x]) x++;
+        ctx.fillRect(x0 * S, y * S, (x - x0) * S, S);
+      }
+    }
+    return cv;
+  }
+
+  private paintLockCell(cx: number, cy: number, W: number, H: number, on: boolean): void {
+    const S = 2;
+    const cv = this.lockLayer;
+    if (!cv || cv.width !== W * S || cv.height !== H * S || this.lockDirty) {
+      // Not built yet (or stale): the next overlay builds it whole from the mask.
+      this.lockDirty = true;
+      return;
+    }
+    const ctx = cv.getContext('2d')!;
+    if (on) {
+      ctx.fillStyle = this.lockPat ??= lockPattern(ctx);
+      ctx.fillRect(cx * S, cy * S, S, S);
+    } else ctx.clearRect(cx * S, cy * S, S, S);
+  }
+
   // ------------------------------------------------------------------ paint realm
 
   /** The realm being painted, or -1 for No owner; falls back to the first realm if it no longer exists. */
@@ -1483,8 +1624,18 @@ export class Tools {
       ctx.fill(this.realmWash);
       ctx.restore();
     }
+    if (this.tool === 'lock') {
+      const layer = this.ensureLockLayer();
+      const w = this.host.doc.world;
+      if (layer && w.locks) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(layer, x, y, w.params.width * zoom, w.params.height * zoom);
+        ctx.restore();
+      }
+    }
     if (this.tool === 'measure' && this.measurePts.length) this.drawMeasure(ctx);
-    if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake' || this.tool === 'realm')) return;
+    if (!this.mouse || !(BRUSH_TOOLS.has(this.tool) || this.tool === 'lake' || this.tool === 'realm' || this.tool === 'lock')) return;
     const rad = Math.max(2, this.size * zoom);
     ctx.save();
     ctx.beginPath();
@@ -1493,7 +1644,7 @@ export class Tools {
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
     ctx.stroke();
     ctx.lineWidth = 1.2;
-    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : this.tool === 'realm' ? this.realmColour() : this.tool === 'level' ? '#ffd27a' : '#fff2cc';
+    ctx.strokeStyle = this.tool === 'lower' || this.tool === 'lake' ? '#9fd3ff' : this.tool === 'biome' ? '#c8f7a0' : this.tool === 'realm' ? this.realmColour() : this.tool === 'lock' ? (this.lockMode === 'lock' ? '#ffe08a' : '#b8c4d0') : this.tool === 'level' ? '#ffd27a' : '#fff2cc';
     if (this.tool === 'level' && (this.picking || this.levelTarget === null)) ctx.setLineDash([4, 3]);
     ctx.stroke();
     ctx.beginPath();
@@ -1615,4 +1766,34 @@ function biomeSwatch(style: Renderer['style'], world: MapDoc['world'], id: numbe
     climate: { ...world.climate, coastDist: Int32Array.of(99), temperature: Float32Array.of(10) },
   };
   return rgbToCss(style.landColor(fake as MapDoc['world'], 0, 'biome'));
+}
+
+/** Faint diagonal lines (dark and light, so they read on every land colour). Built once, shared. */
+let lockTile: HTMLCanvasElement | null = null;
+function lockPattern(ctx: CanvasRenderingContext2D): CanvasPattern {
+  if (!lockTile) {
+    lockTile = document.createElement('canvas');
+    lockTile.width = lockTile.height = 8;
+    const t = lockTile.getContext('2d')!;
+    t.fillStyle = 'rgba(255, 255, 255, 0.10)';
+    t.fillRect(0, 0, 8, 8);
+    t.lineWidth = 1.4;
+    t.strokeStyle = 'rgba(20, 16, 30, 0.55)';
+    t.beginPath();
+    t.moveTo(-1, 9);
+    t.lineTo(9, -1);
+    t.moveTo(-1, 5);
+    t.lineTo(5, -1);
+    t.moveTo(3, 9);
+    t.lineTo(9, 3);
+    t.stroke();
+    t.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    t.beginPath();
+    t.moveTo(-1, 7);
+    t.lineTo(7, -1);
+    t.moveTo(1, 9);
+    t.lineTo(9, 1);
+    t.stroke();
+  }
+  return ctx.createPattern(lockTile, 'repeat')!;
 }

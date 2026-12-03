@@ -56,7 +56,7 @@ export function rerollNatural(input: World, o: RerollOptions): { world: World; p
     else delete params.tuning;
   }
   const heights = o.terrain ? rerollHeights({ ...world, params }, o.key) : world.heights.slice();
-  const natural = deriveNatural(params, heights, world.biomeOverride.slice(), [...world.springs], [...(world.lakeSeeds ?? [])]);
+  const natural = deriveNatural(params, heights, world.biomeOverride.slice(), [...world.springs], [...(world.lakeSeeds ?? [])], world.locks);
   return { world, params, natural, keep };
 }
 
@@ -112,8 +112,10 @@ export function rerollHeights(world: World, key: string): Float32Array {
     }
   }
 
+  // Locked ground (World.locks) is left out of the deal: it keeps its own heights, and the rest is dealt out from the other heights only.
+  const locks = world.locks && world.locks.length === N && world.locks.some((v) => v) ? world.locks : null;
   const land: number[] = [];
-  for (let c = 0; c < N; c++) if (old[c] >= 0) land.push(c);
+  for (let c = 0; c < N; c++) if (old[c] >= 0 && !(locks && locks[c])) land.push(c);
   if (land.length < 2) return out;
 
   const rng = createRng(`${world.params.seed}/reroll/${key}`);
@@ -163,10 +165,13 @@ export function rerollHeights(world: World, key: string): Float32Array {
     for (const c of land) out[c] = Math.max(0, out[c]) ** e;
   }
 
-  // Hand-shaped ground stays, and melts into the new ground over a few cells.
+  // Hand-shaped ground stays, and melts into the new ground over a few cells; locked ground stays exactly and melts the same way.
   const sc = world.sculpt;
-  if (sc && sc.length === N && sc.some((v) => v)) {
-    const keep = featherMask(sc, W, H, 3);
+  const shaped = sc && sc.length === N && sc.some((v) => v) ? sc : null;
+  if (shaped || locks) {
+    const mask = new Uint8Array(N);
+    for (let c = 0; c < N; c++) mask[c] = (shaped && shaped[c]) || (locks && locks[c]) ? 1 : 0;
+    const keep = featherMask(mask, W, H, 3);
     for (const c of land) {
       const w = keep[c];
       if (w > 0) out[c] = Math.max(0, out[c] * (1 - w) + old[c] * w);

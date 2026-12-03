@@ -370,7 +370,45 @@ describe('tidying up after a sketch', () => {
     expect(land).toBeLessThan(300);
     expect(isle.political.settlements.length).toBeGreaterThanOrEqual(1);
     expect(isle.political.settlements.every((q) => q.kind === 'village')).toBe(true);
-    const speck = sketchWorld(blankWorld(params), sketch(circle(144, 96, 2.2), { roughness: 0 }));
+    const speck = sketchWorld(blankWorld(params), sketch(circle(144, 96, 1.7, 16), { roughness: 0 }));
+    expect(speck.hydro.water.every((v) => v !== 0)).toBe(true);
     expect(speck.political.settlements.length).toBe(0);
+  });
+
+  it('settles islands of under 30 cells with one village on the island, the same one every time', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    for (const r of [1.9, 2.2, 2.6, 3]) {
+      const isle = sketchWorld(blankWorld(params), sketch(circle(144, 96, r, 16), { roughness: 0 }));
+      let land = 0;
+      for (let c = 0; c < isle.heights.length; c++) if (isle.hydro.water[c] === 0) land++;
+      expect(land, `r=${r}`).toBeGreaterThanOrEqual(8);
+      expect(land, `r=${r}`).toBeLessThan(30);
+      const towns = isle.political.settlements;
+      expect(towns, `r=${r}`).toHaveLength(1);
+      expect(towns[0].kind).toBe('village');
+      expect(isle.hydro.water[towns[0].y * 288 + towns[0].x]).toBe(0);
+      expect(Math.hypot(towns[0].x - 144, towns[0].y - 96)).toBeLessThan(r + 1);
+      const again = sketchWorld(blankWorld(params), sketch(circle(144, 96, r, 16), { roughness: 0 }));
+      // The place is the same every time (new places are named afresh, so not the name).
+      expect(again.political.settlements.map((t) => [t.x, t.y, t.kind, t.port])).toEqual(towns.map((t) => [t.x, t.y, t.kind, t.port]));
+    }
+  });
+
+  it('puts no second village on a tiny island beside one that already has one (no room)', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const one = sketchWorld(blankWorld(params), sketch(circle(144, 96, 2.6, 16), { roughness: 0 }));
+    expect(one.political.settlements).toHaveLength(1);
+    const two = sketchWorld(one, sketch(circle(150, 96, 2.6, 16), { roughness: 0 }));
+    expect(two.political.settlements).toHaveLength(1);
+  });
+
+  it('puts no village on a one-cell spit of land', async () => {
+    const { sketchWorld } = await import('../src/gen/sketch');
+    const spit = sketchWorld(blankWorld(params), sketch([[130, 96.0], [150, 96.0], [150, 96.9], [130, 96.9]], { roughness: 0 }));
+    let land = 0;
+    for (let c = 0; c < spit.heights.length; c++) if (spit.hydro.water[c] === 0) land++;
+    expect(land).toBeGreaterThanOrEqual(8);
+    expect(land).toBeLessThan(30);
+    expect(spit.political.settlements).toHaveLength(0);
   });
 });

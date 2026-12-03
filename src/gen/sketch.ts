@@ -271,8 +271,10 @@ export function applySketch(heights: Float32Array, W: number, H: number, sketch:
 
 /** Fewer new land cells than this (a sliver along an old coast, an islet) get no towns of their own. */
 const MIN_NEW_LAND = 300;
-/** New land of at least this many cells (but under MIN_NEW_LAND) gets one village. */
-const MIN_VILLAGE_LAND = 30;
+/** New land of at least this many cells (but under MIN_NEW_LAND) gets one village, if it has room. */
+const MIN_VILLAGE_LAND = 8;
+/** A village needs this many dry cells in the 3 × 3 round it (itself included): not a one-cell spit. */
+const MIN_VILLAGE_DRY = 4;
 /** New towns keep at least this far (cells) from existing ones. */
 const TOWN_GAP = 5;
 
@@ -335,6 +337,7 @@ export function sketchWorld(world: World, sketch: Sketch): World {
       // Away from the water's edge on all sides, then the most suitable.
       let dry = 0;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (next.hydro.water[c + dy * W + dx] === LAND) dry++;
+      if (dry < MIN_VILLAGE_DRY) continue;
       const sc = (Number.isFinite(score[c]) ? score[c] : -5) + dry;
       if (sc > bestScore) {
         bestScore = sc;

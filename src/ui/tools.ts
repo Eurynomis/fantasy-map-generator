@@ -1476,7 +1476,7 @@ export class Tools {
     const label = this.realmMode === 'fief' ? 'Paint fief' : erasing ? 'Remove realm land' : 'Paint realm';
     if (!doc.commit(label, { kind: 'political' })) doc.cancel();
     if (this.realmSkipped) this.host.toast('A capital keeps its own ground. To move a capital, change another town into one.');
-    else if (this.fiefOther) this.host.toast('A fief stays inside its own realm. Land of other realms was left alone; use Paint realm to move borders.');
+    else if (this.fiefOther) this.host.toast('A fief stays inside its own realm. Land of other realms was left alone; switch to Realm borders to move them.');
     else if (this.fiefSeat) this.host.toast('A house keeps the ground its seat stands on.');
     this.realmSkipped = false;
     this.fiefOther = false;
@@ -1499,6 +1499,8 @@ export class Tools {
       b.setAttribute('aria-pressed', String(this.realmMode === id));
       b.addEventListener('click', () => {
         this.realmMode = id;
+        // Fiefs belong to a realm: "No owner" has none, so fall back to the first realm.
+        if (id === 'fief' && this.realmId < 0 && w.political.kingdoms.length) this.realmId = 0;
         this.buildOptions();
         this.host.renderer.requestOverlay();
       });

@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { realmHouses } from '../src/edit/political-edit';
+import { deleteHouse, freeSeats, realmHouses } from '../src/edit/political-edit';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { roleLabel, defaultRole } from '../src/gen/realm-info';
 import { generateWorld } from '../src/gen/world';
 import { fiefBorderChains } from '../src/render/fiefs';
-import type { Renderer } from '../src/render/renderer';
+import { DEFAULT_LAYERS, type Renderer } from '../src/render/renderer';
 import { VINTAGE, VIVID } from '../src/render/style';
 import { attachCamera } from '../src/ui/camera';
 import { Inspector } from '../src/ui/inspector';
@@ -34,6 +34,14 @@ function card(style = VINTAGE) {
 }
 
 const realmWithHouses = (w: typeof world) => w.political.kingdoms.find((k) => realmHouses(w, k.id).length >= 3)!;
+/** A realm with 3+ houses, one of them dissolved first so a town is left outside every seat and a place is free for a new house. */
+function roomyRealm(w: typeof world) {
+  const k = realmWithHouses(w);
+  const spare = realmHouses(w, k.id).find((h) => !h.royal)!;
+  deleteHouse(w, spare.id);
+  expect(freeSeats(w, k.id).length).toBeGreaterThan(0);
+  return k;
+}
 
 describe('the realm card lists its houses', () => {
   for (const style of [VINTAGE, VIVID]) {
@@ -54,11 +62,11 @@ describe('the realm card lists its houses', () => {
 
   it('adds a house in one undo step and dissolves it again, but never the royal house', () => {
     const { el, doc, inspector } = card();
-    const k = realmWithHouses(doc.world);
+    const k = roomyRealm(doc.world);
     const before = realmHouses(doc.world, k.id).length;
     inspector.kingdom(k.id, 100, 100);
     const add = [...el.querySelectorAll<HTMLButtonElement>('.houses-head button')].find((b) => b.textContent?.includes('Add house'))!;
-    if (add.disabled) return; // every place already seats a house: nothing to add on this seed
+    expect(add.disabled, 'this seed leaves a free place for a new house').toBe(false);
     add.click();
     expect(realmHouses(doc.world, k.id)).toHaveLength(before + 1);
     // The new house's card is open; it can be dissolved.
@@ -102,7 +110,7 @@ describe('the house card', () => {
     expect(back.domain).toBe(h.domain);
   });
 
-  it('gives a house its own colour and keeps the realm’s shield and pattern in its arms', () => {
+  it('gives a house its own colour, one undo step', () => {
     const { el, doc, inspector } = card();
     const k = realmWithHouses(doc.world);
     const h = { ...realmHouses(doc.world, k.id).find((x) => !x.royal)! };
@@ -121,10 +129,11 @@ describe('a town card shows its fief', () => {
   it('names the fief and house, and moving the town to another fief is one undo step', () => {
     const { el, doc, inspector } = card();
     const w = doc.world;
-    const k = realmWithHouses(w);
+    const k = roomyRealm(w);
     const houses = realmHouses(w, k.id);
     const seats = new Set(houses.map((h) => h.seat));
     const town = w.political.settlements.find((s) => s.kingdom === k.id && !seats.has(s.id));
+    expect(town, 'this seed has a town that is not a seat').toBeDefined();
     if (!town) return;
     inspector.settlement(town.id, 100, 100);
     const info = el.querySelector('.fief-info')!;
@@ -132,6 +141,7 @@ describe('a town card shows its fief', () => {
     const sel = [...el.querySelectorAll<HTMLSelectElement>('select')].find((s) => s.closest('label')?.textContent?.includes('Fief'))!;
     const here = sel.value;
     const other = [...sel.options].find((o) => o.value !== here && !o.disabled);
+    expect(other, 'a second fief to move to').toBeDefined();
     if (!other) return;
     sel.value = other.value;
     sel.dispatchEvent(new Event('change'));
@@ -192,6 +202,7 @@ describe('the Fiefs layer', () => {
       expect(s.political.fief.color).toBeTruthy();
     }
     expect(VINTAGE.political.fief.color).not.toBe(VIVID.political.fief.color);
+    expect(DEFAULT_LAYERS.fiefs).toBe(true);
   });
 });
 
@@ -264,6 +275,16 @@ describe('Paint realm, fief mode', () => {
     expect(chips.length).toBe(realmHouses(world, 0).length);
     expect(bar.textContent).toContain('Reset fief borders');
     expect(bar.textContent).not.toContain('No owner');
+  });
+
+  it('switching to Fiefs after "No owner" falls back to the first realm and lists its houses', () => {
+    const { tools, bar } = paintSetup();
+    tools.setTool('realm');
+    tools.realmId = -1;
+    [...bar.querySelectorAll<HTMLButtonElement>('.realm-mode button')][1].click();
+    expect(tools.realmId).toBe(0);
+    expect(bar.querySelectorAll('.house-chips button').length).toBe(realmHouses(world, 0).length);
+    expect(bar.querySelector('.realm-chips button[aria-pressed=true]')).not.toBeNull();
   });
 
   it('paints a house’s fief with one undo step per stroke, and the land stays in its own realm', () => {

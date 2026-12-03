@@ -1007,7 +1007,6 @@ export class Renderer {
     if (L.fiefs && !stale) {
       // The fiefs of a realm: a thin dashed line, under the realm's own border.
       ctx.save();
-      ctx.clip(vec.coast, 'evenodd');
       ctx.strokeStyle = style.political.fief.color;
       ctx.lineWidth = Math.max(style.political.fief.width, minLine);
       ctx.setLineDash(style.political.fief.dash);

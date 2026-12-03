@@ -13,7 +13,7 @@ Generate fantasy world maps for novels and game worldbuilding: one click gives y
 | 3 — Styles & editing | ✅ | Vintage parchment and Vivid styles, blank map, raise/lower/smooth/level brushes, mountain-range and river drawing tools, biome painting, undo/redo, click-to-edit cities / realms / title, add / move / delete settlements, compass, scale bar, title cartouche |
 | Map dressing | ✅ | Roads between capitals, towns and villages (major roads dashed, minor ones dotted, bridges over rivers); settlements drawn in a ¾ view (front and side walls, lit and shaded roof slopes, soft ground shadows): a walled castle with round towers and conical roofs for capitals, houses round a tower or church for towns, three to five houses for villages, and grey stone **forts** with four corner towers where realms meet (on the cheapest way between two capitals, so in mountains that is the pass); roof colours follow the realm's culture (red, purple slate, blue slate or brown), several designs per rank, pictures painted back to front; an anchor for ports; curved names for mountain ranges, woods, deserts, lakes, seas, bays and oceans (click to rename); ships and sea serpents in open water |
 | Worldbuilding | ✅ | Pins (ruins, cave, tower, battlefield, temple) with a name and a note; free area names written along a curve you draw; a square or hex grid sized in km; a ruler that measures a route in km and days on foot, on horse and by ship; a legend of what is on the map in a free corner. All of it (except the ruler) is part of the map: undoable, saved in the project file and drawn into the PNG |
-| 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, save / open project `.json`, autosave + restore, unsaved-changes warning |
+| 4 — Export | ✅ | High-res PNG (up to 9600 px wide), 16-bit grayscale heightmap PNG, **My maps**: every edited map kept in the browser (IndexedDB) with a picture and the date, open / rename / duplicate / delete; download / open project `.json` |
 
 ## Getting started
 
@@ -87,8 +87,10 @@ The current seed, settings and map style are kept in the URL hash (e.g. `#seed=e
 
 | Action | Result |
 | --- | --- |
-| **Save project** (<kbd>Ctrl</kbd>+<kbd>S</kbd>) | Downloads `<title>.fmg.json` with everything: settings, title, terrain, painted biomes, drawn rivers, settlements, kingdoms and the chosen style. About 1 MB for a medium map |
-| **Open…** (or drop a `.json` on the page) | Loads a project. The file is validated first, and a damaged or newer-version file is refused with a message, leaving your map untouched. Opening is undoable |
+| **My maps…** (<kbd>O</kbd>, also beside *Blank sea*) | Every map you have edited, kept in this browser, with a picture, its name and when it was last edited. **Open**, **Rename**, **Duplicate** (to try ideas on a copy) or **Delete** (click twice) each one |
+| **Save now** (<kbd>Ctrl</kbd>+<kbd>S</kbd>) | Keeps the map in My maps right away (it happens by itself 1.5 s after each edit anyway) |
+| **Download project file** | Downloads `<title>.fmg.json` with everything: settings, title, terrain, painted biomes, drawn rivers, settlements, kingdoms and the chosen style. About 1 MB for a medium map. Use it for backups and to move a map to another computer |
+| **Open file…** (or drop a `.json` on the page) | Loads a project and adds it to My maps. The file is validated first, and a damaged or newer-version file is refused with a message, leaving your map untouched. Opening is undoable |
 | **Download PNG** | Renders the map again at 2400 / 4800 / 9600 px wide with the current style and layers. Vectors and text are drawn at the target resolution, so they stay sharp. Large sizes take a few seconds (9600 px ≈ 100 MB file, ≈ 13 s) |
 | **Download 16-bit heightmap** | Grayscale PNG with 65 536 height levels (a normal canvas export has only 256) |
 
@@ -99,9 +101,11 @@ The current seed, settings and map style are kept in the URL hash (e.g. `#seed=e
 - *2× / 4× smoothed* resample the grid bilinearly to `(W−1)·s+1` pixels, which matches engine-friendly sizes. They add no new detail.
 
 **Not losing work.**
-- A ● marks unsaved changes in the status bar and tab title. Closing or refreshing then triggers the browser's "leave site?" prompt. Browsers do not allow custom wording, and some mobile browsers skip the prompt.
-- While you have unsaved changes, a recovery copy is autosaved to `localStorage`. After a refresh or crash, a banner offers to restore it.
-- Saving to a file clears the recovery copy. If the browser storage is full (very large maps), the panel says so and you should use *Save project*.
+- Each map you edit has its own place in **My maps** (IndexedDB, which holds far more than the old 5 MB `localStorage` copy). Edits are kept 1.5 s after you make them, and when the tab is hidden. Generating, opening a file or opening another map never overwrites a kept map; undoing past a *Generate* goes back to the earlier map's own place.
+- A freshly generated map you have not touched is not kept (no clutter); any edit (a rename, a town, a pin, a brush stroke) keeps it.
+- On the next visit a small card in the bottom-left corner offers to continue the last map; it hides itself after 12 seconds (hovering holds it).
+- A ● in the status bar and tab title means an edit is not stored yet; closing the tab then triggers the browser's "leave site?" prompt. If the browser refuses storage, the panel says so: use *Download project file*.
+- The single recovery copy older versions kept in `localStorage` becomes a map in the list on the first visit.
 
 **Project file format (version 1).** It is JSON with `format`, `version`, `savedAt`, `style`, `params`, `title`, `springs`, `settlements`, `kingdoms`, optional `lakeSeeds` and `featureNames` (renamed ranges, woods, seas…), and two compressed arrays:
 - `heights`: Float32, deflated, base64. It is lossless, so carved river channels survive.
@@ -113,7 +117,6 @@ Derived layers (climate, rivers, biomes, borders, roads, region names) are recom
 
 The main tools respond to touch (one-finger pan, pinch zoom, tools via the toolbar, inspector, undo/redo). It was **not** designed for phones yet, and some things don't work well. Known gaps found in an audit with emulated touch, none fixed yet:
 - On a phone (either way up) the side panel starts folded away on the first visit (the map comes first; after that it opens the way you left it). The tool rail becomes one scrolling row of finger-sized buttons docked at the bottom (its options card folds away with a tap on its title), held upright the map fills the screen's height (swipe sideways for the rest; `0` fits again), and the status line sits top right (hidden sideways, where there is no room). Names are a little smaller there, where the whole map is small.
-- The **Add settlement** tool does nothing when tapped (placement relies on a mouse hover position).
 - Starting a pinch with a brush tool selected paints one stray dab, and a one-finger drag paints instead of panning (pan with two fingers).
 - Settlement touch targets are 19–22 px, so dragging a town or capital with a finger often misses it.
 - There is no on-screen "fit map" or zoom button (they are keyboard shortcuts), and some hints still say "click".
@@ -128,7 +131,7 @@ src/
   core/      random (seeded PRNG), grid helpers, priority queue
   gen/       heightmap, hydrology, climate, biomes, names, political, world pipeline (pure functions)
   edit/      terrain tools, settlement/kingdom edits, undo/redo history (pure, DOM-free)
-  io/        project file (validate / migrate), codec, 16-bit PNG writer, autosave, download
+  io/        project file (validate / migrate), My maps library (IndexedDB), codec, 16-bit PNG writer, download
   render/    terrain raster, contours, rivers, borders, symbols, labels, decorations, styles, renderer
   ui/        camera (pan/zoom), tool rail & tools, inspector, help and first-run tour
   worker/    Web Worker: world generation / re-derivation and render data off the page

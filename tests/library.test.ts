@@ -1,0 +1,103 @@
+import { IDBFactory } from 'fake-indexeddb';
+import { describe, expect, it } from 'vitest';
+import { MapDoc } from '../src/edit/history';
+import { DEFAULT_PARAMS } from '../src/gen/params';
+import { generateWorld } from '../src/gen/world';
+import { MapLibrary, newMapId, whenEdited } from '../src/io/library';
+import { serializeProject } from '../src/io/project';
+
+const world = generateWorld({ ...DEFAULT_PARAMS, seed: 'ember-vale-5894', width: 96, height: 64 });
+const fresh = () => new MapLibrary(new IDBFactory());
+
+describe('My maps (IndexedDB)', () => {
+  it('keeps several maps, each with its own name, picture and dates, newest first', async () => {
+    const lib = fresh();
+    const a = newMapId();
+    const b = newMapId();
+    await lib.save(a, { ...world, title: 'First' }, 'vintage', 'data:image/jpeg;base64,AAA', 1000);
+    await lib.save(b, { ...world, title: 'Second' }, 'vivid', null, 2000);
+    const list = await lib.list();
+    expect(list.map((m) => m.title)).toEqual(['Second', 'First']);
+    expect(list[1]).toMatchObject({ id: a, size: '96 × 64', seed: 'ember-vale-5894', thumb: 'data:image/jpeg;base64,AAA', createdAt: 1000, updatedAt: 1000 });
+    // Saving again updates the date, keeps the creation date and (when none is given) the picture.
+    await lib.save(a, { ...world, title: 'First, edited' }, 'vintage', undefined, 3000);
+    const again = await lib.entry(a);
+    expect(again).toMatchObject({ title: 'First, edited', createdAt: 1000, updatedAt: 3000, thumb: 'data:image/jpeg;base64,AAA' });
+    expect((await lib.list())[0].id).toBe(a);
+  });
+
+  it('gives back the same map, carrying its id', async () => {
+    const lib = fresh();
+    const id = newMapId();
+    const w = structuredClone(world);
+    w.title = 'Round trip';
+    w.political.settlements[0].name = 'Renamed Town';
+    await lib.save(id, w, 'vivid');
+    const got = await lib.load(id);
+    expect(got?.style).toBe('vivid');
+    expect(got?.world.mapId).toBe(id);
+    expect(got?.world.title).toBe('Round trip');
+    expect(got?.world.political.settlements[0].name).toBe('Renamed Town');
+    expect(Array.from(got!.world.heights.slice(0, 50))).toEqual(Array.from(w.heights.slice(0, 50)));
+    expect(await lib.load('nope')).toBeNull();
+  });
+
+  it('renames (in the list and inside the map), duplicates and deletes', async () => {
+    const lib = fresh();
+    const id = newMapId();
+    await lib.save(id, world, 'vintage', 'data:x', 1000);
+    await lib.rename(id, '  The Isles  ');
+    expect((await lib.entry(id))?.title).toBe('The Isles');
+    expect((await lib.load(id))?.world.title).toBe('The Isles');
+    const copy = await lib.duplicate(id, 5000);
+    expect(copy?.id).not.toBe(id);
+    expect(copy?.title).toBe('The Isles (copy)');
+    expect(copy?.thumb).toBe('data:x');
+    expect((await lib.load(copy!.id))?.world.title).toBe('The Isles (copy)');
+    expect(await lib.list()).toHaveLength(2);
+    await lib.remove(id);
+    const left = await lib.list();
+    expect(left.map((m) => m.id)).toEqual([copy!.id]);
+    expect(await lib.load(id)).toBeNull();
+  });
+
+  it('turns the old single recovery copy into a map in the list, once', async () => {
+    const lib = fresh();
+    const store = new Map<string, string>();
+    const file = await serializeProject({ ...world, title: 'Left behind' }, 'vintage');
+    store.set('fmg.autosave.v1', JSON.stringify(file));
+    const storage = { getItem: (k: string) => store.get(k) ?? null, removeItem: (k: string) => void store.delete(k) };
+    const e = await lib.adoptLegacyAutosave(storage);
+    expect(e?.title).toBe('Left behind');
+    expect(store.has('fmg.autosave.v1')).toBe(false);
+    expect(await lib.adoptLegacyAutosave(storage)).toBeNull();
+    expect(await lib.list()).toHaveLength(1);
+    // A damaged copy is left alone rather than added.
+    store.set('fmg.autosave.v1', '{"format":"fantasy-map-generator","version":1}');
+    expect(await lib.adoptLegacyAutosave(storage)).toBeNull();
+    expect(await lib.list()).toHaveLength(1);
+  });
+
+  it('says when a map was edited in plain words', () => {
+    const now = Date.UTC(2026, 11, 3, 12, 0);
+    expect(whenEdited(now - 20_000, now)).toBe('just now');
+    expect(whenEdited(now - 5 * 60_000, now)).toBe('5 minutes ago');
+    expect(whenEdited(now - 400 * 86400_000, now)).toMatch(/2025/);
+  });
+});
+
+describe('map identity in the undo history', () => {
+  it('undoing past a new world goes back to the old map, so its edits are kept in its own slot', () => {
+    const doc = new MapDoc({ ...structuredClone(world), mapId: 'old' });
+    doc.begin();
+    doc.world.title = 'Edited';
+    doc.commit('Rename map', { kind: 'meta' });
+    doc.replace({ ...structuredClone(world), mapId: 'new' }, 'Generate world');
+    expect(doc.world.mapId).toBe('new');
+    doc.undo();
+    expect(doc.world.mapId).toBe('old');
+    expect(doc.world.title).toBe('Edited');
+    doc.redo();
+    expect(doc.world.mapId).toBe('new');
+  });
+});

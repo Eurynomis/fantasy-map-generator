@@ -19,7 +19,10 @@
             <button id="btn-generate" class="btn-primary" title="Make a new world from a new seed (G)">
               <span aria-hidden="true">✦</span> Generate a world
             </button>
-            <button id="btn-blank" class="btn btn-wide" title="Start from an empty ocean and draw your own continents">Start from a blank sea</button>
+            <div class="btn-row">
+              <button id="btn-blank" class="btn" title="Start from an empty ocean and draw your own continents">Blank sea</button>
+              <button id="btn-library" class="btn" title="Every map you have worked on, kept in this browser: open, rename, copy or delete (O)">My maps</button>
+            </div>
           </div>
 
           <details class="section" data-section="world" open>
@@ -128,12 +131,16 @@
           <details class="section" data-section="export">
             <summary>Save and export</summary>
             <div class="section-body">
+              <p id="autosave-note" class="note"></p>
               <div class="btn-row">
-                <button id="btn-save" class="btn" title="Save the whole project as a .json file (Ctrl+S)">Save project</button>
-                <button id="btn-open" class="btn" title="Open a saved project (.json) — or drop the file on the page">Open…</button>
+                <button id="btn-save-now" class="btn" title="Keep this map in My maps now; edits are kept by themselves a moment after you make them (Ctrl+S)">Save now</button>
+                <button id="btn-library-2" class="btn" title="Open, rename, copy or delete your maps (O)">My maps…</button>
+              </div>
+              <div class="btn-row">
+                <button id="btn-save" class="btn" title="Download the whole project as a .json file, to back it up or move it to another computer">Download project file</button>
+                <button id="btn-open" class="btn" title="Open a saved project (.json) — or drop the file on the page">Open file…</button>
               </div>
               <input id="file-open" type="file" accept=".json,application/json" hidden />
-              <p id="autosave-note" class="note"></p>
 
               <label class="field">
                 <span class="field-label">Picture size</span>
@@ -188,11 +195,7 @@
 
         <div id="inspector" class="inspector slip" hidden></div>
         <div id="toast" class="toast" hidden></div>
-        <div id="restore" class="banner" role="alertdialog" aria-label="Restore previous session" hidden>
-          <span id="restore-text"></span>
-          <button id="btn-restore" class="btn">Restore</button>
-          <button id="btn-discard" class="btn">Discard</button>
-        </div>
+        <div id="resume" class="resume slip" role="status" aria-label="Continue a map" hidden></div>
         <div id="busy" hidden><div class="spinner"></div><span id="busy-text">Shaping the world…</span></div>
         <div id="tooltip" class="tooltip slip" role="tooltip" hidden></div>
         <div id="guide" class="guide slip" role="dialog" aria-label="Getting started" hidden></div>
@@ -203,6 +206,7 @@
       </main>
     </div>
     <dialog id="help" class="help slip" aria-label="Shortcuts and help"></dialog>
+    <dialog id="library" class="help library slip" aria-label="My maps"></dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

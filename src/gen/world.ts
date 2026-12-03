@@ -36,6 +36,8 @@ export interface World {
   featureNames?: FeatureName[];
   /** Pins, area names, grid and legend (see gen/notes.ts). */
   notes?: Notes;
+  /** Which entry of "My maps" (io/library.ts) this world is kept in; not written to project files. */
+  mapId?: string;
 }
 
 /** Everything except the political layer. */
@@ -100,7 +102,7 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? []);
-  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes };
+  return { ...natural, title: world.title, political: retarget(natural, world.political), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId };
 }
 
 /** Recompute territory for the current terrain. */

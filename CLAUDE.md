@@ -50,7 +50,7 @@ src/
   edit/     เครื่องมือแก้ภูมิประเทศ/การเมือง + undo history
   render/   วาดแผนที่ (sprite atlas, labels, layers, renderer)
   ui/       กล้อง (pan/zoom), เครื่องมือ, inspector card
-  io/       บันทึก/เปิดโปรเจกต์, autosave, export PNG
+  io/       บันทึก/เปิดโปรเจกต์, My maps (IndexedDB), export PNG
   worker/   Web Worker สำหรับงานหนัก
   main.ts   ต่อทุกอย่างเข้ากับ DOM (แผง Generate, Layers, Style, toolbar)
 tests/      vitest
@@ -116,7 +116,8 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `ui/tools.ts` | เครื่องมือ `select`, `raise`, `lower`, `smooth`, `ridge`, `river`, `lake`, `biome`, `city` + hit-test |
 | `ui/inspector.ts` | การ์ดแก้ชื่อ/ข้อมูลเมือง อาณาจักร และชื่อภูมิประเทศ |
 | `io/project.ts` | รูปแบบไฟล์โปรเจกต์ (มีเวอร์ชันและ `migrate`) |
-| `io/autosave.ts`, `io/codec.ts`, `io/png16.ts`, `io/download.ts` | autosave ใน localStorage, บีบอัด, export heightmap 16-bit PNG, ดาวน์โหลด |
+| `io/library.ts`, `ui/library.ts` | My maps: เก็บหลายแผนที่ใน IndexedDB (meta+ภาพย่อ แยกกับไฟล์โปรเจกต์), หน้ารวมแผนที่; `world.mapId` อยู่ใน undo history |
+| `io/codec.ts`, `io/png16.ts`, `io/download.ts` | บีบอัด, export heightmap 16-bit PNG, ดาวน์โหลด |
 | `worker/*` | รัน generate/derive/build/roads นอก main thread (fallback ทำบนหน้าเว็บถ้าไม่มี worker) |
 
 ### ข้อควรระวัง

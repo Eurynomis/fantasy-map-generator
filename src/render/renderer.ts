@@ -652,6 +652,44 @@ export class Renderer {
     this.worldCacheJob = ric ? ric(run, { timeout: 1500 }) : window.setTimeout(run, 300);
   }
 
+  /**
+   * A small picture of the whole map for "My maps" (a JPEG data URL), cut from
+   * the low-resolution whole-map image the renderer keeps anyway, so it costs
+   * one small drawImage. Without that image it is null, or with `draw` the map
+   * is drawn small instead.
+   */
+  thumbnail(opts: { draw?: boolean } = {}, maxW = 320, maxH = 214): string | null {
+    const w = this.world;
+    if (!w || !this.terrain || !this.vectors || this.previewing || this.interacting) return null;
+    const src = this.dirty ? null : this.worldCache;
+    // Drawing the map small costs tens of ms on a big map: only when asked (a map with no picture yet).
+    if (!src && !opts.draw) return null;
+    const { width: W, height: H } = w.params;
+    const k = Math.min(maxW / W, maxH / H);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(W * k));
+    c.height = Math.max(1, Math.round(H * k));
+    const cx = c.getContext('2d');
+    if (!cx) return null;
+    cx.imageSmoothingQuality = 'high';
+    if (src) {
+      cx.drawImage(src.canvas, src.margin * src.scale, src.margin * src.scale, W * src.scale, H * src.scale, 0, 0, c.width, c.height);
+    } else {
+      // No whole-map image yet (it is made when the page is idle): draw the map small.
+      const keep = this.symbolKeepOut;
+      cx.fillStyle = this.style.background;
+      cx.fillRect(0, 0, c.width, c.height);
+      cx.setTransform(k, 0, 0, k, 0.5 * k, 0.5 * k);
+      this.drawMap(cx, k, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 });
+      this.symbolKeepOut = keep;
+    }
+    try {
+      return c.toDataURL('image/jpeg', 0.8);
+    } catch {
+      return null;
+    }
+  }
+
   private drawToolOverlay(): void {
     if (!this.toolOverlay) return;
     const dpr = this.canvas.width / this.cssW;

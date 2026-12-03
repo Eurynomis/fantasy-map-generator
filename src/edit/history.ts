@@ -26,6 +26,8 @@ interface Meta {
   featureNames: string;
   /** Pins, area names, grid and legend (JSON). */
   notes: string;
+  /** The "My maps" entry: undoing past a Generate goes back to the old map's slot. */
+  mapId?: string;
 }
 
 interface Entry {
@@ -55,6 +57,7 @@ function meta(world: World): Meta {
     political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms }),
     featureNames: JSON.stringify(world.featureNames ?? []),
     notes: JSON.stringify(world.notes ?? null),
+    mapId: world.mapId,
   };
 }
 
@@ -299,6 +302,7 @@ export class MapDoc {
       political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
       featureNames: JSON.parse(m.featureNames ?? '[]') as FeatureName[],
       notes: (JSON.parse(m.notes ?? 'null') as Notes | null) ?? undefined,
+      mapId: m.mapId,
     };
     return { next, terrain: !!sizeOrTerrain };
   }

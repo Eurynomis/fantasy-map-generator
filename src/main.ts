@@ -23,7 +23,8 @@ import { sketchChanged, type Sketch } from './gen/sketch';
 import { runRoadsJob, runWorldJob } from './worker/client';
 import { Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
-import { autosave } from './io/autosave';
+import { MapLibrary, newMapId, whenEdited } from './io/library';
+import { LibraryDialog } from './ui/library';
 import { downloadBlob, slug } from './io/download';
 import { encodeGray16Png, heightmapToUint16, type HeightRange } from './io/png16';
 import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from './io/project';
@@ -208,12 +209,12 @@ doc.onChange((kind: ChangeKind) => {
     renderer.relayout();
   }
   if (sizeChanged) renderer.fit();
+  scheduleAutosave();
   syncControls();
   renderKingdomList();
   updateStatus();
   tools.refreshHistory();
   inspector.refresh();
-  scheduleAutosave();
 });
 
 // ---------- world controls ----------
@@ -275,8 +276,10 @@ function regenerate(next: MapParams, label = 'Generate world'): void {
     const t0 = performance.now();
     const world = await worldJob({ op: 'generate', params: next });
     lastGenMs = performance.now() - t0;
+    // A new world is a new map: the one on screen keeps its own place in My maps.
+    world.mapId = newMapId();
     doc.replace(world, label);
-    if (hadWork) toast('Your edited map was replaced — press Ctrl+Z (or Undo) to bring it back.', 6000);
+    if (hadWork) toast('The map you edited is kept in My maps (or press Ctrl+Z to step back to it).', 6000);
   });
 }
 
@@ -309,11 +312,13 @@ $('btn-blank').addEventListener('click', () => {
   inspector.close();
   busy('Clearing the seas…', async () => {
     const hadWork = doc.modified;
-    doc.replace(await worldJob({ op: 'blank', params: { ...readControls() } }), 'Blank map', { edited: true });
+    const blank = await worldJob({ op: 'blank', params: { ...readControls() } });
+    blank.mapId = newMapId();
+    doc.replace(blank, 'Blank map', { edited: true });
     tools.setTool('raise');
     toast(
       hadWork
-        ? 'Blank map ready. Your previous map is one Undo away.'
+        ? 'Blank map ready. Your previous map is kept in My maps.'
         : 'Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.',
       hadWork ? 6000 : 5000,
     );
@@ -500,87 +505,127 @@ function updateStatus(): void {
   const w = doc.world;
   const time = lastGenMs ? ` · ${(lastGenMs / 1000).toFixed(2)} s` : '';
   statusInfo.replaceChildren(`${w.params.width}×${w.params.height} · ${w.political.settlements.length} settlements${time}`);
-  if (doc.modified) {
+  if (pendingSave) {
     const u = document.createElement('span');
     u.className = 'unsaved';
-    u.textContent = ' · ● unsaved changes';
+    u.textContent = ' · ● saving…';
     statusInfo.append(u);
   }
-  document.title = `${doc.modified ? '● ' : ''}${w.title} — Fantasy Map Generator`;
+  document.title = `${pendingSave ? '● ' : ''}${w.title} — Fantasy Map Generator`;
   updateAutosaveNote();
 }
 
-// ---------- autosave, unsaved-work guard ----------
+// ---------- My maps: every edited map kept in this browser (IndexedDB) ----------
+const library = new MapLibrary();
 const autosaveNote = $('autosave-note');
 let autosaveTimer = 0;
 let lastAutosave: Date | null = null;
 let autosaveError = '';
-/** While the restore banner is showing, autosave must not overwrite the copy it offers. */
-let autosavePaused = false;
+/** The map on screen has edits that are not in My maps yet. */
+let pendingSave = false;
+/** Map ids deleted from My maps in this session: never written again (an undo can bring one back). */
+const deletedIds = new Set<string>();
+/** Maps that already have a picture in My maps (a missing one is drawn on the next save). */
+const pictured = new Set<string>();
+/** The world last seen by the change handler, to flush its edits when another map replaces it. */
+let lastWorld: World | null = null;
 
 const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 function updateAutosaveNote(): void {
-  autosaveNote.classList.toggle('warn', !!autosaveError || (doc.modified && autosavePaused));
-  if (!doc.modified) {
-    autosaveNote.textContent = 'No unsaved changes.';
-  } else if (autosavePaused) {
-    autosaveNote.textContent = 'Unsaved changes. Autosave is paused until you restore or discard the earlier session.';
-  } else if (autosaveError) {
-    autosaveNote.textContent = `Unsaved changes — autosave failed: ${autosaveError}.`;
-  } else if (lastAutosave) {
-    autosaveNote.textContent = `Unsaved to file. Recovery copy kept in this browser at ${clock(lastAutosave)}.`;
+  autosaveNote.classList.toggle('warn', !!autosaveError);
+  if (autosaveError) {
+    autosaveNote.textContent = `Not kept in this browser: ${autosaveError}. Use “Download project file”.`;
+  } else if (pendingSave) {
+    autosaveNote.textContent = 'Keeping your changes in My maps…';
+  } else if (lastAutosave && doc.world.mapId) {
+    autosaveNote.textContent = `Kept in My maps at ${clock(lastAutosave)}.`;
   } else {
-    autosaveNote.textContent = 'Unsaved changes. A recovery copy will be kept in this browser.';
+    autosaveNote.textContent = 'A map is kept in My maps as soon as you edit it.';
   }
 }
 
-function scheduleAutosave(): void {
-  clearTimeout(autosaveTimer);
-  if (!doc.modified || autosavePaused) return;
-  autosaveTimer = window.setTimeout(async () => {
-    const r = await autosave.save(doc.world, renderer.style.id);
-    if (r.ok) {
-      lastAutosave = r.at;
-      autosaveError = '';
-    } else {
-      autosaveError = r.reason;
-    }
-    updateAutosaveNote();
-  }, 1500);
+/** Store `world` in My maps now (with a fresh picture when it is the one on screen). */
+async function storeWorld(world: World): Promise<boolean> {
+  if (!library.available) {
+    autosaveError = 'this browser keeps no storage for pages';
+    return false;
+  }
+  if (!world.mapId || deletedIds.has(world.mapId)) world.mapId = newMapId();
+  const id = world.mapId;
+  const thumb = renderer.world === world ? (renderer.thumbnail({ draw: !pictured.has(id) }) ?? undefined) : undefined;
+  try {
+    const e = await library.save(id, world, renderer.style.id, thumb);
+    if (e.thumb) pictured.add(id);
+    lastAutosave = new Date(e.updatedAt);
+    autosaveError = '';
+    return true;
+  } catch (e) {
+    const quota = e instanceof DOMException && e.name === 'QuotaExceededError';
+    autosaveError = quota ? 'the browser storage is full' : 'browser storage is unavailable';
+    return false;
+  }
 }
 
-// The browser shows its own generic prompt; the text itself cannot be customised.
+async function saveNow(): Promise<void> {
+  clearTimeout(autosaveTimer);
+  const world = doc.world;
+  const ok = await storeWorld(world);
+  if (doc.world === world) pendingSave = !ok;
+  updateStatus();
+}
+
+function scheduleAutosave(): void {
+  const world = doc.world;
+  // Another map replaced the one that had edits waiting: keep those first.
+  if (lastWorld && lastWorld !== world && lastWorld.mapId !== world.mapId && pendingSave) {
+    const prev = lastWorld;
+    clearTimeout(autosaveTimer);
+    void storeWorld(prev);
+  }
+  lastWorld = world;
+  pendingSave = doc.modified;
+  clearTimeout(autosaveTimer);
+  if (!pendingSave) return;
+  autosaveTimer = window.setTimeout(() => void saveNow(), 1500);
+}
+
+// Closing the tab right after an edit: keep it if the browser lets us, warn otherwise.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && pendingSave) void saveNow();
+});
 window.addEventListener('beforeunload', (e) => {
-  if (!doc.modified) return;
+  if (!pendingSave) return;
   e.preventDefault();
   e.returnValue = '';
 });
 
-// ---------- save / open project ----------
-async function saveProject(): Promise<void> {
+// ---------- project files (download / open) ----------
+async function downloadProject(): Promise<void> {
   const file = await serializeProject(doc.world, renderer.style.id);
   const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
   const name = `${slug(doc.world.title)}.fmg.json`;
   downloadBlob(blob, name);
-  clearTimeout(autosaveTimer);
-  autosave.clear();
-  lastAutosave = null;
-  autosaveError = '';
-  doc.markSaved();
-  toast(`Saved ${name}`);
+  toast(`Downloaded ${name}`);
+}
+
+/** Show a world that came from My maps or a file (it is its own map, with its own id). */
+async function showWorld(world: World, style: string | undefined, label: string): Promise<void> {
+  inspector.close();
+  if (style) adoptStyle(styleById(style));
+  await renderInWorker(world);
+  doc.replace(world, label);
+  renderer.fit();
 }
 
 async function openProjectText(text: string, label: string): Promise<void> {
   try {
     const { world, style } = await parseProject(text);
-    inspector.close();
-    const hadWork = doc.modified;
-    if (style) adoptStyle(styleById(style));
-    await renderInWorker(world);
-    doc.replace(world, `Open ${label}`);
-    renderer.fit();
-    toast(hadWork ? `Opened “${world.title}”. Your previous map is one Undo away.` : `Opened “${world.title}”.`, hadWork ? 6000 : 3200);
+    world.mapId = newMapId();
+    await showWorld(world, style, `Open ${label}`);
+    // An opened file goes into My maps straight away.
+    await saveNow();
+    toast(`Opened “${world.title}” — it is now in My maps too.`, 4500);
   } catch (e) {
     toast(e instanceof ProjectError ? `Couldn’t open the file: ${e.message}` : 'Couldn’t open the file.', 7000);
   }
@@ -594,7 +639,28 @@ async function openProjectFile(file: File): Promise<void> {
   busy('Opening project…', async () => openProjectText(await file.text(), file.name));
 }
 
-$('btn-save').addEventListener('click', () => busy('Saving project…', saveProject));
+function openFromLibrary(id: string): void {
+  hideResume();
+  busy('Opening map…', async () => {
+    if (pendingSave) await saveNow();
+    const got = await library.load(id).catch(() => null);
+    if (!got) {
+      toast('That map could not be read.', 6000);
+      return;
+    }
+    await showWorld(got.world, got.style, `Open ${got.world.title}`);
+    lastAutosave = null;
+    updateStatus();
+  });
+}
+
+$('btn-save').addEventListener('click', () => busy('Preparing file…', downloadProject));
+$('btn-save-now').addEventListener('click', () =>
+  busy('Saving…', async () => {
+    await saveNow();
+    if (!autosaveError) toast(`“${doc.world.title}” is kept in My maps.`);
+  }),
+);
 const fileInput = $<HTMLInputElement>('file-open');
 $('btn-open').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
@@ -613,6 +679,93 @@ window.addEventListener('drop', (e) => {
   if (/\.json$/i.test(f.name) || f.type === 'application/json') void openProjectFile(f);
   else toast('Drop a project file (.json) saved from this app.', 5000);
 });
+
+const libraryDialog = new LibraryDialog($('library') as HTMLDialogElement, {
+  library,
+  currentId: () => doc.world.mapId,
+  pending: () => pendingSave,
+  open: openFromLibrary,
+  saveCurrent: saveNow,
+  renamedCurrent: (title) => {
+    doc.begin();
+    doc.world.title = title;
+    doc.commit('Rename map', { kind: 'meta' });
+  },
+  deletedCurrent: () => {
+    if (doc.world.mapId) deletedIds.add(doc.world.mapId);
+    doc.world.mapId = newMapId();
+    lastAutosave = null;
+    pendingSave = false;
+    updateStatus();
+  },
+  newWorld: () => $('btn-generate').click(),
+  openFile: () => fileInput.click(),
+  toast,
+});
+const openLibrary = () => {
+  hideResume();
+  void libraryDialog.open();
+};
+$('btn-library').addEventListener('click', openLibrary);
+$('btn-library-2').addEventListener('click', openLibrary);
+
+// ---------- "continue where you left off" (bottom-left corner, hides itself) ----------
+const resumeCard = $('resume');
+let resumeTimer = 0;
+function hideResume(): void {
+  clearTimeout(resumeTimer);
+  if (resumeCard.hidden) return;
+  resumeCard.classList.add('leaving');
+  window.setTimeout(() => {
+    resumeCard.hidden = true;
+    resumeCard.classList.remove('leaving');
+  }, 400);
+}
+async function offerResume(): Promise<void> {
+  if (!library.available) return;
+  let storage: Storage | null = null;
+  try {
+    storage = localStorage;
+  } catch {
+    /* none */
+  }
+  await library.adoptLegacyAutosave(storage).catch(() => null);
+  const maps = await library.list().catch(() => []);
+  const last = maps.find((m) => m.id !== doc.world.mapId);
+  if (!last) return;
+  resumeCard.replaceChildren();
+  const pic = last.thumb ? Object.assign(document.createElement('img'), { src: last.thumb, alt: '' }) : Object.assign(document.createElement('span'), { className: 'resume-pic' });
+  const title = document.createElement('strong');
+  title.textContent = `Continue “${last.title}”?`;
+  title.title = last.title;
+  const close = document.createElement('button');
+  close.className = 'resume-close';
+  close.textContent = '×';
+  close.title = 'Hide';
+  close.setAttribute('aria-label', 'Hide');
+  close.addEventListener('click', hideResume);
+  const when = document.createElement('span');
+  when.className = 'resume-when';
+  when.textContent = `Edited ${whenEdited(last.updatedAt)}${maps.length > 1 ? ` · ${maps.length} maps kept` : ''}`;
+  const actions = document.createElement('div');
+  actions.className = 'resume-actions';
+  const open = Object.assign(document.createElement('button'), { className: 'btn btn-go', textContent: 'Open it' });
+  open.addEventListener('click', () => openFromLibrary(last.id));
+  const all = Object.assign(document.createElement('button'), { className: 'btn', textContent: 'My maps…' });
+  all.addEventListener('click', openLibrary);
+  actions.append(open, all);
+  resumeCard.append(pic, title, close, when, actions);
+  resumeCard.hidden = false;
+  // It goes by itself; hovering or focusing it holds it.
+  const arm = () => {
+    clearTimeout(resumeTimer);
+    resumeTimer = window.setTimeout(hideResume, 12000);
+  };
+  resumeCard.addEventListener('pointerenter', () => clearTimeout(resumeTimer));
+  resumeCard.addEventListener('pointerleave', arm);
+  resumeCard.addEventListener('focusin', () => clearTimeout(resumeTimer));
+  arm();
+}
 
 // ---------- image & heightmap export ----------
 const inPngSize = $<HTMLSelectElement>('in-png-size');
@@ -652,45 +805,6 @@ $('btn-height').addEventListener('click', () =>
     toast(`16-bit heightmap saved — ${hm.width} × ${hm.height}, sea level = ${hm.seaLevel}.`, 5000);
   }),
 );
-
-// ---------- restore previous session ----------
-const restoreBanner = $('restore');
-function offerRestore(): void {
-  const info = autosave.peek();
-  if (!info) return;
-  const when = info.savedAt ? new Date(info.savedAt).toLocaleString() : 'earlier';
-  $('restore-text').textContent = `Unsaved work found from ${when}: “${info.title}”.`;
-  restoreBanner.hidden = false;
-  autosavePaused = true;
-  updateAutosaveNote();
-}
-function closeRestore(): void {
-  restoreBanner.hidden = true;
-  autosavePaused = false;
-  scheduleAutosave();
-  updateAutosaveNote();
-}
-$('btn-restore').addEventListener('click', () =>
-  busy('Restoring session…', async () => {
-    const saved = await autosave.load();
-    if (!saved) {
-      toast('The saved session could not be read.', 6000);
-      autosave.clear();
-      closeRestore();
-      return;
-    }
-    if (saved.style) adoptStyle(styleById(saved.style));
-    await renderInWorker(saved.world);
-    doc.replace(saved.world, 'Restore session', { edited: true });
-    renderer.fit();
-    closeRestore();
-    toast(`Restored “${saved.world.title}”.`);
-  }),
-);
-$('btn-discard').addEventListener('click', () => {
-  autosave.clear();
-  closeRestore();
-});
 
 // ---------- panel ----------
 const panelBtn = $('btn-panel');
@@ -740,7 +854,10 @@ window.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && (e.key === 's' || e.key === 'S')) {
     e.preventDefault();
-    busy('Saving project…', saveProject);
+    busy('Saving…', async () => {
+      await saveNow();
+      if (!autosaveError) toast(`“${doc.world.title}” is kept in My maps.`);
+    });
     return;
   }
   if (mod && (e.key === 'z' || e.key === 'Z') && !typing) {
@@ -756,6 +873,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (typing || mod) return;
   if (e.key === 'g' || e.key === 'G') $('btn-generate').click();
+  if (e.key === 'o' || e.key === 'O') openLibrary();
   if (e.key === '?') openHelp();
   if ((e.key === 'Delete' || e.key === 'Backspace') && inspector.open) {
     if (inspector.deleteSelected()) e.preventDefault();
@@ -845,15 +963,16 @@ busy('Shaping the world…', async () => {
   const t0 = performance.now();
   const world = await worldJob({ op: 'generate', params: initialParams });
   lastGenMs = performance.now() - t0;
+  world.mapId = newMapId();
   doc.reset(world);
   renderer.fit();
+  void offerResume();
   // First visit: a four-step tour (skippable; never again once finished or skipped).
   if (shouldShowGuide(store.get)) window.setTimeout(() => runGuide(guideCard, store.set), 600);
 });
 syncControls();
 renderKingdomList();
 updateStatus();
-offerRestore();
 // Web fonts change text metrics: lay out again once they're ready.
 document.fonts?.ready.then(() => {
   renderer.relayout();

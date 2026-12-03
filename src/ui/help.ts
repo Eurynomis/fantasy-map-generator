@@ -10,7 +10,8 @@ export const GENERAL_KEYS: [string, string][] = [
   ['G', 'Generate a new world'],
   ['Ctrl+Z', 'Undo'],
   ['Ctrl+Shift+Z or Ctrl+Y', 'Redo'],
-  ['Ctrl+S', 'Save the project'],
+  ['Ctrl+S', 'Keep the map in My maps now'],
+  ['O', 'My maps: open, rename, copy or delete your maps'],
   ['Delete', 'Remove the selected town, pin or area name'],
   ['Esc', 'Close a card, or go back to Select'],
   ['[ and ]', 'Smaller or bigger brush'],
@@ -20,6 +21,11 @@ export const GENERAL_KEYS: [string, string][] = [
   ['Arrow keys', 'Pan'],
   ['0', 'Fit the map to the screen'],
   ['?', 'This help'],
+];
+
+/** Short explanations of the features that are not tools (shown in the help, under the shortcuts). */
+export const HELP_TOPICS: [string, string][] = [
+  ['My maps', 'Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
 ];
 
 export function buildHelp(dialog: HTMLDialogElement, onGuide: () => void): void {
@@ -81,7 +87,18 @@ export function buildHelp(dialog: HTMLDialogElement, onGuide: () => void): void 
     dialog.close();
     onGuide();
   });
-  keyCol.append(h3, table, again);
+  const h3b = document.createElement('h3');
+  h3b.textContent = 'How things work';
+  const topics = document.createElement('dl');
+  topics.className = 'topics';
+  for (const [name, what] of HELP_TOPICS) {
+    const dt = document.createElement('dt');
+    dt.textContent = name;
+    const dd = document.createElement('dd');
+    dd.textContent = what;
+    topics.append(dt, dd);
+  }
+  keyCol.append(h3, table, h3b, topics, again);
   body.append(toolCol, keyCol);
   dialog.append(body);
 }

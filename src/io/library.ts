@@ -123,6 +123,21 @@ export class MapLibrary {
     return { world, style };
   }
 
+  /**
+   * Give a map its picture without counting as an edit: `updatedAt` stays, so
+   * the list order and "edited …" do not change. Does nothing if the map is gone.
+   */
+  async setThumb(id: string, thumb: string): Promise<boolean> {
+    const db = await this.open();
+    const tx = db.transaction(META, 'readwrite');
+    const store = tx.objectStore(META);
+    const e = (await req(store.get(id))) as MapEntry | undefined;
+    if (!e) return false;
+    store.put({ ...e, thumb });
+    await done(tx);
+    return true;
+  }
+
   async rename(id: string, title: string): Promise<void> {
     const t = title.trim().slice(0, 120);
     if (!t) return;

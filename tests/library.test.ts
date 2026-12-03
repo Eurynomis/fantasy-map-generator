@@ -86,6 +86,21 @@ describe('My maps (IndexedDB)', () => {
   });
 });
 
+describe('a picture for a map that has none', () => {
+  it('is added without changing when the map was last edited', async () => {
+    const lib = new MapLibrary(new IDBFactory());
+    await lib.save('a', world, 'vintage', null, 1000);
+    await lib.save('b', world, 'vintage', null, 2000);
+    expect((await lib.list()).map((e) => e.id)).toEqual(['b', 'a']);
+    expect(await lib.setThumb('a', 'data:image/jpeg;base64,xx')).toBe(true);
+    const a = (await lib.list()).find((e) => e.id === 'a')!;
+    expect(a.thumb).toBe('data:image/jpeg;base64,xx');
+    expect(a.updatedAt).toBe(1000);
+    expect((await lib.list()).map((e) => e.id)).toEqual(['b', 'a']);
+    expect(await lib.setThumb('gone', 'x')).toBe(false);
+  });
+});
+
 describe('switching maps forgets the history', () => {
   const edited = () => {
     const doc = new MapDoc({ ...structuredClone(world), mapId: 'old' });

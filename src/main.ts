@@ -665,6 +665,14 @@ async function openProjectFile(file: File): Promise<void> {
   busy('Opening project…', async () => openProjectText(await file.text(), file.name));
 }
 
+async function pictureOpenMap(world: World): Promise<void> {
+  const id = world.mapId;
+  if (!id || doc.world !== world || pictured.has(id)) return;
+  const thumb = renderer.thumbnail({ draw: true });
+  if (!thumb) return;
+  if (await library.setThumb(id, thumb).catch(() => false)) pictured.add(id);
+}
+
 function openFromLibrary(id: string): void {
   hideResume();
   busy('Opening map…', async () => {
@@ -674,7 +682,10 @@ function openFromLibrary(id: string): void {
       toast('That map could not be read.', 6000);
       return;
     }
+    const entry = await library.entry(id).catch(() => null);
     await showWorld(got.world, got.style, `Open ${got.world.title}`);
+    // A map moved over from the old autosave has no picture yet: take one once its first full frame is up.
+    if (entry && !entry.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
     lastAutosave = null;
     updateStatus();
   });

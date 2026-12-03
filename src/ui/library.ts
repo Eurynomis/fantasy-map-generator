@@ -1,3 +1,4 @@
+import { downloadBlob, slug } from '../io/download';
 import { whenEdited, type MapEntry, type MapLibrary } from '../io/library';
 
 export interface LibraryHost {
@@ -82,10 +83,11 @@ export class LibraryDialog {
         d.close();
         h.newWorld();
       }),
-      btn('Open file…', 'Add a project file (.json) saved from this app', () => {
+      btn('Open file…', 'Add a project file (.json) saved from this app, or a My maps backup', () => {
         d.close();
         h.openFile();
       }),
+      btn('Download all maps', 'Save every map kept here as one backup file (open it with “Open file…” to get them back)', () => void this.downloadAll()),
     );
     d.append(head, intro, bar);
     if (error) {
@@ -107,6 +109,65 @@ export class LibraryDialog {
     const cur = h.currentId();
     for (const m of maps) list.append(this.card(m, m.id === cur));
     d.append(list);
+  }
+
+  /** Every kept map in one file, each map's stored text untouched. */
+  async downloadAll(): Promise<void> {
+    try {
+      const b = await this.host.library.backup();
+      if (!b.maps.length) {
+        this.host.toast('There are no kept maps to download yet.', 4000);
+        return;
+      }
+      downloadBlob(new Blob([JSON.stringify(b)], { type: 'application/json' }), `my-maps-backup-${b.savedAt.slice(0, 10)}.json`);
+      this.host.toast(`Downloaded a backup of ${b.maps.length} map${b.maps.length === 1 ? '' : 's'}.`, 5000);
+    } catch (e) {
+      this.host.toast(`Could not make the backup: ${e instanceof Error ? e.message : 'the browser refused'}.`, 7000);
+    }
+  }
+
+  /**
+   * A map would not open: say why, and offer its stored data as a file. The map
+   * itself is left exactly as it is in this browser.
+   */
+  explainFailure(title: string, reason: string, json: string | null): void {
+    const d = this.dialog;
+    d.replaceChildren();
+    const head = document.createElement('header');
+    head.className = 'help-head';
+    const h2 = document.createElement('h2');
+    h2.textContent = 'This map could not be opened';
+    const close = document.createElement('button');
+    close.className = 'btn-icon';
+    close.textContent = '×';
+    close.setAttribute('aria-label', 'Close');
+    close.addEventListener('click', () => d.close());
+    head.append(h2, close);
+    const p = document.createElement('p');
+    p.className = 'note warn';
+    p.textContent = `“${title}” could not be read: ${reason}.`;
+    const p2 = document.createElement('p');
+    p2.className = 'field-help';
+    p2.textContent = 'Nothing was changed or deleted: the map is still stored in this browser. Download its raw data so a copy exists, then send it for repair.';
+    const row = document.createElement('div');
+    row.className = 'btn-row library-bar';
+    const raw = document.createElement('button');
+    raw.className = 'btn btn-go';
+    raw.textContent = 'Download raw data';
+    raw.disabled = json === null;
+    raw.title = json === null ? 'There is no stored data for this map' : 'Save the stored data of this map as a file';
+    raw.addEventListener('click', () => downloadBlob(new Blob([json ?? ''], { type: 'application/json' }), `${slug(title)}.raw.fmg.json`));
+    const all = document.createElement('button');
+    all.className = 'btn';
+    all.textContent = 'Download all maps';
+    all.addEventListener('click', () => void this.downloadAll());
+    const back = document.createElement('button');
+    back.className = 'btn';
+    back.textContent = 'Back to My maps';
+    back.addEventListener('click', () => void this.open());
+    row.append(raw, all, back);
+    d.append(head, p, p2, row);
+    if (!d.open) d.showModal();
   }
 
   private card(m: MapEntry, current: boolean): HTMLElement {

@@ -25,7 +25,7 @@ import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/rend
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
-import { MapLibrary, newMapId, whenEdited } from './io/library';
+import { BACKUP_FORMAT, isBackup, MapLibrary, newMapId, whenEdited } from './io/library';
 import { PlaceSearch } from './ui/search';
 import { bestOrientation, buildPdf, printLayout, type Orientation, type Paper, type PrintLayout } from './io/pdf';
 import { LibraryDialog } from './ui/library';
@@ -663,19 +663,32 @@ async function downloadProject(): Promise<void> {
 }
 
 /** Show a world that came from My maps or a file (it is its own map, with its own id). */
-async function showWorld(world: World, style: string | undefined, _label: string): Promise<void> {
+async function showWorld(world: World, style: string | undefined, _label: string, edited = false): Promise<void> {
   inspector.close();
   if (style) adoptStyle(styleById(style));
   await renderInWorker(world);
-  doc.reset(world);
+  doc.reset(world, { edited });
   renderer.fit();
 }
 
 async function openProjectText(text: string, label: string): Promise<void> {
   try {
+    if (text.includes(BACKUP_FORMAT)) {
+      let parsed: unknown = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        /* a project that merely mentions it: fall through */
+      }
+      if (isBackup(parsed)) {
+        const n = await library.restore(parsed);
+        toast(`Added ${n} map${n === 1 ? '' : 's'} from the backup to My maps. Open My maps to see them.`, 6000);
+        return;
+      }
+    }
     const { world, style } = await parseProject(text);
     world.mapId = newMapId();
-    await showWorld(world, style, `Open ${label}`);
+    await showWorld(world, style, `Open ${label}`, true);
     // An opened file goes into My maps straight away.
     await saveNow();
     toast(`Opened “${world.title}” — it is now in My maps too.`, 4500);
@@ -708,9 +721,10 @@ function openFromLibrary(id: string): void {
   hideResume();
   busy('Opening map…', async () => {
     if (pendingSave) await saveNow();
-    const got = await library.load(id).catch(() => null);
-    if (!got) {
-      toast('That map could not be read.', 6000);
+    const got = await library.tryLoad(id);
+    if (!got.ok) {
+      const entry = await library.entry(id).catch(() => null);
+      libraryDialog.explainFailure(entry?.title ?? 'This map', got.reason, got.json);
       return;
     }
     const entry = await library.entry(id).catch(() => null);

@@ -26,6 +26,22 @@ export interface MapEntry {
   edited?: boolean;
 }
 
+export const BACKUP_FORMAT = 'fantasy-map-generator/my-maps-backup';
+
+export interface MapsBackup {
+  format: typeof BACKUP_FORMAT;
+  savedAt: string;
+  maps: { entry: MapEntry; json: string | null }[];
+}
+
+export function isBackup(b: unknown): b is MapsBackup {
+  return !!b && typeof b === 'object' && (b as MapsBackup).format === BACKUP_FORMAT && Array.isArray((b as MapsBackup).maps);
+}
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 const DB_NAME = 'fmg-library';
 const DB_VERSION = 1;
 const META = 'meta';
@@ -34,6 +50,17 @@ const DATA = 'data';
 export function newMapId(): string {
   const r = Math.random().toString(36).slice(2, 8);
   return `m-${Date.now().toString(36)}-${r}`;
+}
+
+/**
+ * `edited` only ever goes from false to true. A kept map that is already
+ * edited, or was kept before the flag existed (so may hold work), is never
+ * written back as "untouched": that would make a seed link open it instead of
+ * generating a new map.
+ */
+export function editedFlag(old: Pick<MapEntry, 'edited'> | null, next: boolean | undefined): { edited?: boolean } {
+  if (old && old.edited !== false) return { edited: true };
+  return next === undefined ? {} : { edited: next };
 }
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -111,7 +138,7 @@ export class MapLibrary {
       thumb: thumb === undefined ? (old?.thumb ?? null) : thumb,
       ...(info.style ? { style: info.style } : {}),
       ...(info.key ? { key: info.key } : {}),
-      ...(info.edited !== undefined ? { edited: info.edited } : {}),
+      ...editedFlag(old, info.edited),
     };
     const tx = db.transaction([META, DATA], 'readwrite');
     tx.objectStore(META).put(entry);
@@ -127,12 +154,53 @@ export class MapLibrary {
 
   /** The map's world (with its id set), or null if it is gone or unreadable. */
   async load(id: string): Promise<{ world: World; style?: string } | null> {
+    const r = await this.tryLoad(id);
+    return r.ok ? { world: r.world, style: r.style } : null;
+  }
+
+  /** Like `load`, but says why a map could not be opened, and hands back its stored text so it can be saved. Reads only. */
+  async tryLoad(id: string): Promise<{ ok: true; world: World; style?: string } | { ok: false; reason: string; json: string | null }> {
+    let json: string | null = null;
+    try {
+      json = await this.rawJson(id);
+    } catch (e) {
+      return { ok: false, reason: `the browser could not read it from storage (${errText(e)})`, json: null };
+    }
+    if (json === null) return { ok: false, reason: 'its data is missing from this browser’s storage (only the list entry is left)', json: null };
+    try {
+      const { world, style } = await parseProject(json);
+      world.mapId = id;
+      return { ok: true, world, style };
+    } catch (e) {
+      return { ok: false, reason: errText(e), json };
+    }
+  }
+
+  /** The stored project text exactly as kept, or null if there is none. */
+  async rawJson(id: string): Promise<string | null> {
     const db = await this.open();
-    const row = (await req(db.transaction(DATA).objectStore(DATA).get(id))) as { json: string } | undefined;
-    if (!row) return null;
-    const { world, style } = await parseProject(row.json);
-    world.mapId = id;
-    return { world, style };
+    const row = (await req(db.transaction(DATA).objectStore(DATA).get(id))) as { json?: unknown } | undefined;
+    return row && typeof row.json === 'string' ? row.json : null;
+  }
+
+  /** Every kept map as one backup file: the stored text of each, untouched, so even maps this version cannot open are saved. */
+  async backup(now = Date.now()): Promise<MapsBackup> {
+    const maps: MapsBackup['maps'] = [];
+    for (const entry of await this.list()) maps.push({ entry, json: await this.rawJson(entry.id) });
+    return { format: BACKUP_FORMAT, savedAt: new Date(now).toISOString(), maps };
+  }
+
+  /** Put the maps of a backup file back as new maps (existing ones are never overwritten). Returns how many were added. */
+  async restore(b: unknown, now = Date.now()): Promise<number> {
+    if (!isBackup(b)) throw new Error('This is not a My maps backup file.');
+    let n = 0;
+    for (const m of b.maps) {
+      if (typeof m.json !== 'string' || !m.entry) continue;
+      const e = m.entry;
+      await this.put(newMapId(), m.json, { title: String(e.title ?? 'Restored map').slice(0, 120), size: String(e.size ?? '?'), seed: String(e.seed ?? ''), style: e.style, key: e.key, edited: e.edited === false ? true : e.edited }, e.thumb ?? null, now + n);
+      n++;
+    }
+    return n;
   }
 
   /**

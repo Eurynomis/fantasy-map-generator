@@ -156,3 +156,121 @@ describe('one kept copy per seed link', () => {
     expect(await lib.findPristine(key)).toBeNull();
   });
 });
+
+describe('maps kept by every earlier version still open', () => {
+  const info = { title: 'Old', size: '96 × 64', seed: 'ember-vale-5894' };
+
+  it('opens an entry kept before `key` and `edited` existed, and one with them', async () => {
+    const lib = fresh();
+    const json = JSON.stringify(await serializeProject({ ...world, title: 'Kept long ago' }, 'vintage'));
+    const a = newMapId();
+    await lib.put(a, json, info); // as versions before the identity flag wrote it
+    expect((await lib.entry(a))?.edited).toBeUndefined();
+    expect((await lib.load(a))?.world.title).toBe('Kept long ago');
+    const b = newMapId();
+    await lib.save(b, world, 'vivid', null, 1000, false); // as the current version writes it
+    expect((await lib.tryLoad(b)).ok).toBe(true);
+    expect((await lib.entry(b))?.edited).toBe(false);
+  });
+
+  it('opens the single localStorage autosave of the oldest versions', async () => {
+    const lib = fresh();
+    const raw = JSON.stringify({ ...(await serializeProject(world, 'vintage')), title: 'Old autosave' });
+    const store = { getItem: () => raw, removeItem: () => undefined };
+    const e = await lib.adoptLegacyAutosave(store);
+    expect(e?.title).toBe('Old autosave');
+    expect((await lib.tryLoad(e!.id)).ok).toBe(true);
+  });
+
+  it('opens a project file written without the optional parts (no notes, names, arms, lakeSeeds)', async () => {
+    const lib = fresh();
+    const file = (await serializeProject(world, 'vintage')) as unknown as Record<string, unknown>;
+    for (const k of ['notes', 'featureNames', 'lakeSeeds', 'style']) delete file[k];
+    for (const k of file.kingdoms as Record<string, unknown>[]) for (const f of ['arms', 'government', 'notes', 'customNames', 'nameMode']) delete k[f];
+    for (const s of file.settlements as Record<string, unknown>[]) for (const f of ['role', 'notes']) delete s[f];
+    const id = newMapId();
+    await lib.put(id, JSON.stringify(file), info);
+    expect((await lib.tryLoad(id)).ok).toBe(true);
+  });
+});
+
+describe('a kept map never goes back to "untouched"', () => {
+  it('saving an edited map, or one kept before the flag, as unedited keeps it edited', async () => {
+    const lib = fresh();
+    const key = (await import('../src/ui/url')).writeHash(world.params, '');
+    const a = newMapId();
+    const old = newMapId();
+    await lib.save(a, world, 'vintage', null, 1000, true);
+    await lib.save(a, world, 'vintage', undefined, 2000, false); // e.g. "Save now" right after opening it
+    expect((await lib.entry(a))?.edited).toBe(true);
+    await lib.put(old, JSON.stringify(await serializeProject(world)), { title: 'Old', size: '96 × 64', seed: world.params.seed });
+    await lib.save(old, world, 'vintage', undefined, 3000, false);
+    expect((await lib.entry(old))?.edited).toBe(true);
+    expect(await lib.findPristine(key)).toBeNull();
+    // A map that really is untouched can still be saved as such, and becomes edited once.
+    const fresh1 = newMapId();
+    await lib.save(fresh1, world, 'vintage', null, 4000, false);
+    expect((await lib.findPristine(key))?.id).toBe(fresh1);
+    await lib.save(fresh1, world, 'vintage', undefined, 5000, true);
+    expect(await lib.findPristine(key)).toBeNull();
+  });
+});
+
+describe('a map that cannot be opened is explained and never touched', () => {
+  const raw = (lib: MapLibrary, id: string) => lib.rawJson(id);
+
+  it('says why: damaged data, a newer file version, missing data', async () => {
+    const lib = fresh();
+    const good = JSON.parse(JSON.stringify(await serializeProject(world, 'vintage'))) as Record<string, unknown>;
+    const damaged = newMapId();
+    await lib.put(damaged, JSON.stringify({ ...good, heights: 'not-base64!' }), { title: 'Damaged', size: '96 × 64', seed: 's' });
+    const r1 = await lib.tryLoad(damaged);
+    expect(r1.ok).toBe(false);
+    if (!r1.ok) {
+      expect(r1.reason).toMatch(/heights/i);
+      expect(r1.json).toContain('not-base64!');
+    }
+    const newer = newMapId();
+    await lib.put(newer, JSON.stringify({ ...good, version: 99 }), { title: 'Newer', size: '96 × 64', seed: 's' });
+    const r2 = await lib.tryLoad(newer);
+    expect(!r2.ok && r2.reason).toMatch(/newer version/);
+    const gone = newMapId();
+    await lib.put(gone, '{}', { title: 'Gone', size: '96 × 64', seed: 's' });
+    await lib.remove(gone); // data row gone
+    const r3 = await lib.tryLoad(gone);
+    expect(!r3.ok && r3.json).toBeNull();
+  });
+
+  it('leaves the stored text exactly as it was after a failed open', async () => {
+    const lib = fresh();
+    const id = newMapId();
+    const text = '{"format":"nope"}';
+    await lib.put(id, text, { title: 'Odd', size: '?', seed: 's' });
+    await lib.tryLoad(id);
+    expect(await raw(lib, id)).toBe(text);
+    expect((await lib.list()).map((m) => m.id)).toEqual([id]);
+  });
+});
+
+describe('Download all maps / restore', () => {
+  it('backs up every map, unreadable ones included, and restores them as new maps without overwriting', async () => {
+    const lib = fresh();
+    const a = newMapId();
+    const bad = newMapId();
+    await lib.save(a, { ...world, title: 'Good one' }, 'vintage', 'data:x', 1000, false);
+    await lib.put(bad, '{"format":"broken"}', { title: 'Broken one', size: '?', seed: 's' }, null, 2000);
+    const backup = JSON.parse(JSON.stringify(await lib.backup())); // as it would travel in a file
+    expect(backup.maps.map((m: { entry: { title: string } }) => m.entry.title).sort()).toEqual(['Broken one', 'Good one']);
+    const target = fresh();
+    await target.save('existing', world, 'vintage', null, 500, true);
+    expect(await target.restore(backup)).toBe(2);
+    const titles = (await target.list()).map((m) => m.title).sort();
+    expect(titles).toEqual(['Broken one', 'Good one', world.title].sort());
+    const restored = (await target.list()).find((m) => m.title === 'Good one')!;
+    expect(restored.id).not.toBe(a);
+    expect(restored.edited).toBe(true); // a restored map is never taken for a fresh seed map
+    expect((await target.load(restored.id))?.world.title).toBe('Good one');
+    expect(await target.rawJson((await target.list()).find((m) => m.title === 'Broken one')!.id)).toBe('{"format":"broken"}');
+    await expect(target.restore({ format: 'other' })).rejects.toThrow(/backup/);
+  });
+});

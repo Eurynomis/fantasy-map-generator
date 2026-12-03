@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { addPin, addText, deletePin, emptyNotes, findPin, gridSegments, notesOf, pathKm, travelTime, TRAVEL } from '../src/gen/notes';
+import { curveLength, reshapeText, textGrips, addPin, addText, deletePin, emptyNotes, findPin, gridSegments, notesOf, pathKm, travelTime, TRAVEL } from '../src/gen/notes';
 import { DEFAULT_PARAMS, KM_PER_CELL } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
@@ -211,5 +211,42 @@ describe('pins on the map', () => {
     expect(placed[0].boxes.length).toBe(2);
     const label = placed[0].boxes[1];
     expect(label.x0 < right.x1 && label.x1 > right.x0 && label.y0 < right.y1 && label.y1 > right.y0).toBe(false);
+  });
+});
+
+describe('reshaping area names', () => {
+  const line = (): [number, number][] => Array.from({ length: 31 }, (_, i) => [10 + i * 2, 40] as [number, number]);
+  it('gives evenly spaced grips with both ends', () => {
+    const g = textGrips(line());
+    expect(g.length).toBeGreaterThanOrEqual(3);
+    expect(g[0]).toEqual([10, 40]);
+    expect(g[g.length - 1][0]).toBeCloseTo(70, 5);
+  });
+  it('moves the dragged grip, keeps the far end and the far points, and stays in the map', () => {
+    const pts = line();
+    const n = textGrips(pts).length;
+    const out = reshapeText(pts, 1, [24, 60], 100, 100);
+    expect(out).toHaveLength(pts.length);
+    expect(out[0]).toEqual(pts[0]);
+    expect(out[out.length - 1]).toEqual(pts[pts.length - 1]);
+    const nearest = out.reduce((b, p) => (Math.hypot(p[0] - 24, p[1] - 60) < Math.hypot(b[0] - 24, b[1] - 60) ? p : b));
+    expect(Math.hypot(nearest[0] - 24, nearest[1] - 60)).toBeLessThan(2.5);
+    // Points beyond the neighbouring grips are untouched.
+    const reach = (curveLength(pts) / (n - 1)) * 1.01;
+    pts.forEach((p, i) => {
+      if (Math.abs(i * 2 - (curveLength(pts) * 1) / (n - 1)) > reach) expect(out[i]).toEqual(p);
+    });
+    expect(reshapeText(pts, n - 1, [999, -50], 100, 100)[pts.length - 1]).toEqual([99, 0]);
+  });
+  it('is deterministic and computed from the original curve', () => {
+    const pts = line();
+    expect(reshapeText(pts, 1, [30, 55], 100, 100)).toEqual(reshapeText(pts, 1, [30, 55], 100, 100));
+  });
+  it('gives a curve the project file accepts', async () => {
+    const w = generateWorld(params);
+    const t = addText(notesOf(w), line())!;
+    t.pts = reshapeText(t.pts, 2, [40, 70], w.params.width, w.params.height);
+    const back = (await parseProject(JSON.stringify(await serializeProject(w)))).world;
+    expect(back.notes?.texts[0].pts).toEqual(t.pts);
   });
 });

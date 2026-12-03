@@ -31,6 +31,7 @@ export const HELP_TOPICS: [string, string][] = [
   ['Names and languages', 'In a realm’s card, open Names: pick the language its new places are named in, or paste your own list of names. Use the list in order, or as a model for new names that sound like it. “Rename its places” renames every town, village and fort of the realm at once (one undo step). The dice beside any name suggests one in the realm’s language.'],
   ['Printing', 'Save and export → Print (PDF): choose A4, A3 or A2, landscape or portrait, and a white margin. The map is drawn again at 300 dpi to fill the sheet and saved as a one-page PDF. Print it at 100% (“actual size”), not “fit to page”.'],
   ['Tools on a phone', 'On a small screen the tool bar shows Select, Find and one chip per group of tools. Tap a group to open a tray of its tools with their names, tap a tool to use it; the group stays lit while one of its tools is active.'],
+  ['Reshaping an area name', 'Click an area name (Select tool) and round dots appear along its curve. Drag a dot to bend the name there; the rest of the curve stays as you drew it. One drag is one undo step.'],
   ['My maps', 'Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
 ];
 

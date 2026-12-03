@@ -545,7 +545,7 @@ export class Inspector {
     lab.title = 'How tall the letters are, in map cells: they grow and shrink with the map';
     size.append(lab, input);
     el.append(size);
-    el.append(meta('To bend it differently, delete it and drag a new curve with the Area name tool (T).'));
+    el.append(meta('Drag the round dots along its curve to bend it.'));
     const actions = document.createElement('div');
     actions.className = 'actions';
     actions.append(button('Delete', () => (this.editNotes('Delete area name', (n) => deleteText(n, id)), this.close()), true));

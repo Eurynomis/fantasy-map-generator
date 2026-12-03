@@ -73,7 +73,7 @@ less-used settings under *More options*.
 | Paint biome | <kbd>B</kbd> | Paint forest, desert, tundra, … over the climate's choice; ⌫ swatch restores the natural biome. Like every terrain edit, the painted map is re-derived in the worker when you let go (trees appear, realm borders follow the new forest) |
 | Add settlement | <kbd>C</kbd> | Click on land to add a town, village or fort, named in the local culture (the inspector can turn any settlement into a fort and back) |
 | Pin | <kbd>P</kbd> | Pick a kind (ruins, cave, tower, battlefield, temple) and click the map. Click a pin to name it, change its kind or write a note; drag it (also with Select) to move it; <kbd>Delete</kbd> removes the selected pin |
-| Area name | <kbd>T</kbd> | Drag a curve along an area (a plain, a march, a sea route) and type its name: spaced capitals follow your curve and grow with the map. Click it (Select) to rename, resize or delete it |
+| Area name | <kbd>T</kbd> | Drag a curve along an area (a plain, a march, a sea route) and type its name: spaced capitals follow your curve and grow with the map. Click it (Select) to rename, resize or delete it, and drag the round dots that appear along its curve to bend it (one undo step per drag; works by touch too) |
 | Ruler | <kbd>U</kbd> | Click the points of a route; double-click or <kbd>Enter</kbd> finishes, <kbd>Esc</kbd> clears. Shows the length in km and the travel time on foot (30 km a day), on horse (60) and by ship (150), counting 10 hours of travel a day. Not saved |
 
 The inspector that opens on click lets you:

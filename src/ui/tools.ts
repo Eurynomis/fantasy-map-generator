@@ -9,7 +9,7 @@ import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
-import { addPin, addText, findPin, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
+import { addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
 export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city' | 'pin' | 'text' | 'measure';
 
@@ -74,7 +74,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'biome', key: 'B', group: 'climate', name: 'Paint biome', desc: 'Paint forest, desert, tundra and more over what the climate chose', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
   { id: 'city', key: 'C', group: 'realms', name: 'Add settlement', desc: 'Click on land to found a town or village, or build a fort', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
   { id: 'pin', key: 'P', group: 'notes', name: 'Pin', desc: 'Mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
-  { id: 'text', key: 'T', group: 'notes', name: 'Area name', desc: 'Drag a curve along a plain, a march or a sea route, then name it', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
+  { id: 'text', key: 'T', group: 'notes', name: 'Area name', desc: 'Drag a curve along a plain or a sea route, then name it. Drag its dots later to reshape it', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
   { id: 'measure', key: 'U', group: 'notes', name: 'Ruler', desc: 'Click the points of a route to see its length and travel time', icon: svg('<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>') },
 ];
 
@@ -116,6 +116,8 @@ export class Tools {
   measurePts: [number, number][] = [];
   private measureDone = false;
   /** A pin being dragged (select or pin tool). */
+  /** Dragging a grip of the selected area name: its curve as it was, and which grip. */
+  private gripDrag: { id: number; grip: number; orig: [number, number][]; moved: boolean; sx: number; sy: number } | null = null;
   private pinDrag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private spaceDown = false;
   private mouse: { x: number; y: number } | null = null;
@@ -593,6 +595,15 @@ export class Tools {
       return true;
     }
     const { doc } = this.host;
+    if (this.tool === 'select' || this.tool === 'text') {
+      const p = this.local(e);
+      const hit = this.hitGrip(p.x, p.y, e.pointerType === 'touch');
+      if (hit) {
+        const t = findText(doc.world.notes, hit.id)!;
+        this.gripDrag = { id: hit.id, grip: hit.grip, orig: t.pts.map(([x, y]) => [x, y]), moved: false, sx: p.x, sy: p.y };
+        return true;
+      }
+    }
     if (this.tool === 'select' || this.tool === 'pin') {
       const p = this.local(e);
       const pin = this.hitNote(p.x, p.y, 'pin');
@@ -652,6 +663,22 @@ export class Tools {
   }
 
   private move(wx: number, wy: number): void {
+    if (this.gripDrag) {
+      const r = this.host.renderer;
+      const { x, y, zoom } = r.camera;
+      const d = this.gripDrag;
+      if (!d.moved && Math.hypot(wx * zoom + x - d.sx, wy * zoom + y - d.sy) < 4) return;
+      const w = this.host.doc.world;
+      const t = findText(w.notes, d.id);
+      if (!t) return;
+      if (!d.moved) {
+        this.host.doc.begin();
+        d.moved = true;
+      }
+      t.pts = reshapeText(d.orig, d.grip, [wx, wy], w.params.width, w.params.height);
+      r.requestDraw();
+      return;
+    }
     if (this.pinDrag) {
       const r = this.host.renderer;
       const { x, y, zoom } = r.camera;
@@ -704,6 +731,16 @@ export class Tools {
     const at = e ? this.local(e) : this.mouse;
     if (this.sampled) {
       this.sampled = false;
+      return;
+    }
+    if (this.gripDrag) {
+      const d = this.gripDrag;
+      this.gripDrag = null;
+      if (d.moved) {
+        if (cancelled) doc.cancel();
+        else doc.commit('Reshape area name', { kind: 'meta' });
+        renderer.requestDraw();
+      }
       return;
     }
     if (this.pinDrag) {
@@ -873,6 +910,27 @@ export class Tools {
       }
     }
     this.host.closeInspector();
+  }
+
+  /** The grip of the selected area name under a screen point (CSS px), if any. */
+  hitGrip(sx: number, sy: number, touch = false): { id: number; grip: number } | null {
+    const r = this.host.renderer;
+    const hl = r.highlightNote;
+    if (hl?.kind !== 'text') return null;
+    const t = findText(this.host.doc.world.notes, hl.id);
+    if (!t) return null;
+    const { x, y, zoom } = r.camera;
+    const reach = touch ? 22 : 11;
+    let best: { id: number; grip: number } | null = null;
+    let bestD = reach;
+    textGrips(t.pts).forEach(([gx, gy], i) => {
+      const d = Math.hypot(gx * zoom + x - sx, gy * zoom + y - sy);
+      if (d <= bestD) {
+        bestD = d;
+        best = { id: t.id, grip: i };
+      }
+    });
+    return best;
   }
 
   /** Pin or area name under a screen point (CSS px), or -1. */
@@ -1087,6 +1145,24 @@ export class Tools {
         ctx.setLineDash([]);
       }
       ctx.restore();
+    }
+    const hl = r.highlightNote;
+    if (hl?.kind === 'text' && (this.tool === 'select' || this.tool === 'text')) {
+      const t = findText(this.host.doc.world.notes, hl.id);
+      if (t) {
+        // Round grips along the curve: drag one to bend the name.
+        ctx.save();
+        for (const [gx, gy] of textGrips(t.pts)) {
+          ctx.beginPath();
+          ctx.arc(gx * zoom + x, gy * zoom + y, 6, 0, Math.PI * 2);
+          ctx.fillStyle = '#fff2cc';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(60, 40, 20, 0.9)';
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
     if (this.stroke.length > 1) {
       ctx.save();

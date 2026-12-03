@@ -96,6 +96,64 @@ export function addText(notes: Notes, pts: [number, number][], text = 'Region na
   return t;
 }
 
+/** Cumulative arc length at each point of a curve. */
+function arcLengths(pts: [number, number][]): number[] {
+  const out = [0];
+  for (let i = 1; i < pts.length; i++) out.push(out[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return out;
+}
+
+/** How many grips a curve of this length gets: one every ~12 cells, 3 to 8, both ends included. */
+export function gripCount(pts: [number, number][]): number {
+  return Math.max(3, Math.min(8, Math.round(curveLength(pts) / 12) + 1));
+}
+
+/** Where on the curve a point at arc length `s` lies. */
+function pointAt(pts: [number, number][], cum: number[], s: number): [number, number] {
+  const L = cum[cum.length - 1];
+  const t = Math.max(0, Math.min(L, s));
+  let i = 1;
+  while (i < pts.length - 1 && cum[i] < t) i++;
+  const seg = cum[i] - cum[i - 1] || 1;
+  const k = (t - cum[i - 1]) / seg;
+  return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k];
+}
+
+/** Grips to drag when reshaping an area name: evenly spaced along the curve, both ends included. */
+export function textGrips(pts: [number, number][]): [number, number][] {
+  const n = gripCount(pts);
+  const cum = arcLengths(pts);
+  const L = cum[cum.length - 1];
+  return Array.from({ length: n }, (_, i) => pointAt(pts, cum, (L * i) / (n - 1)));
+}
+
+/**
+ * The curve after dragging grip `grip` (of `textGrips(pts)`) to `to`. Points near the grip follow it,
+ * fading out smoothly towards the neighbouring grips, so the rest of the curve (and the user's own
+ * wiggles) stay as drawn and the far end stays put. Always computed from the curve as it was when the
+ * drag began, so a long drag does not drift. The result is kept inside the map.
+ */
+export function reshapeText(pts: [number, number][], grip: number, to: [number, number], W: number, H: number): [number, number][] {
+  const n = gripCount(pts);
+  const cum = arcLengths(pts);
+  const L = cum[cum.length - 1];
+  const g = Math.max(0, Math.min(n - 1, grip));
+  const at = (L * g) / (n - 1);
+  const reach = L / (n - 1);
+  const from = pointAt(pts, cum, at);
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const moved = pts.map(([x, y], i) => {
+    const d = Math.abs(cum[i] - at) / reach;
+    // Ends only move when they are the grip itself; smoothstep falloff to the next grips.
+    const w = d >= 1 ? 0 : 1 - d * d * (3 - 2 * d);
+    return [x + dx * w, y + dy * w] as [number, number];
+  });
+  const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi - 1, Math.round(v * 10) / 10));
+  const out = moved.map(([x, y]) => [clamp(x, W), clamp(y, H)] as [number, number]);
+  return out;
+}
+
 export function findText(notes: Notes | undefined, id: number): AreaText | undefined {
   return notes?.texts.find((t) => t.id === id);
 }

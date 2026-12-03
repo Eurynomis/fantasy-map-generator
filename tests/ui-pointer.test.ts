@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
+import { addText, findText, notesOf, textGrips } from '../src/gen/notes';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { attachCamera } from '../src/ui/camera';
@@ -142,5 +143,47 @@ describe('level tool', () => {
     fire('pointermove', 340, 320);
     fire('pointerup', 340, 320);
     expect(renderer.camera.x).toBe(40);
+  });
+});
+
+describe('reshaping an area name', () => {
+  const curve = (): [number, number][] => Array.from({ length: 21 }, (_, i) => [20 + i * 2, 30] as [number, number]);
+
+  it('drags a grip in one undo step that restores the curve exactly', () => {
+    const { doc, renderer, tools, fire } = setup();
+    doc.begin();
+    const t = addText(notesOf(doc.world), curve())!;
+    doc.commit('Add area name', { kind: 'meta' });
+    const before = t.pts.map(([x, y]) => [x, y]);
+    const steps = doc.undoLabel;
+    renderer.highlightNote = { kind: 'text', id: t.id };
+    tools.setTool('select');
+    // The middle grip sits at the curve's centre: (40, 30) cells = (160, 120) px.
+    const mid = textGrips(t.pts)[Math.floor(textGrips(t.pts).length / 2)];
+    const [sx, sy] = [mid[0] * 4, mid[1] * 4];
+    fire('pointerdown', sx, sy);
+    for (let i = 1; i <= 6; i++) fire('pointermove', sx, sy + i * 10);
+    fire('pointerup', sx, sy + 60);
+    const bent = findText(doc.world.notes, t.id)!.pts;
+    expect(Math.max(...bent.map((p) => p[1]))).toBeGreaterThan(40);
+    expect(bent[0]).toEqual(before[0]);
+    expect(bent[bent.length - 1]).toEqual(before[before.length - 1]);
+    expect(doc.undoLabel).toBe('Reshape area name');
+    doc.undo();
+    expect(findText(doc.world.notes, t.id)!.pts).toEqual(before);
+    expect(doc.undoLabel).toBe(steps);
+  });
+
+  it('does nothing to the curve (and adds no undo step) on a plain click on a grip', () => {
+    const { doc, renderer, tools, fire } = setup();
+    doc.begin();
+    const t = addText(notesOf(doc.world), curve())!;
+    doc.commit('Add area name', { kind: 'meta' });
+    renderer.highlightNote = { kind: 'text', id: t.id };
+    tools.setTool('select');
+    const g = textGrips(t.pts)[1];
+    fire('pointerdown', g[0] * 4, g[1] * 4);
+    fire('pointerup', g[0] * 4, g[1] * 4);
+    expect(doc.undoLabel).toBe('Add area name');
   });
 });

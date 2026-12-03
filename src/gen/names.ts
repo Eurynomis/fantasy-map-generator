@@ -183,6 +183,144 @@ export class NameBook {
   reserve(name: string): void {
     this.used.add(name);
   }
+
+  has(name: string): boolean {
+    return this.used.has(name);
+  }
+
+  /**
+   * A name from a user's own list: in 'list' mode the first one not used on
+   * the map yet (then, when all are taken, new ones that sound like them); in
+   * 'similar' mode always a new name made from the list's sounds.
+   */
+  custom(names: readonly string[], mode: NameMode = 'list'): string | null {
+    const list = names.map((n) => n.trim()).filter(Boolean);
+    if (!list.length) return null;
+    if (mode === 'list') {
+      const free = list.find((n) => !this.used.has(n));
+      if (free) {
+        this.used.add(free);
+        return free;
+      }
+    }
+    const model = nameModel(list);
+    for (let i = 0; i < 60; i++) {
+      const n = model.make(this.rng);
+      if (!n || this.used.has(n)) continue;
+      this.used.add(n);
+      return n;
+    }
+    // A very short list can run out of new combinations: number the old ones.
+    const base = this.rng.pick(list);
+    let k = 2;
+    while (this.used.has(`${base} ${roman(k)}`)) k++;
+    const n = `${base} ${roman(k)}`;
+    this.used.add(n);
+    return n;
+  }
+}
+
+export type NameMode = 'list' | 'similar';
+
+/** A pasted list of names: one per line, or separated by commas or semicolons. Duplicates dropped. */
+export function parseNameList(text: string, max = 1000): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of text.split(/[\n\r,;]+/)) {
+    const n = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!n || seen.has(n.toLowerCase())) continue;
+    seen.add(n.toLowerCase());
+    out.push(n);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * Names that sound like a list: a letter-by-letter Markov chain trained on the
+ * list (the next letter is drawn from those that follow the last three, or two,
+ * or one, in the samples). Copies of a sample are rejected, so every name is
+ * new but uses the list's letter clusters, beginnings and endings.
+ */
+export class NameModel {
+  private next = new Map<string, string[]>();
+  private starts: string[] = [];
+  /** First three letters of each sample: a cluster the list itself opens with is fine. */
+  private openings = new Set<string>();
+  private samples: Set<string>;
+  private minLen: number;
+  private maxLen: number;
+
+  constructor(names: readonly string[]) {
+    // Each word on its own: "Kingdom of X" teaches nothing about how X sounds.
+    const words = names.flatMap((n) => n.split(/\s+/)).filter((w) => w.length >= 2 && !/^(of|the|and|de|la|le|von|van)$/i.test(w));
+    const lower = words.map((w) => w.toLowerCase());
+    this.samples = new Set(lower);
+    const lens = lower.map((w) => w.length).sort((a, b) => a - b);
+    this.minLen = Math.max(3, lens[Math.floor(lens.length * 0.1)] ?? 3);
+    this.maxLen = Math.min(14, Math.max(this.minLen + 2, lens[Math.floor(lens.length * 0.9)] ?? 10));
+    for (const w of lower) {
+      this.starts.push(w.slice(0, 2));
+      this.openings.add(w.slice(0, 3));
+      const t = `^^^${w}$`;
+      for (let i = 3; i < t.length; i++) {
+        for (let k = 1; k <= 3; k++) {
+          const ctx = t.slice(i - k, i);
+          let arr = this.next.get(ctx);
+          if (!arr) this.next.set(ctx, (arr = []));
+          arr.push(t[i]);
+        }
+      }
+    }
+  }
+
+  make(rng: Rng): string | null {
+    if (!this.starts.length) return null;
+    for (let tries = 0; tries < 30; tries++) {
+      let w = rng.pick(this.starts);
+      let ok = false;
+      while (w.length <= this.maxLen) {
+        const t = `^^^${w}`;
+        // Mostly the longest context seen; sometimes a shorter one, so the chain can leave a sample's path.
+        const order = rng.chance(0.7) ? 3 : rng.chance(0.7) ? 2 : 1;
+        let opts: string[] | undefined;
+        for (let k = order; k >= 1 && !opts; k--) opts = this.next.get(t.slice(-k));
+        if (!opts) break;
+        const ch = rng.pick(opts);
+        if (ch === '$') {
+          ok = w.length >= this.minLen;
+          if (!ok && opts.every((c) => c === '$')) break;
+          if (ok) break;
+          continue;
+        }
+        w += ch;
+      }
+      if (!ok || this.samples.has(w)) continue;
+      // No runs of four consonants or three of one letter.
+      if (/[^aeiouy'\- ]{4,}|(.)\1\1/.test(w)) continue;
+      // Nor three consonant sounds before the first vowel ("Brnoth"); "th", "ll", "gw"… count as one.
+      if (/^[^aeiouy]{3,}/.test(w.replace(/th|sh|ch|kh|ph|ll|rh|gw|dd|ff/g, 'T')) && !this.openings.has(w.slice(0, 3))) continue;
+      return w
+        .split(/([\s'-])/)
+        .map((p) => capitalize(p))
+        .join('');
+    }
+    return null;
+  }
+}
+
+const models = new Map<string, NameModel>();
+
+/** The (cached) model of a list. */
+export function nameModel(list: readonly string[]): NameModel {
+  const key = list.join('\n');
+  let m = models.get(key);
+  if (!m) {
+    m = new NameModel(list);
+    models.set(key, m);
+    if (models.size > 32) models.delete(models.keys().next().value!);
+  }
+  return m;
 }
 
 function roman(n: number): string {

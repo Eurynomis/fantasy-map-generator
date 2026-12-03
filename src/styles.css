@@ -1112,6 +1112,24 @@ input[type='checkbox'] {
   margin-bottom: 6px;
 }
 
+.inspector .names-editor {
+  margin: 0 0 9px;
+}
+
+.inspector .name-list {
+  min-height: 72px;
+}
+
+.inspector .name-preview-row {
+  align-items: flex-start;
+}
+
+.inspector .name-preview {
+  flex: 1;
+  margin: 2px 0 0;
+  font-style: italic;
+}
+
 .inspector .swatches.tinctures button {
   width: 24px;
   height: 24px;

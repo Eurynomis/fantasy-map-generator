@@ -4,13 +4,15 @@ import {
   deleteSettlement,
   findSettlement,
   foundKingdom,
+  renameRealmPlaces,
+  sampleRealmNames,
   setSettlementKind,
   suggestKingdomName,
   suggestName,
 } from '../edit/political-edit';
 import { BIOMES } from '../gen/biomes';
 import { featureLabel, makeFeatureName, renameFeature, type FeatureKind } from '../gen/features';
-import { cultureById } from '../gen/names';
+import { CULTURES, cultureById, parseNameList, type NameMode } from '../gen/names';
 import type { SettlementKind } from '../gen/political';
 import { createRng } from '../core/random';
 import { generateTitle } from '../gen/world';
@@ -241,6 +243,7 @@ export class Inspector {
       fact('Culture', cultureById(k.culture).name);
       el.append(facts);
       el.append(this.armsEditor(t.id, arms));
+      el.append(this.namesEditor(t.id));
       const sw = document.createElement('div');
       sw.className = 'swatches row';
       sw.title = 'The realm’s colour on the map';
@@ -372,6 +375,108 @@ export class Inspector {
       actions.append(button('Back to the culture’s arms', () => this.edit('Reset arms', () => delete this.doc.world.political.kingdoms[id].arms)));
     }
     box.append(actions);
+    return box;
+  }
+
+  /** Whether the "Names" section is open (kept across re-renders). */
+  private namesOpen = false;
+
+  /**
+   * The realm's language: the culture its names come from, or the user's own
+   * list of names (used as they are, or as a model for new ones).
+   */
+  private namesEditor(id: number): HTMLElement {
+    const w = this.doc.world;
+    const k = w.political.kingdoms[id];
+    const box = document.createElement('details');
+    box.className = 'more names-editor';
+    box.open = this.namesOpen;
+    box.addEventListener('toggle', () => {
+      this.namesOpen = box.open;
+      this.place();
+    });
+    const sum = document.createElement('summary');
+    const own = k.customNames?.length ?? 0;
+    sum.textContent = own ? `Names: your list of ${own}` : `Names: ${cultureById(k.culture).name} language`;
+    box.append(sum);
+    const kingdom = () => this.doc.world.political.kingdoms[id];
+
+    box.append(
+      selectField('Language', CULTURES.map((c) => [c.id, c.name]), k.culture, (v) =>
+        this.edit(`${k.name} speaks ${cultureById(v).name}`, () => {
+          const kk = kingdom();
+          // The realm keeps its look: arms and government stay as they were.
+          kk.arms ??= armsOf(this.doc.world.params.seed, kk, !!findSettlement(this.doc.world, kk.capital)?.port);
+          kk.government ??= governmentOf(kk);
+          kk.culture = v;
+        }),
+        'The language new towns, villages and forts of this realm are named in (and their roof colours). Existing names stay until you rename them below'),
+    );
+
+    const list = document.createElement('textarea');
+    list.className = 'note-field name-list';
+    list.rows = 4;
+    list.spellcheck = false;
+    list.placeholder = 'Your own names: paste a list, one per line or separated by commas';
+    list.value = (k.customNames ?? []).join('\n');
+    list.addEventListener('keydown', (e) => e.stopPropagation());
+    list.addEventListener('change', () => {
+      const names = parseNameList(list.value);
+      const before = (k.customNames ?? []).join('\n');
+      if (names.join('\n') === before) return;
+      this.edit(names.length ? `Name list for ${k.name}` : `Clear name list of ${k.name}`, () => {
+        const kk = kingdom();
+        if (names.length) kk.customNames = names;
+        else {
+          delete kk.customNames;
+          delete kk.nameMode;
+        }
+      });
+    });
+    box.append(labelled('Your own names', list, 'Names from your world (a list from your notes, a real language, a book). With a list, new places in this realm are named from it instead of the language above'));
+
+    if (own) {
+      box.append(
+        selectField(
+          'Use the list',
+          [
+            ['list', 'In order, then new ones like them'],
+            ['similar', 'As a model for new names'],
+          ],
+          k.nameMode ?? 'list',
+          (v) => this.edit(`Name style of ${k.name}`, () => (kingdom().nameMode = v as NameMode)),
+          'As it is: each new place takes the next unused name of your list. As a model: every new name is made up from the list’s letters, beginnings and endings, so it sounds like them but is new',
+        ),
+      );
+    }
+
+    const preview = document.createElement('p');
+    preview.className = 'meta name-preview';
+    const showPreview = () => {
+      preview.textContent = `New places would be called: ${sampleRealmNames(this.doc.world, kingdom(), 5).join(', ')}`;
+    };
+    showPreview();
+    const again = document.createElement('button');
+    again.className = 'btn-icon';
+    again.textContent = '🎲';
+    again.title = 'More examples';
+    again.addEventListener('click', showPreview);
+    const pv = document.createElement('div');
+    pv.className = 'row name-preview-row';
+    pv.append(preview, again);
+    box.append(pv);
+
+    const count = w.political.settlements.filter((s) => s.kingdom === id).length;
+    if (count) {
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      const b = button(`Rename its ${count} place${count === 1 ? '' : 's'}`, () =>
+        this.edit(`Rename the places of ${kingdom().name}`, () => renameRealmPlaces(this.doc.world, id)),
+      );
+      b.title = 'Give every town, village and fort of this realm a new name in its language (one undo step)';
+      actions.append(b);
+      box.append(actions);
+    }
     return box;
   }
 

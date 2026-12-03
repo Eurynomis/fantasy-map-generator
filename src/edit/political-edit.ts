@@ -31,18 +31,60 @@ export function findSettlement(world: World, id: number): Settlement | undefined
   return world.political.settlements.find((s) => s.id === id);
 }
 
+/** A new name in a realm's language: from the user's own list when it has one, else from its culture. */
+function realmName(book: NameBook, kingdom: Kingdom): string {
+  if (kingdom.customNames?.length) {
+    const n = book.custom(kingdom.customNames, kingdom.nameMode);
+    if (n) return n;
+  }
+  return book.name(cultureById(kingdom.culture));
+}
+
 /** Generate a name that fits whoever owns `cell`. */
 export function suggestName(world: World, cell: number): string {
   const k = world.political.territory[cell];
-  const culture = k >= 0 && world.political.kingdoms[k] ? cultureById(world.political.kingdoms[k].culture) : cultureFor(world, cell, editRng(world));
-  return nameBook(world).name(culture);
+  const kingdom = k >= 0 ? world.political.kingdoms[k] : undefined;
+  if (kingdom) return realmName(nameBook(world), kingdom);
+  return nameBook(world).name(cultureFor(world, cell, editRng(world)));
 }
 
 export function suggestKingdomName(world: World, kingdom: Kingdom): string {
   const culture = cultureById(kingdom.culture);
   const book = nameBook(world);
-  return book.stateName(culture, book.name(culture), 'medium');
+  return book.stateName(culture, realmName(book, kingdom), 'medium');
 }
+
+/**
+ * Give every town, village and fort of a realm a new name in its language
+ * (after its culture or name list changed). Forts stay "Fort …". Returns how
+ * many were renamed.
+ */
+export function renameRealmPlaces(world: World, kingdomId: number): number {
+  const kingdom = world.political.kingdoms[kingdomId];
+  if (!kingdom) return 0;
+  const own = world.political.settlements.filter((s) => s.kingdom === kingdomId);
+  const book = new NameBook(editRng(world));
+  // Keep clear of every other name on the map, but not of the names being replaced.
+  for (const s of world.political.settlements) if (s.kingdom !== kingdomId) book.reserve(s.name);
+  for (const k of world.political.kingdoms) book.reserve(k.name);
+  // In list mode the list is used in order: the capital gets the first name.
+  own.sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+  for (const s of own) {
+    const n = realmName(book, kingdom);
+    s.name = s.kind === 'fort' ? `Fort ${n}` : n;
+  }
+  return own.length;
+}
+
+/** A few names the realm would give new places now (a preview: nothing is changed). */
+export function sampleRealmNames(world: World, kingdom: Kingdom, n = 5): string[] {
+  const book = nameBook(world);
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) out.push(realmName(book, kingdom));
+  return out;
+}
+
+const rank = (s: Settlement) => (s.kind === 'capital' ? 0 : s.kind === 'town' ? 1 : s.kind === 'fort' ? 3 : 2);
 
 /** Add a settlement on a land cell. Returns it, or null if the cell is water. */
 export function addSettlement(world: World, x: number, y: number, kind: Exclude<SettlementKind, 'capital'>): Settlement | null {

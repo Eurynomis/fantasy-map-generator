@@ -75,7 +75,8 @@ tests/      vitest
    (ชายแดนจึงตามสันเขา แม่น้ำ ช่องแคบ), ระบายสีแบบ greedy ไม่ให้เพื่อนบ้านสีซ้ำ
 6. **Names** (`gen/names.ts`): หลายวัฒนธรรม (sylvan, nordic, imperial, desert, eastern, saxon,
    dwarven, dark) แต่ละแบบมี phonology ของตัวเอง (พยางค์ onset+vowel+coda + คำลงท้าย
-   หรือ root + suffix) ชื่อในอาณาจักรเดียวกันจึงฟังเป็นภาษาเดียวกัน
+   หรือ root + suffix) ชื่อในอาณาจักรเดียวกันจึงฟังเป็นภาษาเดียวกัน; อาณาจักรมีรายชื่อของผู้ใช้ได้
+   (`k.customNames`, `k.nameMode` = ใช้ตามลำดับ หรือ `NameModel` Markov chain สร้างชื่อคล้ายกัน)
 7. **Features** (`gen/features.ts`, คำนวณตอน render): หาเทือกเขา ป่าใหญ่ ทะเลทราย ทะเลสาบใหญ่
    และแบ่งทะเลเป็น ocean/sea/bay ด้วย watershed, ตั้งชื่อแบบ deterministic ไม่ใช้คำซ้ำ,
    เส้นวางชื่อจาก PCA, ตำแหน่งเรือ/งูทะเล; ชื่อที่ผู้ใช้แก้เก็บใน `world.featureNames`
@@ -114,7 +115,11 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | `render/decorations.ts` | ชื่อแผนที่, เข็มทิศ, แถบมาตราส่วน, กรอบ |
 | `ui/camera.ts` | pan/zoom/pinch, แปลงพิกัด |
 | `ui/tools.ts` | เครื่องมือ `select`, `raise`, `lower`, `smooth`, `ridge`, `river`, `lake`, `biome`, `city` + hit-test |
-| `ui/inspector.ts` | การ์ดแก้ชื่อ/ข้อมูลเมือง อาณาจักร และชื่อภูมิประเทศ |
+| `ui/inspector.ts` | การ์ดแก้ชื่อ/ข้อมูลเมือง อาณาจักร (ตรา, การปกครอง, ประชากร, ภาษา/รายชื่อเอง, บันทึก) และชื่อภูมิประเทศ |
+| `gen/heraldry.ts`, `render/heraldry.ts` | ตราประจำอาณาจักร: ค่าเริ่มต้นจาก seed+วัฒนธรรม (`k.arms` เมื่อผู้ใช้แก้), วาดด้วย Path2D + bitmap cache |
+| `gen/realm-info.ts` | การปกครอง (จากชื่อ→วัฒนธรรม), ประมาณประชากร, บทบาทเมือง (`s.role`) |
+| `gen/search.ts`, `ui/search.ts` | ค้นหาสถานที่ (Ctrl+F, /): index ชื่อทั้งหมด + จัดอันดับ, `renderer.flyTo`/`markPlace` |
+| `io/pdf.ts` | layout กระดาษ A4/A3/A2 ที่ 300 dpi และเขียน PDF หน้าเดียว (JPEG) เอง ไม่ใช้ไลบรารี |
 | `io/project.ts` | รูปแบบไฟล์โปรเจกต์ (มีเวอร์ชันและ `migrate`) |
 | `io/library.ts`, `ui/library.ts` | My maps: เก็บหลายแผนที่ใน IndexedDB (meta+ภาพย่อ แยกกับไฟล์โปรเจกต์), หน้ารวมแผนที่; `world.mapId` อยู่ใน undo history |
 | `io/codec.ts`, `io/png16.ts`, `io/download.ts` | บีบอัด, export heightmap 16-bit PNG, ดาวน์โหลด |

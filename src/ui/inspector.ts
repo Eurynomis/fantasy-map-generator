@@ -163,7 +163,8 @@ export class Inspector {
     actions.className = 'actions';
     actions.append(button('Delete', () => this.removeDecor(kind, ox, oy), true));
     const moved = Math.hypot(cur.x - cur.ox, cur.y - cur.oy) > 0.15;
-    if (moved)
+    // An orphan (the generator no longer makes the original) has nothing to go back to.
+    if (moved && this.renderer.hasGeneratedDecor(kind, ox, oy))
       actions.append(
         button('Put back', () => {
           this.editNotes(`Put back ${DECOR_NAMES[kind].toLowerCase()}`, (n) => setDecor(n, kind, ox, oy, [ox, oy]));

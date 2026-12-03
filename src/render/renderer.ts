@@ -1199,9 +1199,9 @@ export class Renderer {
   }
 
   /** The screen box of a landmark, or a ship or serpent, in cells. */
-  private decorBox(d: PlacedDecor<Landmark> | PlacedDecor<SeaDecor>): { x0: number; y0: number; x1: number; y1: number } {
+  decorBox(d: PlacedDecor<Landmark> | PlacedDecor<SeaDecor>): { x0: number; y0: number; x1: number; y1: number } {
     const g = GLYPHS[GLYPH_IDS[d.kind][d.variant % GLYPH_IDS[d.kind].length]];
-    const k = 'size' in d ? d.size / g.w : LANDMARK_SCALE;
+    const k = d.kind === 'ship' || d.kind === 'serpent' ? (d as PlacedDecor<SeaDecor>).size / g.w : LANDMARK_SCALE;
     const x0 = d.x - g.ax * k;
     const y0 = d.y - g.ay * k;
     return { x0, y0, x1: x0 + g.w * k, y1: y0 + g.h * k };
@@ -1256,6 +1256,13 @@ export class Renderer {
     if (this.decorVisible(false)) test(this.placedLandmarks(), false);
     if (this.decorVisible(true)) test(this.placedSea(), true);
     return hit;
+  }
+
+  /** Is the decoration at its generated spot still made by the generator (so \"put back\" has somewhere to go)? */
+  hasGeneratedDecor(kind: DecorKind, ox: number, oy: number): boolean {
+    this.refreshDecor();
+    const list: { kind: string; x: number; y: number }[] = [...(this.roads?.data.landmarks ?? []), ...(this.features?.decor ?? [])];
+    return list.some((d) => d.kind === kind && Math.abs(d.x - ox) < 0.5 && Math.abs(d.y - oy) < 0.5);
   }
 
   /** A decoration by kind and generated spot, wherever it stands now (null if it is gone). */

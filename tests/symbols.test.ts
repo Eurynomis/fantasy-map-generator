@@ -539,3 +539,19 @@ describe('cliff and mesa strata', () => {
     expect(await plan('strata-7')).toEqual(await plan('strata-7'));
   });
 });
+
+describe('decoration boxes', () => {
+  it('size a landmark by the landmark scale even when it carries a size (a moved one does), and a ship by its width', async () => {
+    const { Renderer } = await import('../src/render/renderer');
+    const { GLYPHS, GLYPH_IDS } = await import('../src/render/glyphs');
+    const { LANDMARK_SCALE } = await import('../src/render/scale');
+    const box = (d: object) => (Renderer.prototype as unknown as { decorBox(d: object): { x0: number; x1: number } }).decorBox.call({}, d);
+    const wm = GLYPHS[GLYPH_IDS.windmill[0]];
+    const a = box({ kind: 'windmill', x: 10, y: 10, variant: 0, ox: 10, oy: 10 });
+    const b = box({ kind: 'windmill', x: 10, y: 10, variant: 0, size: 6, flip: false, ox: 10, oy: 10 });
+    expect(a.x1 - a.x0).toBeCloseTo(wm.w * LANDMARK_SCALE, 6);
+    expect(b).toEqual(a);
+    const sh = box({ kind: 'ship', x: 10, y: 10, variant: 0, size: 6, flip: false, ox: 10, oy: 10 });
+    expect(sh.x1 - sh.x0).toBeCloseTo(6, 6);
+  });
+});

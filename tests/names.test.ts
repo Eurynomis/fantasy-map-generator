@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRng } from '../src/core/random';
 import { MapDoc } from '../src/edit/history';
 import { addSettlement, renameRealmPlaces, sampleRealmNames, suggestKingdomName, suggestName } from '../src/edit/political-edit';
@@ -70,6 +70,7 @@ describe('names that sound like a list', () => {
 });
 
 describe('a realm’s own names on the map', () => {
+  afterEach(() => vi.restoreAllMocks());
   it('names a new town from the realm’s list', () => {
     const w = generateWorld(params);
     const k = w.political.kingdoms[0];
@@ -132,7 +133,6 @@ describe('a realm’s own names on the map', () => {
     expect(dwarven.filter((n) => sylvan.includes(n))).toEqual([]);
     const share = (names: string[], re: RegExp) => names.filter((n) => re.test(n)).length;
     expect(share(sylvan, /(iel|orn|ion|wen|dor|las|ar|ith|anor|aeth|iath|onde)$/)).toBeGreaterThan(share(dwarven, /(iel|orn|ion|wen|dor|las|ar|ith|anor|aeth|iath|onde)$/));
-    vi.restoreAllMocks();
   });
 });
 

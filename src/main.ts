@@ -21,7 +21,7 @@ import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
 import { hasPaintedWork, type RerollOptions } from './gen/reroll';
-import { runRoadsJob, runWorldJob } from './worker/client';
+import { runPreviewJob, runRoadsJob, runWorldJob, type PreviewJob } from './worker/client';
 import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { armsOf } from './gen/heraldry';
@@ -407,6 +407,7 @@ const syncRerollBtn = () => {
     tuningPanel.set(doc.world.params.tuning);
   }
   tuningPanel.setTerrainEnabled(rerollBoxes.terrain.checked);
+  clearOptions();
   const slidersDiffer = JSON.stringify(effectiveTuning() ?? null) !== mapTuning;
   rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked || slidersDiffer);
   // Painted borders belong to the old realms: ticking "Towns and realms" clears them, so say so first.
@@ -416,13 +417,74 @@ const syncRerollBtn = () => {
 rerollKeep.addEventListener('change', syncRerollBtn);
 doc.onChange(syncRerollBtn);
 for (const b of Object.values(rerollBoxes)) b.addEventListener('change', syncRerollBtn);
-syncRerollBtn();
 const rollBase = Math.random().toString(36).slice(2, 8);
 let terrainRolls = 0;
-rerollBtn.addEventListener('click', () => {
+const currentReroll = (key: string): RerollOptions => ({ terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, keep: rerollKeep.checked, tuning: effectiveTuning() ?? {}, key });
+rerollBtn.addEventListener('click', () => applyReroll(`${rollBase}-${++terrainRolls}`));
+
+// "Show 4 options": small pictures from four different keys, drawn in a worker of their own.
+const optionsEl = $('rr-options');
+const previewBtn = $<HTMLButtonElement>('btn-reroll-preview');
+let optionsJob: PreviewJob | null = null;
+let previewRolls = 0;
+/** Pictures drawn against another map, other sliders or another look are no longer the truth: drop them. */
+function clearOptions(): void {
+  optionsJob?.cancel();
+  optionsJob = null;
+  optionsEl.hidden = true;
+  optionsEl.textContent = '';
+  previewBtn.disabled = false;
+}
+syncRerollBtn();
+previewBtn.addEventListener('click', () => {
+  clearOptions();
+  const keys = [0, 1, 2, 3].map((i) => `${rollBase}-p${++previewRolls}-${i}`);
+  optionsEl.hidden = false;
+  const slots = keys.map((key, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.disabled = true;
+    b.textContent = 'Drawing…';
+    b.setAttribute('aria-label', `Option ${i + 1}`);
+    b.addEventListener('click', () => applyReroll(key));
+    optionsEl.append(b);
+    return b;
+  });
+  const { key: _unused, ...opts } = currentReroll('');
+  void _unused;
+  const t0 = performance.now();
+  const job = runPreviewJob({ styleId: renderer.style.id, world: doc.world, reroll: opts, keys }, (i, image) => {
+    const cv = document.createElement('canvas');
+    cv.width = image.w;
+    cv.height = image.h;
+    cv.getContext('2d')!.putImageData(new ImageData(image.rgba as Uint8ClampedArray<ArrayBuffer>, image.w, image.h), 0, 0);
+    const no = document.createElement('span');
+    no.className = 'opt-no';
+    no.textContent = String(i + 1);
+    slots[i].textContent = '';
+    slots[i].append(cv, no);
+    slots[i].disabled = false;
+    optionsEl.dataset.ms = String(Math.round(performance.now() - t0));
+  });
+  optionsJob = job;
+  previewBtn.disabled = true;
+  job.done.then(
+    () => {
+      if (optionsJob === job) previewBtn.disabled = false;
+    },
+    (e) => {
+      if (optionsJob !== job) return;
+      clearOptions();
+      toast(`Could not draw the options: ${e instanceof Error ? e.message : String(e)}`, 6000);
+    },
+  );
+});
+
+function applyReroll(key: string): void {
   inspector.close();
-  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, keep: rerollKeep.checked, tuning: effectiveTuning() ?? {}, key: `${rollBase}-${++terrainRolls}` };
+  const reroll = currentReroll(key);
   if (rerollBtn.disabled) return;
+  clearOptions();
   busy('Drawing the land again…', async () => {
     const hadPaint = reroll.realms && hasPaintedBorders(doc.world);
     const clears = reroll.keep === false && hasPaintedWork(doc.world);
@@ -436,7 +498,7 @@ rerollBtn.addEventListener('click', () => {
       hadPaint || clears ? 7000 : 4500,
     );
   });
-});
+}
 
 $('btn-reroll').addEventListener('click', () => {
   inspector.close();
@@ -470,6 +532,7 @@ for (const s of STYLES) {
 function switchStyle(s: MapStyle): void {
   if (renderer.style.id === s.id) return;
   markStyleButtons(s.id);
+  clearOptions();
   store.set('fmg.style', s.id);
   renderer.style = s;
   writeParamsToHash(doc.world.params);

@@ -281,6 +281,53 @@ button {
   font-size: 12px;
 }
 
+.rr-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.rr-options button {
+  position: relative;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--muted);
+  overflow: hidden;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.rr-options button canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.rr-options button:hover:not(:disabled),
+.rr-options button:focus-visible {
+  border-color: var(--accent-2);
+  outline: none;
+}
+
+.rr-options button:disabled {
+  cursor: progress;
+  aspect-ratio: 3 / 2;
+}
+
+.rr-options .opt-no {
+  position: absolute;
+  left: 4px;
+  top: 3px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+}
+
 .tune-themes {
   flex-wrap: wrap;
   margin-bottom: 6px;

@@ -5,16 +5,28 @@ import { styleById } from '../render/style';
 import { sketchWorld } from '../gen/sketch';
 import { rerollWorld } from '../gen/reroll';
 import { buildRoads } from '../gen/roads';
-import type { RoadsRequest, WorkerRequest, WorkerResponse } from './protocol';
+import { previewOption } from './preview';
+import type { PreviewRequest, RoadsRequest, WorkerRequest, WorkerResponse } from './protocol';
 
 /**
  * Heavy, pure work off the page: world generation and re-derivation
  * (heightmap, climate, hydrology, biomes, realms) plus everything the
  * renderer derives from a world (terrain raster, contours, symbol placement).
  */
-self.onmessage = (e: MessageEvent<WorkerRequest | RoadsRequest>) => {
+self.onmessage = (e: MessageEvent<WorkerRequest | RoadsRequest | PreviewRequest>) => {
   const req = e.data;
   try {
+    if (req.op === 'preview') {
+      const scope = self as unknown as DedicatedWorkerGlobalScope;
+      req.keys.forEach((key, index) => {
+        const image = previewOption(req, key);
+        const res: WorkerResponse = { id: req.id, ok: true, preview: { index, image } };
+        scope.postMessage(res, [image.rgba.buffer]);
+      });
+      const done: WorkerResponse = { id: req.id, ok: true, previewDone: true };
+      scope.postMessage(done);
+      return;
+    }
     if (req.op === 'roads') {
       const roads = buildRoads(req.world);
       const res: WorkerResponse = { id: req.id, ok: true, roads };

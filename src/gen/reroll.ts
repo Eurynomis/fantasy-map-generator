@@ -43,7 +43,8 @@ export function hasPaintedWork(world: World): boolean {
   return world.biomeOverride.some((v) => v !== NO_OVERRIDE) || !!world.sculpt?.some((v) => v);
 }
 
-export function rerollWorld(input: World, o: RerollOptions): World {
+/** The ground, climate, rivers and biomes of a re-roll (no towns or realms), and the world it started from. */
+export function rerollNatural(input: World, o: RerollOptions): { world: World; params: World['params']; natural: ReturnType<typeof deriveNatural>; keep: boolean } {
   const keep = o.keep !== false;
   // Not keeping: the painted biomes and the hand-shaped ground are forgotten before anything is drawn again.
   const world: World = keep ? input : { ...input, biomeOverride: new Uint8Array(input.biomeOverride.length).fill(NO_OVERRIDE), sculpt: undefined };
@@ -56,6 +57,11 @@ export function rerollWorld(input: World, o: RerollOptions): World {
   }
   const heights = o.terrain ? rerollHeights({ ...world, params }, o.key) : world.heights.slice();
   const natural = deriveNatural(params, heights, world.biomeOverride.slice(), [...world.springs], [...(world.lakeSeeds ?? [])]);
+  return { world, params, natural, keep };
+}
+
+export function rerollWorld(input: World, o: RerollOptions): World {
+  const { world, params, natural, keep } = rerollNatural(input, o);
   const political = o.realms
     ? generatePolitical({ ...natural, params: { ...params, seed: `${params.seed}#realms${o.key}` } })
     : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms) }, world.claims);

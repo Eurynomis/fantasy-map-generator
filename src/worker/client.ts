@@ -3,8 +3,10 @@ import { rerollWorld } from '../gen/reroll';
 import { buildRoads, type Roads } from '../gen/roads';
 import { blankWorld, generateWorld, rederiveWorld, type World } from '../gen/world';
 import { buildRender, type RenderBuild, type RenderExtras } from '../render/build';
+import { previewOption } from './preview';
+import type { PreviewImage } from '../render/preview';
 import { styleById } from '../render/style';
-import type { WorkerResponse, WorldJob } from './protocol';
+import type { PreviewRequest, WorkerResponse, WorldJob } from './protocol';
 
 /**
  * Runs world jobs in a Web Worker, so the page keeps responding (pan, zoom,
@@ -52,7 +54,7 @@ function getWorker(): Worker | null {
           build.extras.catch(() => {});
         }
         p.resolve(build);
-      } else p.resolve(r.roads);
+      } else if ('roads' in r) p.resolve(r.roads);
     };
     worker.onerror = (e) => {
       // A broken worker (e.g. failed to load): fail what's pending, work on the page from now on.
@@ -93,4 +95,65 @@ export function runRoadsJob(world: World): Promise<Roads> {
     pending.set(id, { resolve, reject });
     w.postMessage({ op: 'roads', world, id });
   });
+}
+
+export interface PreviewJob {
+  /** Resolves when every picture has been delivered (never, if cancelled). */
+  done: Promise<void>;
+  /** Stops the work at once (the worker is replaced). */
+  cancel(): void;
+}
+
+let previewWorker: Worker | null | undefined;
+
+/**
+ * Draws small pictures of several re-rolls in a worker of their own, so neither the page
+ * nor a real re-roll waits for them. `onImage(index, image)` is called as each one is ready.
+ */
+export function runPreviewJob(req: Omit<PreviewRequest, 'id' | 'op'>, onImage: (index: number, image: PreviewImage) => void): PreviewJob {
+  const id = ++seq;
+  let cancelled = false;
+  if (previewWorker === undefined) {
+    try {
+      previewWorker = new Worker(new URL('./world.worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      previewWorker = null;
+    }
+  }
+  const w = previewWorker;
+  if (!w) {
+    // No workers: one picture per turn of the event loop, so the page can still breathe in between.
+    const done = (async () => {
+      for (let i = 0; i < req.keys.length && !cancelled; i++) {
+        await new Promise((r) => setTimeout(r, 0));
+        if (cancelled) return;
+        onImage(i, previewOption(req, req.keys[i]));
+      }
+    })();
+    return { done, cancel: () => void (cancelled = true) };
+  }
+  const done = new Promise<void>((resolve, reject) => {
+    w.onmessage = (e: MessageEvent<WorkerResponse>) => {
+      const r = e.data;
+      if (r.id !== id || cancelled) return;
+      if (!r.ok) reject(new Error(r.error));
+      else if ('preview' in r) onImage(r.preview.index, r.preview.image);
+      else if ('previewDone' in r) resolve();
+    };
+    w.onerror = (e) => {
+      previewWorker = undefined;
+      reject(new Error(e.message || 'The background worker failed'));
+    };
+    w.postMessage({ ...req, op: 'preview', id });
+  });
+  return {
+    done,
+    cancel() {
+      if (cancelled) return;
+      cancelled = true;
+      // Terminating is the only way to stop a job that is already running.
+      w.terminate();
+      if (previewWorker === w) previewWorker = undefined;
+    },
+  };
 }

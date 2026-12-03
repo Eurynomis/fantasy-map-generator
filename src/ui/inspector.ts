@@ -17,7 +17,7 @@ import type { SettlementKind } from '../gen/political';
 import { createRng } from '../core/random';
 import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
-import { deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
+import { DECOR_NAMES, setDecor, type DecorKind, deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { KM_PER_CELL } from '../gen/params';
 import { armsOf, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
 import { defaultRole, formatPopulation, GOVERNMENT_IDS, GOVERNMENTS, governmentOf, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
@@ -28,7 +28,7 @@ import { armsCanvas, tinctureColor } from '../render/heraldry';
  * a kingdom or the map title. Every change is one undoable step.
  */
 export class Inspector {
-  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature' | 'pin' | 'text'; id: number } | null = null;
+  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature' | 'pin' | 'text'; id: number } | { kind: 'decor'; id: 0; what: DecorKind; ox: number; oy: number } | null = null;
   private at = { x: 0, y: 0 };
 
   constructor(
@@ -44,6 +44,10 @@ export class Inspector {
   close(): void {
     this.el.hidden = true;
     this.target = null;
+    if (this.renderer.highlightDecor) {
+      this.renderer.highlightDecor = null;
+      this.renderer.requestOverlay();
+    }
     if (this.renderer.highlightNote) {
       this.renderer.highlightNote = null;
       this.renderer.requestDraw();
@@ -87,6 +91,13 @@ export class Inspector {
     this.render();
   }
 
+  /** A generated windmill, church, tower, ruin, ship or sea serpent: move it by dragging, or delete it. */
+  decor(kind: DecorKind, ox: number, oy: number, sx: number, sy: number): void {
+    this.target = { kind: 'decor', id: 0, what: kind, ox, oy };
+    this.at = { x: sx, y: sy };
+    this.render();
+  }
+
   title(sx: number, sy: number): void {
     this.target = { kind: 'title', id: 0 };
     this.at = { x: sx, y: sy };
@@ -100,6 +111,7 @@ export class Inspector {
     if (this.target.kind === 'settlement' && !findSettlement(w, this.target.id)) return this.close();
     if (this.target.kind === 'kingdom' && !w.political.kingdoms[this.target.id]) return this.close();
     if (this.target.kind === 'feature' && !this.renderer.features?.features[this.target.id]) return this.close();
+    if (this.target.kind === 'decor' && !this.renderer.findDecor(this.target.what, this.target.ox, this.target.oy)) return this.close();
     if (this.target.kind === 'pin' && !findPin(w.notes, this.target.id)) return this.close();
     if (this.target.kind === 'text' && !findText(w.notes, this.target.id)) return this.close();
     this.render();
@@ -111,6 +123,10 @@ export class Inspector {
     if (t?.kind === 'pin' || t?.kind === 'text') {
       this.editNotes(t.kind === 'pin' ? 'Delete pin' : 'Delete area name', (n) => (t.kind === 'pin' ? deletePin(n, t.id) : deleteText(n, t.id)));
       this.close();
+      return true;
+    }
+    if (t?.kind === 'decor') {
+      this.removeDecor(t.what, t.ox, t.oy);
       return true;
     }
     if (this.target?.kind !== 'settlement') return false;
@@ -132,10 +148,44 @@ export class Inspector {
     this.doc.commit(label, { kind: 'meta' });
   }
 
+  private removeDecor(kind: DecorKind, ox: number, oy: number): void {
+    this.editNotes(`Delete ${DECOR_NAMES[kind].toLowerCase()}`, (n) => setDecor(n, kind, ox, oy, null));
+    this.close();
+  }
+
+  private renderDecor(kind: DecorKind, ox: number, oy: number): void {
+    const el = this.el;
+    const cur = this.renderer.findDecor(kind, ox, oy);
+    if (!cur) return this.close();
+    el.append(header(DECOR_NAMES[kind], () => this.close()));
+    el.append(meta('Drag it on the map to move it. Moves and deletions can be undone.'));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(button('Delete', () => this.removeDecor(kind, ox, oy), true));
+    const moved = Math.hypot(cur.x - cur.ox, cur.y - cur.oy) > 0.15;
+    if (moved)
+      actions.append(
+        button('Put back', () => {
+          this.editNotes(`Put back ${DECOR_NAMES[kind].toLowerCase()}`, (n) => setDecor(n, kind, ox, oy, [ox, oy]));
+          this.close();
+        }),
+      );
+    el.append(actions);
+  }
+
   private render(): void {
     const t = this.target;
     if (!t) return;
     const el = this.el;
+    if (t.kind === 'decor') {
+      el.replaceChildren();
+      el.hidden = false;
+      this.renderer.highlightDecor = { kind: t.what, ox: t.ox, oy: t.oy };
+      this.renderer.requestOverlay();
+      this.renderDecor(t.what, t.ox, t.oy);
+      this.place();
+      return;
+    }
     if (t.kind === 'pin' || t.kind === 'text') {
       el.replaceChildren();
       el.hidden = false;

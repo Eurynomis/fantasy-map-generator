@@ -5,7 +5,7 @@ import { readArms } from '../gen/heraldry';
 import { GOVERNMENTS, ROLES, type Government, type Role } from '../gen/realm-info';
 import type { MapParams } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
-import { emptyNotes, GRID_KM, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
+import { DECOR_KINDS, emptyNotes, GRID_KM, MAX_DECOR_EDITS, PIN_KINDS, PIN_TITLES, type DecorEdit, type DecorKind, type Notes, type PinKind } from '../gen/notes';
 import { deriveNatural, retarget, type World } from '../gen/world';
 import { decodeFloat32, decodeUint8, encodeFloat32, encodeUint8 } from './codec';
 
@@ -266,6 +266,15 @@ function readNotes(v: unknown, params: MapParams): Notes | undefined {
     if (typeof g.km === 'number' && Number.isFinite(g.km)) n.grid.km = Math.min(GRID_KM.max, Math.max(GRID_KM.min, g.km));
   }
   n.legend = o.legend === true;
+  const decor: DecorEdit[] = [];
+  for (const e of Array.isArray(o.decor) ? o.decor.slice(0, MAX_DECOR_EDITS) : []) {
+    const d = e as Obj;
+    if (!d || !DECOR_KINDS.includes(d.kind as DecorKind) || !inMap(d.ox, d.oy)) continue;
+    const moved = d.x !== undefined || d.y !== undefined;
+    if (moved && !inMap(d.x, d.y)) continue;
+    decor.push(moved ? { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number, x: d.x as number, y: d.y as number } : { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number });
+  }
+  n.decor = decor;
   return n;
 }
 

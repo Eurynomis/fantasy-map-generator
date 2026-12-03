@@ -9,7 +9,7 @@ import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
 import type { CameraHooks } from './camera';
 import type { Sketch } from '../gen/sketch';
-import { addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
+import { DECOR_NAMES, setDecor, type DecorKind, addPin, addText, findPin, findText, reshapeText, textGrips, formatKm, notesOf, pathKm, PIN_KINDS, PIN_TITLES, TRAVEL, travelTime, type PinKind } from '../gen/notes';
 
 export type ToolId = 'select' | 'sketch' | 'raise' | 'lower' | 'smooth' | 'level' | 'ridge' | 'river' | 'lake' | 'biome' | 'city' | 'pin' | 'text' | 'measure';
 
@@ -31,6 +31,8 @@ export interface ToolHost {
   inspectFeature(id: number, sx: number, sy: number): void;
   inspectPin(id: number, sx: number, sy: number): void;
   inspectText(id: number, sx: number, sy: number): void;
+  /** A generated windmill, church, tower, ruin, ship or sea serpent, named by its kind and where it was generated. */
+  inspectDecor(kind: DecorKind, ox: number, oy: number, sx: number, sy: number): void;
   closeInspector(): void;
   /** Open the place search (the rail's magnifier). */
   openSearch?(): void;
@@ -136,6 +138,8 @@ export class Tools {
   /** A pin being dragged (select or pin tool). */
   /** Dragging a grip of the selected area name: its curve as it was, and which grip. */
   private gripDrag: { id: number; grip: number; orig: [number, number][]; moved: boolean; sx: number; sy: number } | null = null;
+  /** Dragging a windmill, ship…: the ghost follows the pointer, the move is made on release. */
+  private decorDrag: { kind: DecorKind; ox: number; oy: number; gx: number; gy: number; sx: number; sy: number; moved: boolean; to: [number, number] } | null = null;
   private pinDrag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
   private spaceDown = false;
   private mouse: { x: number; y: number } | null = null;
@@ -633,7 +637,13 @@ export class Tools {
     if (this.tool === 'select') {
       const p = this.local(e);
       const id = this.hitSettlement(p.x, p.y);
-      if (id < 0) return false;
+      if (id < 0) {
+        const [wx0, wy0] = this.host.renderer.screenToWorld(p.x, p.y);
+        const d = this.hostDecorAt(wx0, wy0);
+        if (!d) return false;
+        this.decorDrag = { kind: d.kind, ox: d.ox, oy: d.oy, gx: wx0 - d.x, gy: wy0 - d.y, sx: p.x, sy: p.y, moved: false, to: [d.x, d.y] };
+        return true;
+      }
       this.drag = { id, moved: false, sx: p.x, sy: p.y };
       return true;
     }
@@ -680,7 +690,23 @@ export class Tools {
     return true;
   }
 
+  private hostDecorAt(wx: number, wy: number) {
+    return this.host.renderer.decorAt(wx, wy);
+  }
+
   private move(wx: number, wy: number): void {
+    if (this.decorDrag) {
+      const r = this.host.renderer;
+      const { x, y, zoom } = r.camera;
+      const d = this.decorDrag;
+      if (!d.moved && Math.hypot(wx * zoom + x - d.sx, wy * zoom + y - d.sy) < 4) return;
+      if (!d.moved) this.host.closeInspector();
+      d.moved = true;
+      const w = this.host.doc.world;
+      d.to = [Math.max(0, Math.min(w.params.width - 1, wx - d.gx)), Math.max(0, Math.min(w.params.height - 1, wy - d.gy))];
+      r.requestOverlay();
+      return;
+    }
     if (this.gripDrag) {
       const r = this.host.renderer;
       const { x, y, zoom } = r.camera;
@@ -749,6 +775,26 @@ export class Tools {
     const at = e ? this.local(e) : this.mouse;
     if (this.sampled) {
       this.sampled = false;
+      return;
+    }
+    if (this.decorDrag) {
+      const d = this.decorDrag;
+      this.decorDrag = null;
+      renderer.requestOverlay();
+      if (!d.moved) this.host.inspectDecor(d.kind, d.ox, d.oy, d.sx, d.sy);
+      else if (!cancelled) {
+        // Windmills, churches, towers and ruins stand on dry land; ships and sea serpents float.
+        const w = doc.world;
+        const onLand = w.hydro.water[Math.round(d.to[1]) * w.params.width + Math.round(d.to[0])] === 0;
+        if (onLand === (d.kind === 'ship' || d.kind === 'serpent')) {
+          this.host.toast(onLand ? 'Ships and sea creatures belong on the water.' : 'Put it on dry land.');
+          renderer.requestOverlay();
+          return;
+        }
+        doc.begin();
+        setDecor(notesOf(doc.world), d.kind, d.ox, d.oy, d.to);
+        doc.commit(`Move ${DECOR_NAMES[d.kind].toLowerCase()}`, { kind: 'meta' });
+      }
       return;
     }
     if (this.gripDrag) {
@@ -909,6 +955,11 @@ export class Tools {
     const id = this.hitSettlement(p.x, p.y);
     if (id >= 0) {
       this.host.inspectSettlement(id, p.x, p.y);
+      return;
+    }
+    const dec = renderer.decorAt(wx, wy);
+    if (dec) {
+      this.host.inspectDecor(dec.kind, dec.ox, dec.oy, p.x, p.y);
       return;
     }
     if (renderer.decor && renderer.layers.title && hitTitle(renderer.decor, wx, wy)) {
@@ -1180,6 +1231,39 @@ export class Tools {
         ctx.setLineDash([]);
       }
       ctx.restore();
+    }
+    if (this.decorDrag?.moved) {
+      // Where the picked decoration will stand: a dashed box the size of its picture.
+      const d = this.decorDrag;
+      const cur = r.findDecor(d.kind, d.ox, d.oy);
+      if (cur) {
+        const dx = d.to[0] - cur.x;
+        const dy = d.to[1] - cur.y;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(60, 40, 20, 0.9)';
+        ctx.fillStyle = 'rgba(255, 242, 204, 0.4)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        const bx = (cur.box.x0 + dx) * zoom + x;
+        const by = (cur.box.y0 + dy) * zoom + y;
+        const bw = (cur.box.x1 - cur.box.x0) * zoom;
+        const bh = (cur.box.y1 - cur.box.y0) * zoom;
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.strokeRect(bx, by, bw, bh);
+        ctx.restore();
+      }
+    }
+    if (r.highlightDecor && this.tool === 'select' && !this.decorDrag?.moved) {
+      const cur = r.findDecor(r.highlightDecor.kind, r.highlightDecor.ox, r.highlightDecor.oy);
+      if (cur) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(60, 40, 20, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        const pad = 2;
+        ctx.strokeRect(cur.box.x0 * zoom + x - pad, cur.box.y0 * zoom + y - pad, (cur.box.x1 - cur.box.x0) * zoom + pad * 2, (cur.box.y1 - cur.box.y0) * zoom + pad * 2);
+        ctx.restore();
+      }
     }
     const hl = r.highlightNote;
     if (hl?.kind === 'text' && (this.tool === 'select' || this.tool === 'text')) {

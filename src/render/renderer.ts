@@ -10,6 +10,9 @@ import { buildKingdomShapes, type KingdomShape } from './political';
 import type { LandColoring, MapStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
+import { applyDecor, type DecorKind, type PlacedDecor } from '../gen/notes';
+import type { Landmark } from '../gen/landmarks';
+import type { SeaDecor } from '../gen/features';
 import { drawAreaTexts, drawGrid, drawLegend, drawPins, legendLayout, type PlacedNote } from './notes';
 import { clampedWidth, COAST_PX, RIPPLE_PX } from './lines';
 import { containZoom, fitCamera, type FitInsets } from './fit';
@@ -89,6 +92,16 @@ const SETTLE_MS = 140;
 const WORLD_CACHE_MAX = 2048;
 const MAX_DPR = 2;
 
+export interface DecorHit {
+  kind: DecorKind;
+  /** Where the generator put it, and where it stands now (cells). */
+  ox: number;
+  oy: number;
+  x: number;
+  y: number;
+  box: { x0: number; y0: number; x1: number; y1: number };
+}
+
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
   camera: Camera = { x: 0, y: 0, zoom: 1 };
@@ -106,6 +119,8 @@ export class Renderer {
   /** Where pins and area names were drawn last frame, in CSS pixels (for hit-testing). */
   placedNotes: PlacedNote[] = [];
   /** Pin or area name to highlight (selection). */
+  /** The picked windmill, ship…, ringed by the tool overlay. */
+  highlightDecor: { kind: DecorKind; ox: number; oy: number } | null = null;
   highlightNote: { kind: 'pin' | 'text'; id: number } | null = null;
   private overlayNotes: PlacedNote[] = [];
   /** Named regions (ranges, woods, seas…) and sea decorations. */
@@ -1150,6 +1165,94 @@ export class Renderer {
     ctx.restore();
   }
 
+  private decorMemo: { edits: unknown; marks: unknown; sea: unknown; landmarks: PlacedDecor<Landmark>[]; seaList: PlacedDecor<SeaDecor>[] } | null = null;
+
+  /** Generated windmills, churches, towers and ruins with the user's moves and deletions applied, back to front. */
+  private placedLandmarks(): PlacedDecor<Landmark>[] {
+    this.refreshDecor();
+    return this.decorMemo!.landmarks;
+  }
+
+  /** Generated ships and sea serpents with the user's moves and deletions applied. */
+  private placedSea(): PlacedDecor<SeaDecor>[] {
+    this.refreshDecor();
+    return this.decorMemo!.seaList;
+  }
+
+  private refreshDecor(): void {
+    const edits = this.world?.notes?.decor;
+    const marks = this.roads?.data.landmarks;
+    const sea = this.features?.decor;
+    const m = this.decorMemo;
+    if (m && m.edits === edits && m.marks === marks && m.sea === sea) return;
+    this.decorMemo = {
+      edits,
+      marks,
+      sea,
+      landmarks: applyDecor([...(marks ?? [])], edits).sort((p, q) => p.y - q.y),
+      seaList: applyDecor([...(sea ?? [])], edits),
+    };
+  }
+
+  /** The screen box of a landmark, or a ship or serpent, in cells. */
+  private decorBox(d: PlacedDecor<Landmark> | PlacedDecor<SeaDecor>): { x0: number; y0: number; x1: number; y1: number } {
+    const g = GLYPHS[GLYPH_IDS[d.kind][d.variant % GLYPH_IDS[d.kind].length]];
+    const k = 'size' in d ? d.size / g.w : LANDMARK_SCALE;
+    const x0 = d.x - g.ax * k;
+    const y0 = d.y - g.ay * k;
+    return { x0, y0, x1: x0 + g.w * k, y1: y0 + g.h * k };
+  }
+
+  /** Can decorations be seen (and so picked) at this zoom, with these layers on? */
+  private decorVisible(sea: boolean): boolean {
+    if (!this.style.symbols || this.quickFrame) return false;
+    const px = this.camera.zoom * (this.canvas.width / this.cssW);
+    return sea ? this.layers.seaDecor && !!this.features : this.layers.symbols && !!this.roads && px >= LOD_PX[0];
+  }
+
+  /** Would a ship or serpent in this box be left out of the picture (title, compass, scale bar)? */
+  private seaDecorHidden(b: { x0: number; y0: number; x1: number; y1: number }): boolean {
+    const d = this.decor;
+    if (!d) return false;
+    const w = b.x1 - b.x0;
+    const h = b.y1 - b.y0;
+    const hit = (x: number, y: number, bw: number, bh: number) => x < b.x0 + w && x + bw > b.x0 && y < b.y0 + h && y + bh > b.y0;
+    return (
+      (this.layers.title && hit(d.title.x, d.title.y, d.title.w, d.title.h)) ||
+      (this.layers.decorations && hit(d.compass.x - d.compass.r * 1.3, d.compass.y - d.compass.r * 1.3, d.compass.r * 2.6, d.compass.r * 2.6)) ||
+      (this.layers.decorations && hit(d.scale.x, d.scale.y, d.scale.len, d.scale.h))
+    );
+  }
+
+  /** The decoration under a map point (cells), if one is drawn there; the nearest in front wins. */
+  decorAt(wx: number, wy: number): DecorHit | null {
+    let hit: DecorHit | null = null;
+    let best = Infinity;
+    const test = (list: (PlacedDecor<Landmark> | PlacedDecor<SeaDecor>)[], sea: boolean) => {
+      for (const d of list) {
+        const b = this.decorBox(d);
+        // Not drawn (it would cover a name or a town, the title or the compass), so not pickable.
+        if (sea ? this.seaDecorHidden(b) : this.landmarkKeepOut.some((k) => k.x0 < b.x1 && k.x1 > b.x0 && k.y0 < b.y1 && k.y1 > b.y0)) continue;
+        if (wx < b.x0 || wx > b.x1 || wy < b.y0 || wy > b.y1) continue;
+        const dist = Math.hypot(wx - d.x, wy - (b.y0 + b.y1) / 2);
+        if (dist < best) {
+          best = dist;
+          hit = { kind: d.kind as DecorKind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: b };
+        }
+      }
+    };
+    if (this.decorVisible(false)) test(this.placedLandmarks(), false);
+    if (this.decorVisible(true)) test(this.placedSea(), true);
+    return hit;
+  }
+
+  /** A decoration by kind and generated spot, wherever it stands now (null if it is gone). */
+  findDecor(kind: DecorKind, ox: number, oy: number): DecorHit | null {
+    for (const d of [...this.placedLandmarks(), ...this.placedSea()] as (PlacedDecor<Landmark> | PlacedDecor<SeaDecor>)[])
+      if (d.kind === kind && Math.abs(d.ox - ox) < 0.5 && Math.abs(d.oy - oy) < 0.5) return { kind, ox: d.ox, oy: d.oy, x: d.x, y: d.y, box: this.decorBox(d) };
+    return null;
+  }
+
   /** Windmills, churches, towers and ruins (once zoomed in a little), kept off every name. */
   private drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
     const sym = this.style.symbols!;
@@ -1158,7 +1261,7 @@ export class Renderer {
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
     const a = getAtlas(this.style.id, sym, TIERS[tierIndex(pxPerUnit * S)], 'town');
-    const list = [...this.roads!.data.landmarks].sort((p, q) => p.y - q.y);
+    const list = this.placedLandmarks();
     for (const m of list) {
       const ids = GLYPH_IDS[m.kind];
       const g = GLYPHS[ids[m.variant % ids.length]];
@@ -1181,7 +1284,7 @@ export class Renderer {
     const d = this.decor;
     ctx.save();
     ctx.imageSmoothingQuality = 'low';
-    for (const s of this.features!.decor) {
+    for (const s of this.placedSea()) {
       const g = GLYPHS[GLYPH_IDS[s.kind][s.variant % GLYPH_IDS[s.kind].length]];
       const k = s.size / g.w;
       const x0 = s.x - g.ax * k;

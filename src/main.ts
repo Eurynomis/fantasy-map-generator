@@ -170,6 +170,7 @@ const tools = new Tools(
     inspectFeature: (id, x, y) => inspector.feature(id, x, y),
     inspectPin: (id, x, y) => inspector.pin(id, x, y),
     inspectText: (id, x, y) => inspector.text(id, x, y),
+    inspectDecor: (kind, ox, oy, x, y) => inspector.decor(kind, ox, oy, x, y),
     closeInspector: () => inspector.close(),
     openSearch: () => search.toggle(),
   },

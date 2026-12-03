@@ -21,7 +21,7 @@ function setup() {
   const doc = new MapDoc(structuredClone(world));
   const host: ToolHost = {
     doc, renderer, busy: (_t, fn) => void fn(), commitTerrain() {}, commitSketch() {}, isBusy: () => false, toast() {},
-    inspectSettlement() {}, inspectKingdom() {}, inspectTitle() {}, inspectFeature() {}, inspectPin() {}, inspectText() {}, closeInspector() {},
+    inspectSettlement() {}, inspectKingdom() {}, inspectTitle() {}, inspectFeature() {}, inspectPin() {}, inspectText() {}, inspectDecor() {}, closeInspector() {},
     openSearch() {},
   };
   const tools = new Tools(host, toolbar, options, () => {}, () => {});

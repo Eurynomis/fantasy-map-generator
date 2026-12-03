@@ -45,12 +45,61 @@ export interface Notes {
   texts: AreaText[];
   grid: { type: GridType; km: number };
   legend: boolean;
+  /** The user's moves and deletions of generated decorations (windmills, ships…). Absent in older files. */
+  decor?: DecorEdit[];
+}
+
+export const DECOR_KINDS = ['windmill', 'church', 'tower', 'ruin', 'ship', 'serpent'] as const;
+export type DecorKind = (typeof DECOR_KINDS)[number];
+export const DECOR_NAMES: Record<DecorKind, string> = { windmill: 'Windmill', church: 'Church', tower: 'Tower', ruin: 'Ruins', ship: 'Ship', serpent: 'Sea serpent' };
+export const MAX_DECOR_EDITS = 2000;
+
+/**
+ * One generated decoration the user moved or deleted. The decoration is named by its kind and
+ * where the generator put it (`ox`, `oy`); `x`, `y` are where it stands now, absent when it is deleted.
+ * An edit whose decoration is no longer generated (the terrain under it changed) simply matches nothing.
+ */
+export interface DecorEdit {
+  kind: DecorKind;
+  ox: number;
+  oy: number;
+  x?: number;
+  y?: number;
+}
+
+const DECOR_TOL = 0.35;
+const sameDecor = (e: DecorEdit, kind: string, x: number, y: number) => e.kind === kind && Math.abs(e.ox - x) <= DECOR_TOL && Math.abs(e.oy - y) <= DECOR_TOL;
+
+/** A generated decoration with where it stands now; `ox`, `oy` are where it was generated. */
+export type PlacedDecor<T> = T & { ox: number; oy: number };
+
+/** The generated decorations after the user's edits: deleted ones dropped, moved ones moved. */
+export function applyDecor<T extends { kind: string; x: number; y: number }>(items: T[], edits: DecorEdit[] | undefined): PlacedDecor<T>[] {
+  const out: PlacedDecor<T>[] = [];
+  for (const it of items) {
+    const e = edits?.find((q) => sameDecor(q, it.kind, it.x, it.y));
+    if (e && e.x === undefined) continue;
+    out.push({ ...it, ox: it.x, oy: it.y, ...(e && e.x !== undefined && e.y !== undefined ? { x: e.x, y: e.y } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Record that the decoration generated at (`ox`, `oy`) now stands at `to`, or is deleted (`to` null).
+ * Putting it back where it was generated drops the edit. The list is replaced, never changed in place.
+ */
+export function setDecor(notes: Notes, kind: DecorKind, ox: number, oy: number, to: [number, number] | null): void {
+  const rest = (notes.decor ?? []).filter((e) => !sameDecor(e, kind, ox, oy));
+  const r = (v: number) => Math.round(v * 10) / 10;
+  const back = to && Math.hypot(to[0] - ox, to[1] - oy) < 0.15;
+  if (!back) rest.push(to ? { kind, ox: r(ox), oy: r(oy), x: r(to[0]), y: r(to[1]) } : { kind, ox: r(ox), oy: r(oy) });
+  notes.decor = rest.slice(-MAX_DECOR_EDITS);
 }
 
 export const GRID_KM = { min: 10, max: 1000 } as const;
 
 export function emptyNotes(): Notes {
-  return { pins: [], texts: [], grid: { type: 'none', km: 100 }, legend: false };
+  return { pins: [], texts: [], grid: { type: 'none', km: 100 }, legend: false, decor: [] };
 }
 
 /** The notes of a world, created on first use (older worlds have none). */

@@ -32,6 +32,7 @@ export const HELP_TOPICS: [string, string][] = [
   ['Printing', 'Save and export → Print (PDF): choose A4, A3 or A2, landscape or portrait, and a white margin. The map is drawn again at 300 dpi to fill the sheet and saved as a one-page PDF. Print it at 100% (“actual size”), not “fit to page”.'],
   ['Tools on a phone', 'On a small screen the tool bar shows Select, Find and one chip per group of tools. Tap a group to open a tray of its tools with their names, tap a tool to use it; the group stays lit while one of its tools is active.'],
   ['Reshaping an area name', 'Click an area name (Select tool) and round dots appear along its curve. Drag a dot to bend the name there; the rest of the curve stays as you drew it. One drag is one undo step.'],
+  ['Moving decorations', 'With the Select tool, click a windmill, church, tower, ruin, ship or sea serpent to delete it, or drag it to move it (windmills stay on land, ships on water). Each is one undo step; a moved one has a Put back button.'],
   ['My maps', 'Every map you edit is kept in this browser as you work, each in its own place: generating or opening another map never overwrites one. Press O (or My maps in the panel) to open, rename, copy or delete them. Download a project file to back a map up or move it to another computer.'],
 ];
 

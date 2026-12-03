@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { curveLength, reshapeText, textGrips, addPin, addText, deletePin, emptyNotes, findPin, gridSegments, notesOf, pathKm, travelTime, TRAVEL } from '../src/gen/notes';
+import { applyDecor, setDecor, curveLength, reshapeText, textGrips, addPin, addText, deletePin, emptyNotes, findPin, gridSegments, notesOf, pathKm, travelTime, TRAVEL } from '../src/gen/notes';
 import { DEFAULT_PARAMS, KM_PER_CELL } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { parseProject, serializeProject } from '../src/io/project';
@@ -248,5 +248,49 @@ describe('reshaping area names', () => {
     t.pts = reshapeText(t.pts, 2, [40, 70], w.params.width, w.params.height);
     const back = (await parseProject(JSON.stringify(await serializeProject(w)))).world;
     expect(back.notes?.texts[0].pts).toEqual(t.pts);
+  });
+});
+
+describe('moving and deleting generated decorations', () => {
+  const items = [
+    { kind: 'windmill', x: 50, y: 40, variant: 0 },
+    { kind: 'church', x: 70, y: 41, variant: 1 },
+    { kind: 'ship', x: 90, y: 12, variant: 0 },
+  ];
+  it('drops deleted ones and moves moved ones, keeping where they were generated', () => {
+    const n = emptyNotes();
+    setDecor(n, 'windmill', 50, 40, [55, 44.26]);
+    setDecor(n, 'ship', 90, 12, null);
+    const out = applyDecor(items, n.decor);
+    expect(out.map((d) => d.kind)).toEqual(['windmill', 'church']);
+    expect(out[0]).toMatchObject({ x: 55, y: 44.3, ox: 50, oy: 40 });
+    expect(out[1]).toMatchObject({ x: 70, y: 41, ox: 70, oy: 41 });
+  });
+  it('moves the same decoration again without piling up edits, and putting it back drops the edit', () => {
+    const n = emptyNotes();
+    setDecor(n, 'windmill', 50, 40, [55, 44]);
+    setDecor(n, 'windmill', 50, 40, [60, 45]);
+    expect(n.decor).toHaveLength(1);
+    setDecor(n, 'windmill', 50, 40, [50, 40]);
+    expect(n.decor).toHaveLength(0);
+  });
+  it('ignores an edit whose decoration is no longer generated', () => {
+    const n = emptyNotes();
+    setDecor(n, 'tower', 10, 10, null);
+    expect(applyDecor(items, n.decor)).toHaveLength(3);
+  });
+  it('is one undo step, survives the project file, and drops malformed edits', async () => {
+    const doc = new MapDoc(generateWorld(params));
+    doc.begin();
+    setDecor(notesOf(doc.world), 'church', 70, 41, [72, 43]);
+    expect(doc.commit('Move church', { kind: 'meta' })).toBe(true);
+    doc.undo();
+    expect(doc.world.notes?.decor ?? []).toHaveLength(0);
+    doc.redo();
+    expect(doc.world.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43 }]);
+    const o = JSON.parse(JSON.stringify(await serializeProject(doc.world)));
+    o.notes.decor.push({ kind: 'dragon', ox: 1, oy: 1 }, { kind: 'ship', ox: 5, oy: 5, x: 9999, y: 1 }, { kind: 'ship', ox: -3, oy: 2 }, 7);
+    const back = (await parseProject(JSON.stringify(o))).world;
+    expect(back.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43 }]);
   });
 });

@@ -25,6 +25,9 @@ function fakeRenderer(): Renderer {
     placed: [],
     placedNotes: [],
     placedFeatures: [],
+    decorAt: (wx: number, wy: number) => (Math.hypot(wx - 30, wy - 20) < 2 ? { kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 } } : null),
+    findDecor: () => ({ kind: 'windmill', ox: 30, oy: 20, x: 30, y: 20, box: { x0: 28, y0: 18, x1: 32, y1: 22 } }),
+    highlightDecor: null,
     viewSize: { width: 800, height: 600 },
     fitZoom: () => 4,
     screenToWorld: (sx: number, sy: number) => [(sx - r.camera.x) / r.camera.zoom, (sy - r.camera.y) / r.camera.zoom],
@@ -41,6 +44,7 @@ function setup(opts: { busy?: boolean } = {}) {
   const doc = new MapDoc(structuredClone(world));
   const renderer = fakeRenderer();
   const toasts: string[] = [];
+  const picked: string[] = [];
   const host: ToolHost = {
     doc,
     renderer,
@@ -55,6 +59,7 @@ function setup(opts: { busy?: boolean } = {}) {
     inspectFeature() {},
     inspectPin() {},
     inspectText() {},
+    inspectDecor: (...a) => void picked.push(a.slice(0, 3).join(',')),
     closeInspector() {},
   };
   const optionsBar = document.createElement('div');
@@ -63,7 +68,7 @@ function setup(opts: { busy?: boolean } = {}) {
   attachCamera(renderer, tools.hooks());
   const fire = (type: string, x: number, y: number, more: Partial<PointerEventInit> = {}) =>
     renderer.canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, ...more }));
-  return { doc, renderer, tools, toasts, fire };
+  return { doc, renderer, tools, toasts, fire, picked };
 }
 
 /** A screen point over dry land (the pin and town tools need none, the level tool does). */
@@ -204,5 +209,44 @@ describe('level tool drainage option', () => {
     expect(localStorage.getItem('fmg.levelDrain')).toBe('0');
     expect(setup().tools.levelDrain).toBe(false);
     localStorage.removeItem('fmg.levelDrain');
+  });
+});
+
+describe('moving a generated decoration', () => {
+  it('opens its card on a click and changes nothing', () => {
+    const { doc, tools, fire, picked } = setup();
+    tools.setTool('select');
+    fire('pointerdown', 120, 80);
+    fire('pointerup', 120, 80);
+    expect(picked).toEqual(['windmill,30,20']);
+    expect(doc.undoLabel).toBeUndefined();
+  });
+
+  it('moves it with one undo step, and undo puts it back', () => {
+    const { doc, tools, fire, picked, toasts } = setup();
+    tools.setTool('select');
+    fire('pointerdown', 120, 80);
+    const [lx, ly] = landPoint();
+    for (let i = 1; i <= 6; i++) fire('pointermove', 120 + ((lx - 120) * i) / 6, 80 + ((ly - 80) * i) / 6);
+    fire('pointerup', lx, ly);
+    expect(picked).toEqual([]);
+    expect(toasts).toEqual([]);
+    expect(doc.undoLabel).toBe('Move windmill');
+    expect(doc.world.notes?.decor).toEqual([{ kind: 'windmill', ox: 30, oy: 20, x: lx / 4, y: ly / 4 }]);
+    doc.undo();
+    expect(doc.world.notes?.decor ?? []).toHaveLength(0);
+  });
+
+  it('does not drop a windmill into the sea, and says why', () => {
+    const { doc, tools, fire, toasts } = setup();
+    tools.setTool('select');
+    const W = world.params.width;
+    let sea: [number, number] | null = null;
+    for (let y = 2; y < world.params.height - 2 && !sea; y++) for (let x = 2; x < W - 2; x++) if (world.hydro.water[y * W + x] !== 0) { sea = [x, y]; break; }
+    fire('pointerdown', 120, 80);
+    for (let i = 1; i <= 6; i++) fire('pointermove', 120 + ((sea![0] * 4 - 120) * i) / 6, 80 + ((sea![1] * 4 - 80) * i) / 6);
+    fire('pointerup', sea![0] * 4, sea![1] * 4);
+    expect(doc.undoLabel).toBeUndefined();
+    expect(toasts.join()).toMatch(/dry land/);
   });
 });

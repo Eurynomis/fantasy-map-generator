@@ -110,6 +110,22 @@ export function retarget(natural: NaturalWorld, political: Pick<Political, 'sett
   const { width: W } = natural.params;
   const settlements = political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === LAND);
   const kingdoms = political.kingdoms;
+  // A capital the sea has taken passes to its realm's biggest remaining town (else village, fort).
+  // A realm with nobody left keeps no seat (capital -1) and no land, instead of pointing at a settlement that is gone.
+  const kept = new Set(settlements.map((s) => s.id));
+  const rank = { capital: 0, town: 0, village: 1, fort: 2 } as const;
+  for (const k of kingdoms) {
+    if (k.capital < 0 || kept.has(k.capital)) continue;
+    const heir = settlements
+      .filter((s) => s.kingdom === k.id && s.kind !== 'capital')
+      .sort((a, b) => rank[a.kind] - rank[b.kind] || b.population - a.population || a.id - b.id)[0];
+    if (heir) {
+      heir.kind = 'capital';
+      k.capital = heir.id;
+    } else {
+      k.capital = -1;
+    }
+  }
   const territory = computeTerritory(natural, kingdoms, settlements);
   for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
   return { settlements, kingdoms, territory };

@@ -151,3 +151,39 @@ describe('political edits', () => {
     expect(world.political.kingdoms.some((kk) => kk.capital === s.id)).toBe(false);
   });
 });
+
+describe('the sea takes a capital', () => {
+  const sink = (world: ReturnType<typeof generateWorld>, x: number, y: number) => {
+    for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) world.heights[(y + dy) * W + x + dx] = -0.5;
+  };
+
+  it('passes the seat to the realm\'s biggest remaining town, and the map still saves and opens', async () => {
+    const { serializeProject, deserializeProject } = await import('../src/io/project');
+    const world = generateWorld(params);
+    const k = world.political.kingdoms.find((kk) => world.political.settlements.some((s) => s.kingdom === kk.id && s.kind !== 'capital'))!;
+    const cap = world.political.settlements.find((s) => s.id === k.capital)!;
+    sink(world, cap.x, cap.y);
+    const next = rederiveWorld(world);
+    expect(next.political.settlements.some((s) => s.id === cap.id)).toBe(false);
+    const newCap = next.political.settlements.find((s) => s.id === next.political.kingdoms[k.id].capital);
+    expect(newCap).toBeDefined();
+    expect(newCap!.kind).toBe('capital');
+    expect(next.political.settlements.filter((s) => s.kind === 'capital')).toHaveLength(next.political.kingdoms.filter((kk) => kk.capital >= 0).length);
+    const back = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(next))));
+    expect(back.world.political.kingdoms.length).toBe(next.political.kingdoms.length);
+  });
+
+  it('a realm with nobody left has no seat (-1), never a missing settlement, and the map still opens', async () => {
+    const { serializeProject, deserializeProject } = await import('../src/io/project');
+    const world = generateWorld(params);
+    const k = world.political.kingdoms[0];
+    // Leave the realm with only its capital, then sink that.
+    world.political.settlements = world.political.settlements.filter((s) => s.kingdom !== k.id || s.id === k.capital);
+    const cap = world.political.settlements.find((s) => s.id === k.capital)!;
+    sink(world, cap.x, cap.y);
+    const next = rederiveWorld(world);
+    expect(next.political.kingdoms[0].capital).toBe(-1);
+    const back = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(next))));
+    expect(back.world.political.kingdoms[0].capital).toBe(-1);
+  });
+});

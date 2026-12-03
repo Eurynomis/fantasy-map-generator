@@ -290,14 +290,14 @@ function readNotes(v: unknown, params: MapParams): Notes | undefined {
 /** Every kingdom needs a capital settlement; every capital belongs to exactly one kingdom. */
 function repairCapitals(settlements: Settlement[], kingdoms: Kingdom[]): void {
   const byId = new Map(settlements.map((s) => [s.id, s]));
-  for (let i = kingdoms.length - 1; i >= 0; i--) {
-    if (!byId.has(kingdoms[i].capital)) throw new ProjectError(`The kingdom “${kingdoms[i].name}” has no capital settlement.`);
-  }
+  // A realm whose capital is gone (the sea took it before older versions passed the seat on) is kept
+  // without a seat and without land, as it was on screen, rather than making the whole map unreadable.
+  for (const k of kingdoms) if (!byId.has(k.capital)) k.capital = -1;
   const owned = new Set(kingdoms.map((k) => k.capital));
   for (const s of settlements) {
     if (s.kind === 'capital' && !owned.has(s.id)) s.kind = 'town';
   }
-  for (const k of kingdoms) byId.get(k.capital)!.kind = 'capital';
+  for (const k of kingdoms) if (k.capital >= 0) byId.get(k.capital)!.kind = 'capital';
 }
 
 function obj(v: unknown, what: string): Obj {

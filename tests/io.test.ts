@@ -210,9 +210,19 @@ describe('project files', () => {
     await reject((f) => (f.heights = 'AAAA'), /heights/);
     await reject((f) => ((f.params as Record<string, unknown>).width = 'wide'), /width/);
     await reject((f) => delete f.settlements, /settlements/);
-    await reject((f) => ((f.kingdoms as Record<string, unknown>[])[0].capital = 987654), /no capital/);
     await reject((f) => ((f.settlements as Record<string, unknown>[])[0].kind = 'castle'), /unknown type/);
     await reject((f) => ((f.settlements as Record<string, unknown>[])[0].x = 99999), /settlement x/);
+  });
+
+  it('opens a map whose realm lost its capital (saved by older versions) with that realm left without a seat', async () => {
+    const file = JSON.parse(JSON.stringify(await serializeProject(generateWorld(params)))) as { kingdoms: { capital: number }[] };
+    file.kingdoms[0].capital = 987654;
+    const { world } = await deserializeProject(file);
+    expect(world.political.kingdoms[0].capital).toBe(-1);
+    expect(world.political.kingdoms[1].capital).toBeGreaterThanOrEqual(0);
+    // And it can be saved and opened again.
+    const again = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(world))));
+    expect(again.world.political.kingdoms[0].capital).toBe(-1);
   });
 
   it('clamps out-of-range settings and repairs stray capitals', async () => {

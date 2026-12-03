@@ -43,6 +43,8 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
   const pNoise = makeNoise(rng.fork('p-noise'));
   const s = 1 / H;
 
+  const tune = params.tuning;
+  const tOff = (tune?.temperature ?? 0) * 10;
   const latOf = (y: number) => latTop + (latBottom - latTop) * (y / (H - 1));
 
   // --- distance to ocean (BFS) ---
@@ -81,7 +83,7 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
     for (let x = 0; x < W; x++) {
       const c = y * W + x;
       const alt = Math.max(0, heights[c]) * 4.2; // km
-      temperature[c] = tSea - alt * 6.5 + fbm(tNoise, x * s * 3, y * s * 3, 3) * 2.5;
+      temperature[c] = tSea - alt * 6.5 + fbm(tNoise, x * s * 3, y * s * 3, 3) * 2.5 + tOff;
     }
   }
 
@@ -125,6 +127,14 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
   // Soften the row-by-row sweep.
   let smooth: Float32Array = precip;
   for (let i = 0; i < 2; i++) smooth = blurVertical(smooth, W, H);
+
+  // Moisture slider: dry ↔ wet scales the rainfall (×0.4 … ×2.5).
+  if (tune?.moisture) {
+    const f = 2 ** (1.3 * tune.moisture);
+    const scaled = new Float32Array(N);
+    for (let c = 0; c < N; c++) scaled[c] = smooth[c] * f;
+    smooth = scaled;
+  }
 
   const moisture = new Float32Array(N);
   for (let c = 0; c < N; c++) moisture[c] = clamp(smooth[c] / 0.95, 0, 1);

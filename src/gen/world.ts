@@ -101,7 +101,11 @@ export function deriveNatural(
 ): NaturalWorld {
   const { width: W, height: H } = params;
   const climate = computeClimate(params, heights);
-  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity, springs, { autoLakes: params.autoLakes, seeds: lakeSeeds });
+  const hydro = computeHydrology(heights, W, H, climate.precip, params.riverDensity * 3 ** (params.tuning?.rivers ?? 0), springs, {
+    autoLakes: params.autoLakes,
+    seeds: lakeSeeds,
+    depthScale: 2 ** (-1.5 * (params.tuning?.rivers ?? 0)),
+  });
   const biome = classifyBiomes(params, heights, climate, hydro, biomeOverride);
   return { params, heights, biomeOverride, springs, lakeSeeds, climate, hydro, biome };
 }

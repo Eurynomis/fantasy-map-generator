@@ -102,6 +102,7 @@ export function computeHydrology(
   const filled1 = priorityFlood(heights, water, W, H);
   const minArea = lakeMinArea(N);
   const auto = lakeOpts.autoLakes !== false;
+  const lakeDepth = LAKE_MIN_DEPTH * (lakeOpts.depthScale ?? 1);
   const seeds = new Set(lakeOpts.seeds ?? []);
   const work = Float32Array.from(heights);
   const lakeComps: { cells: number[]; level: number }[] = [];
@@ -136,9 +137,9 @@ export function computeHydrology(
       }
     }
     const depth = level - heights[pit];
-    if (seeded || (auto && cells.length >= minArea && depth >= LAKE_MIN_DEPTH)) {
+    if (seeded || (auto && cells.length >= minArea && depth >= lakeDepth)) {
       lakeComps.push({ cells, level });
-    } else if (depth < LAKE_MIN_DEPTH && heights[pit] >= 0) {
+    } else if (depth < lakeDepth && heights[pit] >= 0) {
       breach(work, filled1, water, W, H, pit, cells.length);
     } else {
       // Small but deep, or below sea level: fill it.
@@ -266,6 +267,8 @@ export function lakeMinArea(cells: number): number {
 export interface LakeOptions {
   /** false: only hand-drawn lakes (seeds) hold water. Default true. */
   autoLakes?: boolean;
+  /** Multiplies the depth a depression needs to become a lake (below 1: more lakes). */
+  depthScale?: number;
   /** Cells inside hand-drawn lakes: their depression is always a lake. */
   seeds?: readonly number[];
 }

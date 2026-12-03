@@ -1,6 +1,7 @@
 import { clamp, DX4, DY4, smoothstep } from '../core/grid';
 import { createRng } from '../core/random';
 import { NO_OVERRIDE } from './biomes';
+import { normalizeTuning, type Tuning } from './params';
 import { generatePolitical } from './political';
 import { fbm, makeNoise, ridged } from './noise';
 import { deriveNatural, retarget, type World } from './world';
@@ -31,6 +32,8 @@ export interface RerollOptions {
    * everything is drawn again. Drawn rivers and lakes, pins, names and painted borders stay either way.
    */
   keep?: boolean;
+  /** The Re-roll sliders. Given (even empty), they replace the map's tuning; absent, the map's own stays. */
+  tuning?: Tuning;
   /** Which roll this is: the same world and key give the same result. */
   key: string;
 }
@@ -46,7 +49,12 @@ export function rerollWorld(input: World, o: RerollOptions): World {
   const world: World = keep ? input : { ...input, biomeOverride: new Uint8Array(input.biomeOverride.length).fill(NO_OVERRIDE), sculpt: undefined };
   const params = { ...world.params };
   if (o.climate) params.climateRoll = (params.climateRoll ?? 0) + 1;
-  const heights = o.terrain ? rerollHeights(world, o.key) : world.heights.slice();
+  if (o.tuning) {
+    const t = normalizeTuning(o.tuning);
+    if (t) params.tuning = t;
+    else delete params.tuning;
+  }
+  const heights = o.terrain ? rerollHeights({ ...world, params }, o.key) : world.heights.slice();
   const natural = deriveNatural(params, heights, world.biomeOverride.slice(), [...world.springs], [...(world.lakeSeeds ?? [])]);
   const political = o.realms
     ? generatePolitical({ ...natural, params: { ...params, seed: `${params.seed}#realms${o.key}` } })
@@ -109,7 +117,14 @@ export function rerollHeights(world: World, key: string): Float32Array {
   const off = rng.fork('offset');
   const ox = off.range(-40, 40);
   const oy = off.range(-40, 40);
-  const ridgeAmt = off.range(0.4, 0.65);
+  const tune = world.params.tuning;
+  const rug = tune?.ruggedness ?? 0;
+  // Ridges run along the chosen direction by stretching the noise the other way.
+  const stretch = tune?.direction ? 1.9 : 1;
+  const sx = tune?.direction === 'ns' ? stretch : tune?.direction === 'ew' ? 1 / stretch : 1;
+  const sy = tune?.direction === 'ns' ? 1 / stretch : tune?.direction === 'ew' ? stretch : 1;
+  const ridgeAmt = off.range(0.4, 0.65) * (1 + 0.8 * rug);
+  const detailAmt = 0.22 * (1 + 0.6 * rug);
   const reach = Math.max(8, Math.min(W, H) * 0.09);
   const s = 1 / H;
 
@@ -123,12 +138,24 @@ export function rerollHeights(world: World, key: string): Float32Array {
     const inland = smoothstep(0, reach, dist[c]);
     const big = fbm(bigN, nx * 2.2 + ox, ny * 2.2 + oy, 3);
     const detail = fbm(detailN, nx * 5 + ox, ny * 5 + oy, 6, 2, 0.47);
-    const rid = ridged(ridgeN, nx * 3.4 + ox, ny * 3.4 + oy, 5);
-    score[c] = inland * 0.55 + big * 0.25 * inland + detail * 0.22 + rid * rid * ridgeAmt * inland;
+    const rid = ridged(ridgeN, nx * 3.4 * sx + ox, ny * 3.4 * sy + oy, 5);
+    score[c] = inland * 0.55 + big * 0.25 * inland + detail * detailAmt + rid * rid * ridgeAmt * inland;
   }
   const order = Int32Array.from(land).sort((a, b) => score[a] - score[b] || a - b);
   const heightsSorted = Float32Array.from(land, (c) => old[c]).sort();
-  for (let r = 0; r < order.length; r++) out[order[r]] = heightsSorted[r];
+  // Mountain amount: the quantile each rank draws its height from shifts up (more high ground) or down.
+  const amount = tune?.mountains ?? 0;
+  const last = order.length - 1;
+  const kq = 2 ** (1.5 * amount);
+  for (let r = 0; r < order.length; r++) {
+    const i = amount ? Math.min(last, Math.round((1 - (1 - r / last) ** kq) * last)) : r;
+    out[order[r]] = heightsSorted[i];
+  }
+  // Ruggedness also lifts (or flattens) the whole range: peaks stay at their top, the slopes below them rise or sink.
+  if (rug) {
+    const e = 2 ** (-0.6 * rug);
+    for (const c of land) out[c] = Math.max(0, out[c]) ** e;
+  }
 
   // Hand-shaped ground stays, and melts into the new ground over a few cells.
   const sc = world.sculpt;

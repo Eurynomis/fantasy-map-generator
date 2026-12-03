@@ -71,6 +71,7 @@ export function classifyBiomes(
   const noise = makeNoise(createRng(params.seed).fork('biome-noise'));
   const s = 1 / H;
   const T = hydro.riverThreshold;
+  const forest = params.tuning?.forest ?? 0;
 
   for (let c = 0; c < N; c++) {
     if (hydro.water[c] === OCEAN) {
@@ -95,10 +96,10 @@ export function classifyBiomes(
     else if (t < 5) b = m + jitter < 0.22 ? B.TUNDRA : B.TAIGA;
     else if (t < 19) {
       const mm = m + jitter;
-      b = mm < 0.13 ? B.DESERT : mm < 0.27 ? B.STEPPE : mm < 0.45 ? B.GRASSLAND : mm < 0.78 ? B.TEMPERATE_FOREST : B.TEMPERATE_RAINFOREST;
+      b = mm < 0.13 ? B.DESERT : mm < 0.27 ? B.STEPPE : mm < 0.45 - forest * 0.2 ? B.GRASSLAND : mm < 0.78 ? B.TEMPERATE_FOREST : B.TEMPERATE_RAINFOREST;
     } else {
       const mm = m + jitter;
-      b = mm < 0.2 ? B.DESERT : mm < 0.38 ? B.SAVANNA : mm < 0.68 ? B.TROPICAL_FOREST : B.RAINFOREST;
+      b = mm < 0.2 ? B.DESERT : mm < 0.38 - forest * 0.15 ? B.SAVANNA : mm < 0.68 ? B.TROPICAL_FOREST : B.RAINFOREST;
     }
 
     // Wetlands: low, flat ground that is wet or soaked by a large river nearby.

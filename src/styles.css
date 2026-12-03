@@ -270,6 +270,22 @@ button {
   line-height: 1.3;
 }
 
+.tune-row.disabled {
+  opacity: 0.5;
+}
+
+.tune-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tune-themes {
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
 .field-label + input,
 .field-label + select,
 .field-label + .seed-row {

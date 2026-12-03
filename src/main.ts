@@ -13,7 +13,7 @@ import { BIOMES } from './gen/biomes';
 import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
-import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, type MapParams } from './gen/params';
+import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, normalizeTuning, type MapParams, type Tuning } from './gen/params';
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import { GRID_KM, notesOf, type GridType, type Notes } from './gen/notes';
 import { buildHelp, runGuide, shouldShowGuide } from './ui/help';
@@ -36,6 +36,7 @@ import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from 
 import { attachCamera } from './ui/camera';
 import { Inspector } from './ui/inspector';
 import { Tools } from './ui/tools';
+import { createTuningPanel } from './ui/tuning-panel';
 import { hashChanges, initialPanelOpen, readHash, writeHash } from './ui/url';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -382,8 +383,32 @@ const rerollKeep = $<HTMLInputElement>('rr-keep');
 const keepNote = $('rr-keep-note');
 const rerollBtn = $<HTMLButtonElement>('btn-reroll-terrain');
 const rerollNote = $('rr-claims-note');
+// The sliders always show what the current map was drawn with (undo and opening a map move them back).
+const tuningPanel = createTuningPanel($('rr-tune'), () => syncRerollBtn());
+let seenTuning = '';
+/** The sliders as they will be applied: ground-only sliders keep the map's own values when the ground is not redrawn. */
+const effectiveTuning = (): Tuning | undefined => {
+  const t = { ...(tuningPanel.get() ?? {}) };
+  if (!rerollBoxes.terrain.checked) {
+    const own = doc.world.params.tuning;
+    for (const k of ['mountains', 'ruggedness'] as const) {
+      if (own?.[k]) t[k] = own[k];
+      else delete t[k];
+    }
+    if (own?.direction) t.direction = own.direction;
+    else delete t.direction;
+  }
+  return normalizeTuning(t);
+};
 const syncRerollBtn = () => {
-  rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked);
+  const mapTuning = JSON.stringify(doc.world.params.tuning ?? null);
+  if (mapTuning !== seenTuning) {
+    seenTuning = mapTuning;
+    tuningPanel.set(doc.world.params.tuning);
+  }
+  tuningPanel.setTerrainEnabled(rerollBoxes.terrain.checked);
+  const slidersDiffer = JSON.stringify(effectiveTuning() ?? null) !== mapTuning;
+  rerollBtn.disabled = !(rerollBoxes.terrain.checked || rerollBoxes.climate.checked || rerollBoxes.realms.checked || slidersDiffer);
   // Painted borders belong to the old realms: ticking "Towns and realms" clears them, so say so first.
   rerollNote.hidden = !(rerollBoxes.realms.checked && hasPaintedBorders(doc.world));
   keepNote.hidden = rerollKeep.checked || !hasPaintedWork(doc.world);
@@ -396,15 +421,15 @@ const rollBase = Math.random().toString(36).slice(2, 8);
 let terrainRolls = 0;
 rerollBtn.addEventListener('click', () => {
   inspector.close();
-  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, keep: rerollKeep.checked, key: `${rollBase}-${++terrainRolls}` };
-  if (!reroll.terrain && !reroll.climate && !reroll.realms) return;
+  const reroll: RerollOptions = { terrain: rerollBoxes.terrain.checked, climate: rerollBoxes.climate.checked, realms: rerollBoxes.realms.checked, keep: rerollKeep.checked, tuning: effectiveTuning() ?? {}, key: `${rollBase}-${++terrainRolls}` };
+  if (rerollBtn.disabled) return;
   busy('Drawing the land again…', async () => {
     const hadPaint = reroll.realms && hasPaintedBorders(doc.world);
     const clears = reroll.keep === false && hasPaintedWork(doc.world);
     const world = await worldJob({ op: 'reroll', world: doc.world, reroll });
     // One undo step; the new ground is generated, not hand-shaped, so a later re-roll may change it again.
     doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false, clearSculpt: reroll.keep === false });
-    const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ');
+    const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ') || 'sliders';
     const cleared = clears ? ' The biomes you painted and the ground you shaped were cleared.' : '';
     toast(
       hadPaint ? `Re-rolled the ${what} on the same coastline. The borders you painted were cleared with the old realms.${cleared} Ctrl+Z brings them back.` : `Re-rolled the ${what} on the same coastline.${cleared} Ctrl+Z undoes it.`,

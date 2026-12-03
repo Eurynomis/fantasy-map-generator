@@ -3,7 +3,7 @@ import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
 import { readArms } from '../gen/heraldry';
 import { GOVERNMENTS, ROLES, type Government, type Role } from '../gen/realm-info';
-import type { MapParams } from '../gen/params';
+import { normalizeTuning, type MapParams, type Tuning } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
 import { DECOR_KINDS, emptyNotes, GRID_KM, MAX_DECOR_EDITS, PIN_KINDS, PIN_TITLES, type DecorEdit, type DecorKind, type Notes, type PinKind } from '../gen/notes';
 import { deriveNatural, retarget, type World } from '../gen/world';
@@ -179,8 +179,16 @@ function readParams(v: unknown): MapParams {
     settlementDensity: num('settlementDensity', 0.1, 3, 1),
     // Stored only when off (the default is on), so older files round-trip unchanged.
     ...(p.autoLakes === false ? { autoLakes: false } : {}),
+    ...tuningField(p.tuning),
     ...(typeof p.climateRoll === 'number' && Number.isInteger(p.climateRoll) && p.climateRoll > 0 && p.climateRoll < 1e6 ? { climateRoll: p.climateRoll } : {}),
   };
+}
+
+/** Optional Re-roll sliders: unknown or out-of-range values are clamped or dropped, never fatal. */
+function tuningField(v: unknown): { tuning?: Tuning } {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const t = normalizeTuning(v as Tuning);
+  return t ? { tuning: t } : {};
 }
 
 function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; kingdoms: Kingdom[] } {

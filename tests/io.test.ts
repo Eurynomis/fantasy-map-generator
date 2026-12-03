@@ -248,9 +248,9 @@ describe('history and the modified flag', () => {
     expect(doc.modified).toBe(false);
     doc.undo();
     expect(doc.modified).toBe(true);
-    doc.replace(generateWorld({ ...params, seed: 'other' }), 'Generate');
+    doc.reset(generateWorld({ ...params, seed: 'other' }));
     expect(doc.modified).toBe(false);
-    doc.replace(blankWorld(params), 'Blank', { edited: true });
+    doc.reset(blankWorld(params), { edited: true });
     expect(doc.modified).toBe(true);
   });
 

@@ -214,13 +214,17 @@ export class MapDoc {
     this.emit('all');
   }
 
-  /** Forget all history (e.g. after loading a project). */
-  reset(world: World): void {
+  /**
+   * Switch to another map (generate, blank, open): all history is forgotten,
+   * undo and redo both, because steps of one map must never be applied to another.
+   * `edited` says whether the new map counts as user work.
+   */
+  reset(world: World, opts: { edited?: boolean } = {}): void {
     this.undoStack = [];
     this.redoStack = [];
     this.snapshot = null;
     this.world = world;
-    this.modified = false;
+    this.modified = opts.edited ?? false;
     this.emit('all');
   }
 

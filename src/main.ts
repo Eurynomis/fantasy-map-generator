@@ -292,7 +292,7 @@ function readControls(): MapParams {
   };
 }
 
-function regenerate(next: MapParams, label = 'Generate world'): void {
+function regenerate(next: MapParams, _label = 'Generate world'): void {
   inspector.close();
   busy('Shaping the world…', async () => {
     const hadWork = doc.modified;
@@ -301,8 +301,8 @@ function regenerate(next: MapParams, label = 'Generate world'): void {
     lastGenMs = performance.now() - t0;
     // A new world is a new map: the one on screen keeps its own place in My maps.
     world.mapId = newMapId();
-    doc.replace(world, label);
-    if (hadWork) toast('The map you edited is kept in My maps (or press Ctrl+Z to step back to it).', 6000);
+    doc.reset(world);
+    if (hadWork) toast('The map you edited is kept in My maps (press O to open it again).', 6000);
   });
 }
 
@@ -337,7 +337,7 @@ $('btn-blank').addEventListener('click', () => {
     const hadWork = doc.modified;
     const blank = await worldJob({ op: 'blank', params: { ...readControls() } });
     blank.mapId = newMapId();
-    doc.replace(blank, 'Blank map', { edited: true });
+    doc.reset(blank, { edited: true });
     tools.setTool('raise');
     toast(
       hadWork
@@ -636,11 +636,11 @@ async function downloadProject(): Promise<void> {
 }
 
 /** Show a world that came from My maps or a file (it is its own map, with its own id). */
-async function showWorld(world: World, style: string | undefined, label: string): Promise<void> {
+async function showWorld(world: World, style: string | undefined, _label: string): Promise<void> {
   inspector.close();
   if (style) adoptStyle(styleById(style));
   await renderInWorker(world);
-  doc.replace(world, label);
+  doc.reset(world);
   renderer.fit();
 }
 

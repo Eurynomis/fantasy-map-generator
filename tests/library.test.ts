@@ -86,18 +86,37 @@ describe('My maps (IndexedDB)', () => {
   });
 });
 
-describe('map identity in the undo history', () => {
-  it('undoing past a new world goes back to the old map, so its edits are kept in its own slot', () => {
+describe('switching maps forgets the history', () => {
+  const edited = () => {
     const doc = new MapDoc({ ...structuredClone(world), mapId: 'old' });
     doc.begin();
     doc.world.title = 'Edited';
-    doc.commit('Rename map', { kind: 'meta' });
-    doc.replace({ ...structuredClone(world), mapId: 'new' }, 'Generate world');
-    expect(doc.world.mapId).toBe('new');
+    doc.commit('New arms for Kingdom of Varorith', { kind: 'meta' });
     doc.undo();
-    expect(doc.world.mapId).toBe('old');
-    expect(doc.world.title).toBe('Edited');
-    doc.redo();
-    expect(doc.world.mapId).toBe('new');
+    return doc;
+  };
+
+  it('clears undo and redo, and tells the listeners, when another map is opened', () => {
+    const doc = edited();
+    expect(doc.canRedo).toBe(true);
+    expect(doc.redoLabel).toContain('New arms');
+    let fired = 0;
+    doc.onChange(() => fired++);
+    doc.reset({ ...structuredClone(world), mapId: 'other' });
+    expect(fired).toBe(1);
+    expect(doc.canUndo).toBe(false);
+    expect(doc.canRedo).toBe(false);
+    expect(doc.redoLabel).toBeUndefined();
+    expect(doc.world.mapId).toBe('other');
+    expect(doc.undo()).toBe(false);
+    expect(doc.redo()).toBe(false);
+    expect(doc.modified).toBe(false);
+  });
+
+  it('a blank map counts as work but has no history', () => {
+    const doc = edited();
+    doc.reset({ ...structuredClone(world), mapId: 'blank' }, { edited: true });
+    expect(doc.canUndo || doc.canRedo).toBe(false);
+    expect(doc.modified).toBe(true);
   });
 });

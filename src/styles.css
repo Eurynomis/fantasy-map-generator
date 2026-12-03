@@ -251,6 +251,17 @@ button {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+.print-row {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  gap: 8px;
+}
+
+.print-row select {
+  padding-left: 6px;
+  padding-right: 4px;
+}
+
 .field-help {
   display: block;
   margin: 0 0 5px;

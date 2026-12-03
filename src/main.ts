@@ -21,12 +21,13 @@ import type { RenderBuild } from './render/build';
 import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
 import { runRoadsJob, runWorldJob } from './worker/client';
-import { Renderer, type LayerVisibility } from './render/renderer';
+import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
 import { MapLibrary, newMapId, whenEdited } from './io/library';
 import { PlaceSearch } from './ui/search';
+import { bestOrientation, buildPdf, printLayout, type Orientation, type Paper, type PrintLayout } from './io/pdf';
 import { LibraryDialog } from './ui/library';
 import { downloadBlob, slug } from './io/download';
 import { encodeGray16Png, heightmapToUint16, type HeightRange } from './io/png16';
@@ -811,6 +812,58 @@ $('btn-png').addEventListener('click', () =>
     if (!blob) throw new Error('your browser could not create an image this large — choose a smaller size');
     downloadBlob(blob, `${slug(doc.world.title)}-${width}x${height}.png`);
     toast(width < want - 2 ? `PNG saved at ${width} × ${height} (limited from ${want} px for memory).` : `PNG saved — ${width} × ${height} px.`, 5000);
+  }),
+);
+
+// ---------- print (PDF) ----------
+const inPaper = $<HTMLSelectElement>('in-paper');
+const inOrient = $<HTMLSelectElement>('in-orient');
+const inMargin = $<HTMLSelectElement>('in-margin');
+/** Phones and tablets refuse canvases much over 16 megapixels (iOS): print those at a lower dpi. */
+const printMaxPixels = () => (matchMedia('(pointer: coarse)').matches ? 16_000_000 : MAX_EXPORT_PIXELS);
+
+function currentPrintLayout(): PrintLayout {
+  const { width, height } = doc.world.params;
+  return printLayout(inPaper.value as Paper, inOrient.value as Orientation, Number(inMargin.value), width, height);
+}
+
+function updatePrintInfo(): void {
+  const L = currentPrintLayout();
+  const cm = (mm: number) => (mm / 10).toFixed(1);
+  const fits = L.pxW * L.pxH <= printMaxPixels();
+  const dpi = fits ? 300 : Math.floor(300 * Math.sqrt(printMaxPixels() / (L.pxW * L.pxH)));
+  $('print-info').textContent =
+    `${L.paper} ${L.orientation} (${L.pageW} × ${L.pageH} mm). The map prints ${cm(L.w)} × ${cm(L.h)} cm at ${dpi} dpi` +
+    (fits ? ` (${L.pxW} × ${L.pxH} px).` : ' — this device cannot make a bigger picture; a computer prints it at 300 dpi.');
+}
+for (const el of [inPaper, inOrient, inMargin]) el.addEventListener('change', updatePrintInfo);
+let orientChosen = false;
+inOrient.addEventListener('change', () => (orientChosen = true));
+$('print-box').addEventListener('toggle', () => {
+  // A wide map prints bigger across the sheet, a tall one up it (until you choose).
+  if (!orientChosen) inOrient.value = bestOrientation(doc.world.params.width, doc.world.params.height);
+  updatePrintInfo();
+});
+
+$('btn-pdf').addEventListener('click', () =>
+  busy('Rendering for print… 0%', async () => {
+    await document.fonts?.ready;
+    const L = currentPrintLayout();
+    const canvas = await renderer.renderExport(L.pxW, {
+      villages: inPngVillages.checked,
+      maxPixels: printMaxPixels(),
+      onProgress: (f) => (busyText.textContent = `Rendering for print… ${Math.round(f * 100)}%`),
+    });
+    busyText.textContent = 'Making the PDF…';
+    const { width, height } = canvas;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    canvas.width = canvas.height = 0;
+    if (!blob) throw new Error('your browser could not create a picture this large — try a smaller paper size');
+    const jpeg = new Uint8Array(await blob.arrayBuffer());
+    const pdf = buildPdf({ pageW: L.pageW, pageH: L.pageH, x: L.x, y: L.y, w: L.w, h: L.h, image: { jpeg, width, height }, title: doc.world.title });
+    downloadBlob(new Blob([pdf as BlobPart], { type: 'application/pdf' }), `${slug(doc.world.title)}-${L.paper}-${L.orientation}.pdf`);
+    const dpi = Math.round((width / L.w) * 25.4);
+    toast(`PDF saved — ${L.paper} ${L.orientation}, map ${(L.w / 10).toFixed(1)} × ${(L.h / 10).toFixed(1)} cm at ${dpi} dpi. Print at 100% (“actual size”).`, 6000);
   }),
 );
 

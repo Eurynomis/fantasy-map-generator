@@ -153,6 +153,39 @@
               <label class="check"><input id="in-png-villages" type="checkbox" checked /> Include village names</label>
               <button id="btn-png" class="btn btn-wide">Download PNG</button>
 
+              <details class="more" id="print-box">
+                <summary title="A PDF sized for paper at 300 dpi, ready to print">Print (PDF)</summary>
+                <div class="print-row">
+                  <label class="field">
+                    <span class="field-label">Paper</span>
+                    <select id="in-paper" title="ISO paper size">
+                      <option value="A4" selected>A4</option>
+                      <option value="A3">A3</option>
+                      <option value="A2">A2</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Orientation</span>
+                    <select id="in-orient" title="Landscape prints a wide map bigger">
+                      <option value="landscape" selected>Landscape</option>
+                      <option value="portrait">Portrait</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Margin</span>
+                    <select id="in-margin" title="White border round the map. Most home printers cannot print the last 3–5 mm of a sheet">
+                      <option value="0">None</option>
+                      <option value="5">5 mm</option>
+                      <option value="10" selected>10 mm</option>
+                      <option value="15">15 mm</option>
+                      <option value="20">20 mm</option>
+                    </select>
+                  </label>
+                </div>
+                <p id="print-info" class="field-help"></p>
+                <button id="btn-pdf" class="btn btn-wide">Download PDF</button>
+              </details>
+
               <details class="more">
                 <summary>Heightmap for game engines</summary>
                 <label class="field">

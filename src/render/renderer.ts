@@ -1309,13 +1309,13 @@ export class Renderer {
    */
   async renderExport(
     targetWidth: number,
-    opts: { villages: boolean; onProgress?: (fraction: number) => void },
+    opts: { villages: boolean; onProgress?: (fraction: number) => void; maxPixels?: number },
   ): Promise<HTMLCanvasElement> {
     const w = this.world;
     if (!w || !this.vectors) throw new Error('No map to export');
     const { width: W, height: H } = w.params;
     let scale = targetWidth / W;
-    const maxPixels = MAX_EXPORT_PIXELS;
+    const maxPixels = Math.min(MAX_EXPORT_PIXELS, opts.maxPixels ?? Infinity);
     if (W * H * scale * scale > maxPixels) scale = Math.sqrt(maxPixels / (W * H));
     const PW = Math.round(W * scale);
     const PH = Math.round(H * scale);

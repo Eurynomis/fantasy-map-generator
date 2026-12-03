@@ -22,6 +22,8 @@ const MARK: Record<PlaceKind, string> = {
   village: '○',
   fort: '■',
   realm: '⚑',
+  house: '♜',
+  fief: '⛶',
   range: '▲',
   forest: '♣',
   desert: '∴',
@@ -131,10 +133,10 @@ export class PlaceSearch {
     if (!w) return [];
     const r = this.host.renderer;
     // Rebuilt when the world, its features or its realm shapes are new objects.
-    const key = [w, r.features, r.realmShapes()];
+    const key = [w, r.features, r.realmShapes(), r.fiefShapes()];
     const same = Array.isArray(this.indexFor) && key.every((k, i) => (this.indexFor as unknown[])[i] === k);
     if (!this.index || !same) {
-      this.index = placeIndex(w, r.features, r.realmShapes());
+      this.index = placeIndex(w, r.features, r.realmShapes(), r.fiefShapes());
       this.indexFor = key;
     }
     return this.index;
@@ -144,7 +146,7 @@ export class PlaceSearch {
     const q = this.input.value;
     this.results = q.trim() ? searchPlaces(this.places(), q, 12) : [];
     this.active = 0;
-    if (!q.trim()) this.hint.textContent = 'Type part of a name: towns, realms, mountains, woods, seas, pins and area names. ↑ ↓ to choose, Enter to go there.';
+    if (!q.trim()) this.hint.textContent = 'Type part of a name: towns, realms, noble houses, fiefs, mountains, woods, seas, pins and area names. ↑ ↓ to choose, Enter to go there.';
     else if (!this.results.length) this.hint.textContent = `Nothing on this map is called “${q.trim()}”.`;
     else this.hint.textContent = '';
     this.hint.hidden = !this.hint.textContent;

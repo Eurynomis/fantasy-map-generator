@@ -130,6 +130,7 @@ describe('realm facts', () => {
       const r = defaultRole(world, s);
       if (s.kind === 'fort') expect(r).toBe('fortress');
       else if (s.kind === 'capital') expect(r).toBe('seat');
+      else if (world.political.houses?.some((h) => h.seat === s.id)) expect(r).toBe('houseSeat');
       else if (s.port) expect(['port', 'fishing']).toContain(r);
       else expect(['mining', 'market', 'farming']).toContain(r);
     }

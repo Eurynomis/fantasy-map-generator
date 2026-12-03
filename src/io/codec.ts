@@ -59,3 +59,16 @@ export async function decodeUint8(b64: string, length: number): Promise<Uint8Arr
   if (bytes.length !== length) throw new Error(`expected ${length} bytes, found ${bytes.length}`);
   return bytes;
 }
+
+export async function encodeInt16(a: Int16Array): Promise<string> {
+  if (!LITTLE_ENDIAN) throw new Error('Big-endian platforms are not supported');
+  return bytesToBase64(await deflate(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)));
+}
+
+export async function decodeInt16(b64: string, length: number): Promise<Int16Array> {
+  const bytes = await inflate(base64ToBytes(b64));
+  if (bytes.length !== length * 2) throw new Error(`expected ${length * 2} bytes, found ${bytes.length}`);
+  const out = new Int16Array(length);
+  new Uint8Array(out.buffer).set(bytes);
+  return out;
+}

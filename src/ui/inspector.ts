@@ -1,9 +1,17 @@
 import type { MapDoc } from '../edit/history';
 import {
+  addHouse,
+  canMoveToFief,
+  deleteHouse,
   deleteKingdom,
   deleteSettlement,
+  findHouse,
   findSettlement,
   foundKingdom,
+  freeSeats,
+  moveTownToFief,
+  realmHouses,
+  suggestHouseName,
   renameRealmPlaces,
   sampleRealmNames,
   setSettlementKind,
@@ -19,16 +27,17 @@ import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
 import { DECOR_NAMES, setDecor, type DecorKind, deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { KM_PER_CELL } from '../gen/params';
-import { armsOf, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
-import { defaultRole, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
+import { armsOf, cadetArms, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
+import { defaultRole, roleLabel, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
 import { armsCanvas, tinctureColor } from '../render/heraldry';
+import { courtOf, domainName, fiefStats, houseArms, houseColor, leaderLine, MAX_HOUSES_PER_REALM, rankTitle, type House } from '../gen/houses';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
  * a kingdom or the map title. Every change is one undoable step.
  */
 export class Inspector {
-  private target: { kind: 'settlement' | 'kingdom' | 'title' | 'feature' | 'pin' | 'text'; id: number } | { kind: 'decor'; id: 0; what: DecorKind; ox: number; oy: number } | null = null;
+  private target: { kind: 'settlement' | 'kingdom' | 'house' | 'title' | 'feature' | 'pin' | 'text'; id: number } | { kind: 'decor'; id: 0; what: DecorKind; ox: number; oy: number } | null = null;
   private at = { x: 0, y: 0 };
   /** "Update name to match" ticked: a new government renames a generated name. Kept across re-renders. */
   private matchName = true;
@@ -76,6 +85,13 @@ export class Inspector {
     this.render();
   }
 
+  /** A noble house and its fief. */
+  house(id: number, sx: number, sy: number): void {
+    this.target = { kind: 'house', id };
+    this.at = { x: sx, y: sy };
+    this.render();
+  }
+
   /** A named region: mountain range, wood, desert, lake, sea, bay or ocean. */
   feature(id: number, sx: number, sy: number): void {
     this.target = { kind: 'feature', id };
@@ -116,6 +132,7 @@ export class Inspector {
     const w = this.doc.world;
     if (this.target.kind === 'settlement' && !findSettlement(w, this.target.id)) return this.close();
     if (this.target.kind === 'kingdom' && !w.political.kingdoms[this.target.id]) return this.close();
+    if (this.target.kind === 'house' && !findHouse(w, this.target.id)) return this.close();
     if (this.target.kind === 'feature' && !this.renderer.features?.features[this.target.id]) return this.close();
     if (this.target.kind === 'decor' && !this.renderer.findDecor(this.target.what, this.target.ox, this.target.oy)) return this.close();
     if (this.target.kind === 'pin' && !findPin(w.notes, this.target.id)) return this.close();
@@ -239,12 +256,13 @@ export class Inspector {
       facts.className = 'facts';
       const role = roleOf(w, s);
       facts.append(
-        selectField('Role', ROLE_IDS.map((r) => [r, ROLES[r] + (r === defaultRole(w, s) ? ' (auto)' : '')]), role, (v) =>
+        selectField('Role', ROLE_IDS.map((r) => [r, roleLabel(w, s, r) + (r === defaultRole(w, s) ? ' (auto)' : '')]), role, (v) =>
           this.edit(`Make ${s.name} a ${ROLES[v as Role].toLowerCase()}`, () => (findSettlement(this.doc.world, t.id)!.role = v as Role)),
           'What the place lives by. Until you choose, it is read from the map: coast, hills, rivers'),
         numberField('Population', s.population, 0, 5_000_000, (v) => this.edit(`Population of ${s.name}`, () => (findSettlement(this.doc.world, t.id)!.population = v)), 'People living in the town itself'),
       );
       el.append(facts);
+      el.append(...this.fiefRow(s.id));
       el.append(notesField(s.notes ?? '', 'Notes: who rules here, trade, rumours, what travellers see…', (v) => this.edit(`Notes on ${s.name}`, () => setNote(findSettlement(this.doc.world, t.id)!, v))));
       const actions = document.createElement('div');
       actions.className = 'actions';
@@ -307,6 +325,7 @@ export class Inspector {
       fact('Places', `${st.towns} town${st.towns === 1 ? '' : 's'}, ${st.villages} village${st.villages === 1 ? '' : 's'}${st.forts ? `, ${st.forts} fort${st.forts === 1 ? '' : 's'}` : ''}`);
       fact('Culture', cultureById(k.culture).name);
       el.append(facts);
+      el.append(this.housesList(t.id));
       el.append(this.armsEditor(t.id, arms));
       el.append(this.namesEditor(t.id));
       const sw = document.createElement('div');
@@ -335,6 +354,8 @@ export class Inspector {
         ),
       );
       el.append(actions);
+    } else if (t.kind === 'house') {
+      this.renderHouse(t.id);
     } else if (t.kind === 'feature') {
       const data = this.renderer.features;
       const f = data?.features[t.id];
@@ -455,11 +476,237 @@ export class Inspector {
     });
   }
 
+  /** The realm's noble houses: a row each (arms, name, who leads, what the fief is called) that opens the house's card. */
+  private housesList(kingdomId: number): HTMLElement {
+    const w = this.doc.world;
+    const k = w.political.kingdoms[kingdomId];
+    const box = document.createElement('div');
+    box.className = 'houses-list';
+    const muted = this.renderer.style.id === 'vintage';
+    const list = realmHouses(w, kingdomId);
+    const head = document.createElement('div');
+    head.className = 'row houses-head';
+    const title = document.createElement('span');
+    title.className = 'field-label';
+    title.textContent = `Noble houses (${list.length})`;
+    title.title = 'Each house holds a fief of the realm. The ruling house holds the land round the capital. Click one for its card';
+    const add = button('+ Add house', () => {
+      let added: House | null = null;
+      this.edit(`Add a house to ${k.name}`, () => (added = addHouse(this.doc.world, kingdomId)));
+      if (added) this.house((added as House).id, this.at.x, this.at.y);
+    });
+    const room = list.length < MAX_HOUSES_PER_REALM && freeSeats(w, kingdomId).length > 0;
+    add.disabled = !room;
+    add.title = room ? 'Found a new fief at the biggest town that holds none' : list.length >= MAX_HOUSES_PER_REALM ? `A realm has at most ${MAX_HOUSES_PER_REALM} houses` : 'Every town and village of the realm already seats a house';
+    head.append(title, add);
+    box.append(head);
+    for (const h of list) {
+      const seat = findSettlement(w, h.seat);
+      const row = document.createElement('button');
+      row.className = 'house-row';
+      row.title = `Open House ${h.name}’s card`;
+      row.append(armsCanvas(houseArms(w.params.seed, k, h, !!seat?.port), 22, muted));
+      const text = document.createElement('span');
+      text.className = 'house-text';
+      const name = document.createElement('strong');
+      name.textContent = `House ${h.name}`;
+      const sub = document.createElement('span');
+      sub.className = 'meta';
+      sub.textContent = `${leaderLine(k, h)} · ${domainName(k, h, seat)}`;
+      text.append(name, sub);
+      row.append(text);
+      row.addEventListener('click', () => this.house(h.id, this.at.x, this.at.y));
+      box.append(row);
+    }
+    return box;
+  }
+
+  /** On a settlement's card: which fief (and house) it lies in, and a list to move it to another fief of its realm. */
+  private fiefRow(settlementId: number): HTMLElement[] {
+    const w = this.doc.world;
+    const s = findSettlement(w, settlementId);
+    const houses = w.political.houses;
+    if (!s || !houses?.length || s.kingdom < 0) return [];
+    const k = w.political.kingdoms[s.kingdom];
+    const here = w.political.fiefTerritory?.[s.y * w.params.width + s.x] ?? -1;
+    const holder = houses.find((h) => h.id === here);
+    const seatOf = houses.find((h) => h.seat === s.id);
+    const out: HTMLElement[] = [];
+    const info = document.createElement('p');
+    info.className = 'meta fief-info';
+    info.textContent = holder ? `${domainName(k, holder, findSettlement(w, holder.seat))} · House ${holder.name}${seatOf ? ' (its seat)' : ''}` : 'Not in any fief';
+    out.push(info);
+    const mine = realmHouses(w, s.kingdom);
+    if (mine.length > 1) {
+      const sel = selectField(
+        'Fief',
+        mine.map((h) => [String(h.id), `${domainName(k, h, findSettlement(w, h.seat))} · House ${h.name}`]),
+        String(here),
+        (v) => {
+          const id = Number(v);
+          this.edit(`Move ${s.name} to another fief`, () => moveTownToFief(this.doc.world, settlementId, id));
+        },
+        seatOf ? 'A house’s seat always stays in its own fief' : 'Put this town into another fief of its realm: the ground round it is painted into that fief (one undo step)',
+      );
+      const select = sel.querySelector('select')!;
+      select.disabled = !!seatOf;
+      for (const o of select.options) if (!seatOf && !canMoveToFief(w, settlementId, Number(o.value)) && o.value !== String(here)) o.disabled = true;
+      out.push(sel);
+    }
+    return out;
+  }
+
+  /** A noble house: who it is, what it holds, its arms, and what the user knows about it. */
+  private renderHouse(id: number): void {
+    const el = this.el;
+    const w = this.doc.world;
+    const h = findHouse(w, id);
+    const k = h ? w.political.kingdoms[h.kingdom] : undefined;
+    if (!h || !k) return this.close();
+    const house = () => findHouse(this.doc.world, id)!;
+    const seat = findSettlement(w, h.seat);
+    const court = courtOf(k);
+    const palette = this.renderer.style.political.palette;
+    el.append(header(h.royal ? 'Ruling house' : 'Noble house', () => this.close()));
+    const top = document.createElement('div');
+    top.className = 'realm-top';
+    const arms = houseArms(w.params.seed, k, h, !!seat?.port);
+    const shield = armsCanvas(arms, 76, this.renderer.style.id === 'vintage');
+    shield.title = h.royal ? 'The ruling house bears the realm’s arms' : 'A house bears its realm’s shield, pattern and colours with an emblem of its own (change it below)';
+    const right = document.createElement('div');
+    right.className = 'realm-head';
+    right.append(
+      labelled('House', nameRow(h.name, (v) => this.edit(`Rename House ${h.name}`, () => (house().name = v)), () => suggestHouseName(w, h.kingdom)), 'The family name, shown as “House …”'),
+      labelled('Head of the house', nameRow(h.leader, (v) => this.edit(`New head of House ${h.name}`, () => (house().leader = v)), () => suggestHouseName(w, h.kingdom)), `${rankTitle(k, h)} ${h.leader}`),
+    );
+    top.append(shield, right);
+    el.append(top);
+    if (h.royal) {
+      el.append(meta(`${court.ruler} of ${k.name}. The ruling house cannot be dissolved.`));
+    } else {
+      el.append(
+        selectField(
+          'Rank',
+          court.ladder.map((t, i) => [String(i), `${t} · ${court.domain[i]}`]),
+          String(h.rank ?? 2),
+          (v) => this.edit(`${h.name}: ${court.ladder[Number(v)]}`, () => (house().rank = Number(v) as 0 | 1 | 2)),
+          'The house’s rank, in the titles of the realm’s government. Change the government and the titles follow',
+        ),
+      );
+    }
+    el.append(
+      labelled(
+        'Fief name',
+        (() => {
+          const input = document.createElement('input');
+          input.type = 'text';
+          input.spellcheck = false;
+          input.value = h.domain ?? '';
+          input.placeholder = domainName(k, { ...h, domain: undefined }, seat);
+          input.addEventListener('keydown', (e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') input.blur();
+          });
+          input.addEventListener('change', () => {
+            const v = input.value.trim().slice(0, 80);
+            if (v === (h.domain ?? '')) return;
+            this.edit(`Name the fief of House ${h.name}`, () => {
+              if (v) house().domain = v;
+              else delete house().domain;
+            });
+          });
+          return input;
+        })(),
+        'The name of the land the house holds, shown on the map when zoomed in. Empty: made from the rank and the seat',
+      ),
+    );
+    const st = fiefStats(w, h.id);
+    const facts = document.createElement('dl');
+    facts.className = 'fact-list';
+    const fact = (name: string, value: string, tip = '') => {
+      const dt = document.createElement('dt');
+      dt.textContent = name;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      if (tip) dd.title = tip;
+      facts.append(dt, dd);
+    };
+    fact('Realm', k.name);
+    fact('Seat', seat ? `${seat.name}${seat.kind === 'capital' ? ' (capital)' : ''}` : '—');
+    fact('Land', `${Math.round(st.area).toLocaleString('en')} km²`);
+    fact('Places', `${st.towns} town${st.towns === 1 ? '' : 's'}, ${st.villages} village${st.villages === 1 ? '' : 's'}`);
+    el.append(facts);
+    const sw = document.createElement('div');
+    sw.className = 'swatches row';
+    sw.title = 'The house’s colour: the dot beside its fief’s name on the map';
+    const cur = houseColor(k, h, palette.length);
+    palette.forEach((color, i) => {
+      const b = document.createElement('button');
+      b.style.background = color;
+      b.title = `Colour ${i + 1}`;
+      b.setAttribute('aria-pressed', String(cur === i));
+      b.addEventListener('click', () => this.edit(`Recolour House ${h.name}`, () => (house().color = i)));
+      sw.append(b);
+    });
+    const swLabel = document.createElement('span');
+    swLabel.className = 'field-label';
+    swLabel.textContent = 'Colour on the map';
+    el.append(swLabel, sw);
+    el.append(
+      this.armsBox({
+        arms,
+        own: !!h.arms,
+        set: (label, a) => this.edit(label, () => (house().arms = a)),
+        reset: (label) => this.edit(label, () => delete house().arms),
+        roll: () => ({ label: `New arms for House ${h.name}`, arms: cadetArms(armsOf(w.params.seed, k, !!seat?.port), `${w.params.seed}/house/${h.id}/${Math.random()}`, k.culture) }),
+        resetText: h.royal ? 'Back to the realm’s arms' : 'Back to the realm’s arms with a difference',
+      }),
+    );
+    el.append(notesField(h.notes ?? '', 'History, loyalties, rivals, enemies, marriages…', (v) => this.edit(`Notes on House ${h.name}`, () => setNote(house(), v))));
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    actions.append(
+      button('Back to the realm', () => this.kingdom(k.id, this.at.x, this.at.y)),
+      (() => {
+        const b = button(
+          'Dissolve house',
+          () => {
+            this.edit(`Dissolve House ${h.name}`, () => deleteHouse(this.doc.world, id));
+            this.kingdom(k.id, this.at.x, this.at.y);
+          },
+          true,
+        );
+        b.disabled = !!h.royal;
+        b.title = h.royal ? 'The ruling house cannot be dissolved' : 'Its land passes to the neighbouring fiefs (one undo step)';
+        return b;
+      })(),
+    );
+    el.append(actions);
+  }
+
   /** Whether the "Change the arms" section is open (kept across re-renders). */
   private armsOpen = false;
 
   /** Shape, division, colours and charge of a realm's arms; every change is one undo step. */
   private armsEditor(id: number, arms: Arms): HTMLElement {
+    const kingdom = () => this.doc.world.political.kingdoms[id];
+    return this.armsBox({
+      arms,
+      own: !!kingdom()?.arms,
+      set: (label, a) => this.edit(label, () => (kingdom().arms = a)),
+      reset: (label) => this.edit(label, () => delete kingdom().arms),
+      roll: () => {
+        const k = kingdom();
+        const cap = findSettlement(this.doc.world, k.capital);
+        return { label: `New arms for ${k.name}`, arms: defaultArms(`${this.doc.world.params.seed}/${Math.random()}`, k.id, k.culture, !!cap?.port) };
+      },
+      resetText: 'Back to the culture’s arms',
+    });
+  }
+
+  /** The arms editor for anything that bears arms (a realm or a house): `own` says whether the arms are its own or made for it. */
+  private armsBox(o: { arms: Arms; own: boolean; set: (label: string, a: Arms) => void; reset: (label: string) => void; roll: () => { label: string; arms: Arms }; resetText: string }): HTMLElement {
+    const arms = o.arms;
     const box = document.createElement('details');
     box.className = 'more arms-editor';
     box.open = this.armsOpen;
@@ -471,13 +718,11 @@ export class Inspector {
     const sum = document.createElement('summary');
     sum.textContent = 'Change the coat of arms';
     box.append(sum);
-    const set = (label: string, fn: (a: Arms) => void) =>
-      this.edit(label, () => {
-        const k = this.doc.world.political.kingdoms[id];
-        const a: Arms = { ...arms, field: [...arms.field] as Arms['field'] };
-        fn(a);
-        k.arms = a;
-      });
+    const set = (label: string, fn: (a: Arms) => void) => {
+      const a: Arms = { ...arms, field: [...arms.field] as Arms['field'] };
+      fn(a);
+      o.set(label, a);
+    };
     const muted = this.renderer.style.id === 'vintage';
     const tinctures = (label: string, value: Tincture, on: (t: Tincture) => void, help: string) => {
       const g = document.createElement('div');
@@ -506,14 +751,11 @@ export class Inspector {
     actions.className = 'actions';
     actions.append(
       button('🎲 New arms', () => {
-        const k = this.doc.world.political.kingdoms[id];
-        const cap = findSettlement(this.doc.world, k.capital);
-        this.edit(`New arms for ${k.name}`, () => (k.arms = defaultArms(`${this.doc.world.params.seed}/${Math.random()}`, k.id, k.culture, !!cap?.port)));
+        const r = o.roll();
+        o.set(r.label, r.arms);
       }),
     );
-    if (this.doc.world.political.kingdoms[id]?.arms) {
-      actions.append(button('Back to the culture’s arms', () => this.edit('Reset arms', () => delete this.doc.world.political.kingdoms[id].arms)));
-    }
+    if (o.own) actions.append(button(o.resetText, () => o.reset('Reset arms')));
     box.append(actions);
     return box;
   }

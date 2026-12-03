@@ -2,6 +2,7 @@ import { DX4, DY4 } from '../core/grid';
 import { createRng, type Rng } from '../core/random';
 import { LAND } from '../gen/hydrology';
 import { cultureById, NameBook } from '../gen/names';
+import { houseNameBook, MAX_HOUSES_PER_REALM, type House } from '../gen/houses';
 import { cultureFor, generatePolitical, type Kingdom, type Settlement, type SettlementKind } from '../gen/political';
 import { retarget, type World } from '../gen/world';
 
@@ -254,6 +255,13 @@ function removeKingdom(world: World, kingdomId: number): void {
     remap.set(k.id, i);
     k.id = i;
   });
+  // The dissolved realm's houses go with it (and the fief borders painted for them); the others follow the renumbering.
+  if (pol.houses) {
+    const gone = new Set(pol.houses.filter((h) => h.kingdom === kingdomId).map((h) => h.id));
+    forgetFiefClaims(world, gone);
+    pol.houses = pol.houses.filter((h) => !gone.has(h.id));
+    for (const h of pol.houses) h.kingdom = remap.get(h.kingdom) ?? -1;
+  }
   for (const s of pol.settlements) s.kingdom = s.kingdom >= 0 ? (remap.get(s.kingdom) ?? -1) : -1;
 }
 
@@ -290,6 +298,7 @@ export function rerollRealms(world: World, variant: number): void {
   world.political = generatePolitical({ ...world, params });
   // New realms are not the old ones: painted borders would point at the wrong realms.
   world.claims = undefined;
+  world.fiefClaims = undefined;
 }
 
 /** Are there borders the user painted? */
@@ -343,4 +352,142 @@ export function paintClaims(world: World, cx: number, cy: number, radius: number
 export function resetClaims(world: World): void {
   world.claims = undefined;
   refreshTerritory(world);
+}
+
+// ------------------------------------------------------------------ noble houses and fiefs
+
+export function findHouse(world: World, id: number): House | undefined {
+  return world.political.houses?.find((h) => h.id === id);
+}
+
+/** Houses of a realm, the royal house first, then by rank and name. */
+export function realmHouses(world: World, kingdomId: number): House[] {
+  return (world.political.houses ?? [])
+    .filter((h) => h.kingdom === kingdomId)
+    .sort((a, b) => Number(!!b.royal) - Number(!!a.royal) || (a.rank ?? 2) - (b.rank ?? 2) || a.name.localeCompare(b.name));
+}
+
+/** The settlements of a realm that no house holds yet and that can be a seat: towns first, then villages, biggest first. */
+export function freeSeats(world: World, kingdomId: number): Settlement[] {
+  const taken = new Set((world.political.houses ?? []).map((h) => h.seat));
+  return world.political.settlements
+    .filter((s) => s.kingdom === kingdomId && (s.kind === 'town' || s.kind === 'village') && !taken.has(s.id))
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'town' ? -1 : 1) || b.population - a.population || a.id - b.id);
+}
+
+/** Forget painted fief borders that point at houses that are gone (so the paint does not linger unseen). */
+function forgetFiefClaims(world: World, gone: Set<number>): void {
+  const fc = world.fiefClaims;
+  if (!fc || !gone.size) return;
+  for (let i = 0; i < fc.length; i++) if (fc[i] > 0 && gone.has(fc[i] - 1)) fc[i] = 0;
+  if (!fc.some((v) => v)) world.fiefClaims = undefined;
+}
+
+/**
+ * Found a new fief in a realm: a new house at its biggest town (a village when there is no town) that holds no fief yet.
+ * Null when the realm is at the limit or has no place left to sit. Recomputes the fiefs.
+ */
+export function addHouse(world: World, kingdomId: number): House | null {
+  const k = world.political.kingdoms[kingdomId];
+  if (!k) return null;
+  const houses = (world.political.houses ??= []);
+  if (houses.filter((h) => h.kingdom === kingdomId).length >= MAX_HOUSES_PER_REALM) return null;
+  const seat = freeSeats(world, kingdomId)[0];
+  if (!seat) return null;
+  const book = houseNameBook({ params: world.params, water: world.hydro.water, territory: world.political.territory, settlements: world.political.settlements, kingdoms: world.political.kingdoms }, houses, editRng(world));
+  const culture = cultureById(k.culture);
+  const h: House = { id: houses.reduce((m, o) => Math.max(m, o.id), -1) + 1, kingdom: kingdomId, seat: seat.id, name: book.name(culture), leader: book.name(culture), rank: 2 };
+  houses.push(h);
+  refreshTerritory(world);
+  return h;
+}
+
+/** Dissolve a house: its land passes to the neighbouring fiefs. The royal house cannot be dissolved. */
+export function deleteHouse(world: World, id: number): boolean {
+  const h = findHouse(world, id);
+  if (!h || h.royal) return false;
+  forgetFiefClaims(world, new Set([id]));
+  world.political.houses = world.political.houses!.filter((o) => o.id !== id);
+  refreshTerritory(world);
+  return true;
+}
+
+/** Whether a settlement can change fief: not a house's seat (a seat is the heart of its own fief). */
+export function canMoveToFief(world: World, settlementId: number, houseId: number): boolean {
+  const s = findSettlement(world, settlementId);
+  const h = findHouse(world, houseId);
+  if (!s || !h || s.kingdom !== h.kingdom) return false;
+  return !(world.political.houses ?? []).some((o) => o.seat === s.id);
+}
+
+/**
+ * Put a town into another fief of its realm: the ground round it (a few cells) is painted into that fief.
+ * Returns false (nothing changed) when the town is a seat, or the fief belongs to another realm.
+ */
+export function moveTownToFief(world: World, settlementId: number, houseId: number): boolean {
+  if (!canMoveToFief(world, settlementId, houseId)) return false;
+  const s = findSettlement(world, settlementId)!;
+  paintFiefClaims(world, s.x, s.y, 2.6, houseId);
+  refreshTerritory(world);
+  return true;
+}
+
+/** Are there fief borders the user painted? */
+export function hasPaintedFiefs(world: World): boolean {
+  return !!world.fiefClaims?.some((v) => v);
+}
+
+/**
+ * Paint a round dab of fief border: land within `radius` cells of (cx, cy) that belongs to house `houseId`'s own realm
+ * goes to that house's fief. A seat's own cell is never taken. Updates `world.fiefClaims` and, for the picture while
+ * dragging, `fiefTerritory` in place. Returns the cells it changed and whether land of another realm was in the way.
+ */
+export function paintFiefClaims(world: World, cx: number, cy: number, radius: number, houseId: number): { cells: number[]; otherRealm: boolean; skippedSeat: boolean } {
+  const h = findHouse(world, houseId);
+  const { width: W, height: H } = world.params;
+  const N = W * H;
+  const out = { cells: [] as number[], otherRealm: false, skippedSeat: false };
+  if (!h) return out;
+  if (!world.fiefClaims || world.fiefClaims.length !== N) world.fiefClaims = new Int16Array(N);
+  const claims = world.fiefClaims;
+  const fief = (world.political.fiefTerritory ??= new Int16Array(N).fill(-1));
+  const seat = new Set<number>();
+  for (const o of world.political.houses ?? []) {
+    const s = findSettlement(world, o.seat);
+    if (s) seat.add(s.y * W + s.x);
+  }
+  const r = Math.max(0.5, radius);
+  for (let y = Math.max(0, Math.floor(cy - r)); y <= Math.min(H - 1, Math.ceil(cy + r)); y++) {
+    for (let x = Math.max(0, Math.floor(cx - r)); x <= Math.min(W - 1, Math.ceil(cx + r)); x++) {
+      if (Math.hypot(x - cx, y - cy) > r) continue;
+      const c = y * W + x;
+      if (world.hydro.water[c] !== LAND) continue;
+      if (world.political.territory[c] !== h.kingdom) {
+        if (world.political.territory[c] >= 0) out.otherRealm = true;
+        continue;
+      }
+      if (seat.has(c)) {
+        out.skippedSeat = true;
+        continue;
+      }
+      if (claims[c] === houseId + 1) continue;
+      claims[c] = houseId + 1;
+      fief[c] = houseId;
+      out.cells.push(c);
+    }
+  }
+  return out;
+}
+
+/** Forget every painted fief border: fiefs are worked out from the seats again. */
+export function resetFiefClaims(world: World): void {
+  world.fiefClaims = undefined;
+  refreshTerritory(world);
+}
+
+/** A new house or leader name in a realm's language, clear of every name on the map (a preview: nothing is changed). */
+export function suggestHouseName(world: World, kingdomId: number): string {
+  const k = world.political.kingdoms[kingdomId];
+  const ctx = { params: world.params, water: world.hydro.water, territory: world.political.territory, settlements: world.political.settlements, kingdoms: world.political.kingdoms };
+  return houseNameBook(ctx, world.political.houses ?? [], editRng(world)).name(cultureById(k?.culture ?? 'saxon'));
 }

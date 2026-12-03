@@ -1850,22 +1850,89 @@ input[type='checkbox'] {
 }
 
 /* Paint realm: one chip per realm, led by its colour; long lists scroll instead of covering the map. */
-.realm-chips {
+.realm-chips,
+.house-chips {
   max-height: 9.5rem;
   overflow-y: auto;
 }
 
-.realm-chips button {
+.realm-chips button,
+.house-chips button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 100%;
 }
 
-.realm-chips .swatch {
+.realm-chips .swatch,
+.house-chips .swatch {
   flex: none;
   width: 10px;
   height: 10px;
   border-radius: 50%;
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+/* Noble houses: the list on a realm's card, the fief line on a town's card, and the Paint realm mode switch. */
+.inspector .houses-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 10px;
+}
+
+.inspector .houses-head {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inspector .house-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  text-align: left;
+}
+
+.inspector .house-row:hover {
+  border-color: var(--accent);
+}
+
+.inspector .house-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.inspector .house-text strong,
+.inspector .house-text .meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector .fief-info {
+  margin: 2px 0 6px;
+  font-size: 13px;
+}
+
+.realm-mode {
+  margin-bottom: 2px;
+}
+
+.house-chips {
+  max-height: 9.5rem;
+  overflow-y: auto;
+}
+
+@media (pointer: coarse) {
+  .inspector .house-row {
+    min-height: 44px;
+  }
 }

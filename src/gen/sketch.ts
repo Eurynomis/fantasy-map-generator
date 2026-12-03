@@ -4,7 +4,7 @@ import { LAND, OCEAN } from './hydrology';
 import { createRng as rngFor } from '../core/random';
 import { dissolveSeatlessRealms, suggestName } from '../edit/political-edit';
 import { computeTerritory, generatePolitical, settlementSuitability, type Kingdom, type Settlement } from './political';
-import { rederiveWorld, type World } from './world';
+import { rederiveWorld, settleHouses, type World } from './world';
 
 /**
  * Sketch continent: an outline drawn by hand becomes land (or sea) inside it.
@@ -298,7 +298,7 @@ export function sketchWorld(world: World, sketch: Sketch): World {
   const next = rederiveWorld({
     ...world,
     heights,
-    political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory },
+    political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory, ...(keep.houses ? { houses: structuredClone(keep.houses) } : {}) },
   });
   // Re-deriving already crowned the biggest remaining town of a realm whose capital drowned (as Delete does);
   // a realm with no towns left has no seat and is dissolved.
@@ -413,6 +413,8 @@ export function sketchWorld(world: World, sketch: Sketch): World {
     }
     next.political.territory = computeTerritory(next, kingdoms, settlements);
     for (const s of settlements) s.kingdom = next.political.territory[s.y * W + s.x];
+    // The new realms get their houses and every fief its land.
+    Object.assign(next.political, settleHouses(next, next.political.territory, settlements, kingdoms, next.political.houses, next.fiefClaims));
   }
   return next;
 }

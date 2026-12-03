@@ -1,3 +1,4 @@
+import { domainName, houseLabel } from './houses';
 import { featureLabel, type FeatureData, type FeatureKind } from './features';
 import { CULTURES } from './names';
 import { PIN_TITLES } from './notes';
@@ -9,7 +10,7 @@ import type { World } from './world';
  * Pure data, so it runs in tests; the search box is in ui/search.ts.
  */
 
-export type PlaceKind = 'capital' | 'town' | 'village' | 'fort' | 'realm' | FeatureKind | 'pin' | 'area';
+export type PlaceKind = 'capital' | 'town' | 'village' | 'fort' | 'realm' | 'house' | 'fief' | FeatureKind | 'pin' | 'area';
 
 export interface Place {
   kind: PlaceKind;
@@ -30,6 +31,8 @@ const KIND_TITLE: Record<PlaceKind, string> = {
   village: 'Village',
   fort: 'Fort',
   realm: 'Realm',
+  house: 'Noble house',
+  fief: 'Fief',
   range: 'Mountain range',
   forest: 'Forest',
   desert: 'Desert',
@@ -44,6 +47,8 @@ const KIND_TITLE: Record<PlaceKind, string> = {
 /** Ties in the ranking go to the bigger kind of place. */
 const KIND_ORDER: Record<PlaceKind, number> = {
   realm: 0,
+  house: 0.5,
+  fief: 0.6,
   capital: 1,
   ocean: 2,
   sea: 3,
@@ -66,7 +71,16 @@ export interface RealmAnchor {
   area: number;
 }
 
-export function placeIndex(world: World, features: FeatureData | null, realms: readonly RealmAnchor[]): Place[] {
+/** Where a fief's name is drawn (`render/fiefs.ts` makes these); without them houses and fiefs are found at their seats. */
+export interface FiefAnchor {
+  /** House id. */
+  id: number;
+  labelX: number;
+  labelY: number;
+  area: number;
+}
+
+export function placeIndex(world: World, features: FeatureData | null, realms: readonly RealmAnchor[], fiefs: readonly FiefAnchor[] = []): Place[] {
   const out: Place[] = [];
   const { kingdoms, settlements } = world.political;
   const realmName = (id: number) => (id >= 0 ? kingdoms[id]?.name : undefined);
@@ -79,6 +93,17 @@ export function placeIndex(world: World, features: FeatureData | null, realms: r
   for (const s of settlements) {
     const realm = realmName(s.kingdom);
     out.push({ kind: s.kind, name: s.name, detail: realm ? `${KIND_TITLE[s.kind]} · ${realm}` : KIND_TITLE[s.kind], x: s.x, y: s.y, span: s.kind === 'capital' ? 64 : s.kind === 'village' ? 36 : 48, ref: s.id });
+  }
+  for (const h of world.political.houses ?? []) {
+    const k = kingdoms[h.kingdom];
+    const seat = settlements.find((s) => s.id === h.seat);
+    if (!k || !seat) continue;
+    const a = fiefs.find((f) => f.id === h.id);
+    const x = a?.labelX ?? seat.x;
+    const y = a?.labelY ?? seat.y;
+    const span = a ? Math.max(24, Math.sqrt(a.area) * 1.3) : 48;
+    out.push({ kind: 'house', name: houseLabel(h), detail: `${h.royal ? 'Royal house' : 'Noble house'} · ${k.name}`, x, y, span, ref: h.id });
+    out.push({ kind: 'fief', name: domainName(k, h, seat), detail: `Fief · ${k.name}`, x, y, span, ref: h.id });
   }
   if (features) {
     features.features.forEach((f, i) => {

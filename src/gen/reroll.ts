@@ -64,12 +64,13 @@ export function rerollWorld(input: World, o: RerollOptions): World {
   const { world, params, natural, keep } = rerollNatural(input, o);
   const political = o.realms
     ? generatePolitical({ ...natural, params: { ...params, seed: `${params.seed}#realms${o.key}` } })
-    : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms) }, world.claims);
+    : retarget(natural, { settlements: structuredClone(world.political.settlements), kingdoms: structuredClone(world.political.kingdoms), houses: structuredClone(world.political.houses) }, world.claims, world.fiefClaims);
   return {
     ...natural,
     ...(keep && world.sculpt ? { sculpt: world.sculpt } : {}),
     // Painted borders stay with the same realms; new realms (below) start without any.
     ...(world.claims && !o.realms ? { claims: world.claims } : {}),
+    ...(world.fiefClaims && !o.realms ? { fiefClaims: world.fiefClaims } : {}),
     title: world.title,
     political,
     featureNames: world.featureNames,

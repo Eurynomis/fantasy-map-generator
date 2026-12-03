@@ -1,6 +1,7 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
-import { addSettlement, findSettlement, hasPaintedBorders, moveSettlement, paintClaims, refreshTerritory, resetClaims } from '../edit/political-edit';
+import { addSettlement, findHouse, findSettlement, hasPaintedBorders, hasPaintedFiefs, moveSettlement, paintClaims, paintFiefClaims, realmHouses, refreshTerritory, resetClaims, resetFiefClaims } from '../edit/political-edit';
+import { houseColor } from '../gen/houses';
 import { hasLocks, paintLocks } from '../edit/lock-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
@@ -28,6 +29,8 @@ export interface ToolHost {
   toast(msg: string): void;
   inspectSettlement(id: number, sx: number, sy: number): void;
   inspectKingdom(id: number, sx: number, sy: number): void;
+  /** A noble house (click on its fief's name). */
+  inspectHouse?(id: number, sx: number, sy: number): void;
   inspectTitle(sx: number, sy: number): void;
   inspectFeature(id: number, sx: number, sy: number): void;
   inspectPin(id: number, sx: number, sy: number): void;
@@ -76,7 +79,7 @@ export const TOOLS: ToolDef[] = [
   { id: 'river', key: 'I', group: 'water', name: 'River', desc: 'Drag from the source towards the sea; a channel is carved where needed', icon: svg('<path d="M5 3c4 3-2 6 2 9s-2 6 2 9"/><path d="M14 3c4 3-2 6 2 9s-2 6 2 9" opacity=".45"/>') },
   { id: 'lake', key: 'K', group: 'water', name: 'Lake', desc: 'Click a lake to drain it; click or drag on land to make one', icon: svg('<path d="M12 3c3 4.5 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 3-6.5 6-11z"/><path d="M9 15.5c1 1 2.4 1.4 4 1"/>') },
   { id: 'biome', key: 'B', group: 'climate', name: 'Paint biome', desc: 'Paint forest, desert, tundra and more over what the climate chose', icon: svg('<path d="M14 4l6 6-8 8H6v-6z"/><path d="M3 21h7"/>') },
-  { id: 'realm', key: 'W', group: 'realms', name: 'Paint realm', desc: 'Pick a realm and drag to paint its land; pick No owner to take land out of every realm', icon: svg('<path d="M5 20V4"/><path d="M5 5h11l-2 3.5 2 3.5H5"/><path d="M9 20h11" opacity=".6"/>') },
+  { id: 'realm', key: 'W', group: 'realms', name: 'Paint realm', desc: 'Pick a realm and drag to paint its land; pick No owner to take land out of every realm. The Fiefs switch paints a house’s fief inside one realm instead', icon: svg('<path d="M5 20V4"/><path d="M5 5h11l-2 3.5 2 3.5H5"/><path d="M9 20h11" opacity=".6"/>') },
   { id: 'city', key: 'C', group: 'realms', name: 'Add settlement', desc: 'Click on land to found a town or village, or build a fort', icon: svg('<path d="M4 20V10l5-4 5 4v10"/><path d="M14 20v-7h6v7"/><path d="M2 20h20"/>') },
   { id: 'pin', key: 'P', group: 'notes', name: 'Pin', desc: 'Mark ruins, a cave, a tower, a battlefield or a temple, with a note', icon: svg('<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2.2"/>') },
   { id: 'text', key: 'T', group: 'notes', name: 'Area name', desc: 'Drag a curve along a plain or a sea route, then name it. Drag its dots later to reshape it', icon: svg('<path d="M4 17c4-5 12-5 16 0"/><path d="M8 5h8M12 5v8" opacity=".7"/>') },
@@ -126,7 +129,12 @@ export class Tools {
   cityKind: 'town' | 'village' | 'fort' = 'town';
   /** Paint realm: the realm being painted (-1: No owner), and whether the stroke ran into a capital. */
   realmId = 0;
+  /** Paint realm has two modes: realm borders, or the fiefs inside one realm (`fiefHouse`: the house whose fief is painted). */
+  realmMode: 'realm' | 'fief' = 'realm';
+  fiefHouse = -1;
   private realmSkipped = false;
+  private fiefOther = false;
+  private fiefSeat = false;
   /** The cells painted by the stroke so far, drawn as a light wash while dragging (the real borders are rebuilt when you let go). */
   private realmWash: Path2D | null = null;
   /** Lock area: painting locks or unlocks, and the picture of the locked cells (drawn once per change, never per frame). */
@@ -566,7 +574,7 @@ export class Tools {
       river: 'Drag from the source towards the sea — a channel is carved if needed',
       lake: 'Click a lake to drain it · click or drag on land to make one',
       biome: 'Drag to paint · ⌫ restores the climate biome',
-      realm: 'Drag over land to give it to the chosen realm · a capital keeps its own ground · [ ] resize',
+      realm: 'Drag over land to give it to the chosen realm (or house, in Fiefs mode) · a capital keeps its own ground · [ ] resize',
       lock: 'Drag over land to lock it against Re-roll · faint lines show locked ground · [ ] resize',
       city: 'Click on land to found a town or village, or build a fort',
       pin: 'Click the map to place a pin · drag a pin to move it · click it to name it and write a note',
@@ -714,6 +722,8 @@ export class Tools {
       doc.begin();
       this.lastDab = null;
       this.realmSkipped = false;
+      this.fiefOther = false;
+      this.fiefSeat = false;
       this.realmDab(wx, wy);
       return true;
     }
@@ -1038,6 +1048,13 @@ export class Tools {
     for (const f of renderer.placedFeatures) {
       if (f.boxes.some((b) => p.x >= b.x0 - 2 && p.x <= b.x1 + 2 && p.y >= b.y0 - 2 && p.y <= b.y1 + 2)) {
         this.host.inspectFeature(f.id, p.x, p.y);
+        return;
+      }
+    }
+    // A fief's name opens its house.
+    for (const f of renderer.placedFiefs) {
+      if (p.x >= f.box.x0 - 2 && p.x <= f.box.x1 + 2 && p.y >= f.box.y0 - 2 && p.y <= f.box.y1 + 2 && this.host.inspectHouse) {
+        this.host.inspectHouse(f.id, p.x, p.y);
         return;
       }
     }
@@ -1389,7 +1406,29 @@ export class Tools {
     return this.realmId;
   }
 
+  /** The house whose fief is painted: the chosen one if it still belongs to the chosen realm, else the realm's first house (royal). */
+  private fiefTarget(): number {
+    const w = this.host.doc.world;
+    const k = this.realmTarget();
+    const list = realmHouses(w, k);
+    if (!list.length) return (this.fiefHouse = -1);
+    const cur = findHouse(w, this.fiefHouse);
+    if (!cur || cur.kingdom !== k) this.fiefHouse = list[0].id;
+    return this.fiefHouse;
+  }
+
+  private houseHex(k: { color: number }, h: Parameters<typeof houseColor>[1]): string {
+    const pal = this.host.renderer.style.political.palette;
+    return pal[houseColor(k, h, pal.length) % pal.length];
+  }
+
   private realmColour(): string {
+    if (this.realmMode === 'fief') {
+      const w = this.host.doc.world;
+      const h = findHouse(w, this.fiefTarget());
+      const k = h && w.political.kingdoms[h.kingdom];
+      return h && k ? this.houseHex(k, h) : '#ffffff';
+    }
     const id = this.realmTarget();
     const pal = this.host.renderer.style.political.palette;
     const k = this.host.doc.world.political.kingdoms[id];
@@ -1409,7 +1448,13 @@ export class Tools {
       const t = this.lastDab ? (i * spacing) / dist : 1;
       const x = from[0] + (wx - from[0]) * t;
       const y = from[1] + (wy - from[1]) * t;
-      const r = paintClaims(w, x, y, this.size, owner);
+      let r: { cells: number[]; skippedCapital?: boolean };
+      if (this.realmMode === 'fief') {
+        const f = paintFiefClaims(w, x, y, this.size, this.fiefTarget());
+        if (f.otherRealm) this.fiefOther = true;
+        if (f.skippedSeat) this.fiefSeat = true;
+        r = f;
+      } else r = paintClaims(w, x, y, this.size, owner);
       if (r.skippedCapital) this.realmSkipped = true;
       if (r.cells.length) {
         this.realmWash ??= new Path2D();
@@ -1427,16 +1472,39 @@ export class Tools {
     this.realmWash = null;
     // Towns follow the land they stand on, and borders are worked out with the painted ones laid over.
     refreshTerritory(doc.world);
-    const erasing = this.realmTarget() < 0;
-    if (!doc.commit(erasing ? 'Remove realm land' : 'Paint realm', { kind: 'political' })) doc.cancel();
+    const erasing = this.realmMode === 'realm' && this.realmTarget() < 0;
+    const label = this.realmMode === 'fief' ? 'Paint fief' : erasing ? 'Remove realm land' : 'Paint realm';
+    if (!doc.commit(label, { kind: 'political' })) doc.cancel();
     if (this.realmSkipped) this.host.toast('A capital keeps its own ground. To move a capital, change another town into one.');
+    else if (this.fiefOther) this.host.toast('A fief stays inside its own realm. Land of other realms was left alone; use Paint realm to move borders.');
+    else if (this.fiefSeat) this.host.toast('A house keeps the ground its seat stands on.');
     this.realmSkipped = false;
+    this.fiefOther = false;
+    this.fiefSeat = false;
     this.buildOptions();
   }
 
   private realmPanel(): HTMLElement[] {
     const w = this.host.doc.world;
     const pal = this.host.renderer.style.political.palette;
+    const modes = document.createElement('div');
+    modes.className = 'chip-group realm-mode';
+    for (const [id, label, tip] of [
+      ['realm', 'Realm borders', 'Paint land into a realm, or take it out of every realm'],
+      ['fief', 'Fiefs', 'Paint the fiefs inside one realm: pick a realm, then a house, and drag'],
+    ] as const) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.title = tip;
+      b.setAttribute('aria-pressed', String(this.realmMode === id));
+      b.addEventListener('click', () => {
+        this.realmMode = id;
+        this.buildOptions();
+        this.host.renderer.requestOverlay();
+      });
+      modes.append(b);
+    }
+    const fief = this.realmMode === 'fief';
     const g = document.createElement('div');
     g.className = 'chip-group realm-chips';
     const current = this.realmTarget();
@@ -1450,31 +1518,66 @@ export class Tools {
         b.append(sw);
       }
       b.append(label);
-      b.title = id < 0 ? 'Land painted this way belongs to no realm' : `Paint ${label}`;
+      b.title = id < 0 ? 'Land painted this way belongs to no realm' : fief ? `Show the houses of ${label}` : `Paint ${label}`;
       b.addEventListener('click', () => {
         this.realmId = id;
-        for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+        if (fief) this.buildOptions();
+        else for (const x of g.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
         this.host.renderer.requestOverlay();
       });
       g.append(b);
     };
     for (const k of w.political.kingdoms) chip(k.id, k.name, pal[k.color % pal.length]);
-    chip(-1, 'No owner', null);
+    if (!fief) chip(-1, 'No owner', null);
+    const out: HTMLElement[] = [optGroup('Paint', modes, 'Realm borders move land between realms; Fiefs only divide a realm among its houses')];
+    out.push(optGroup('Realm', g, fief ? 'The realm whose fiefs you paint' : 'Pick the realm to paint with, or No owner to take land out of every realm'));
+    if (fief) {
+      const hs = document.createElement('div');
+      hs.className = 'chip-group house-chips';
+      const list = current >= 0 ? realmHouses(w, current) : [];
+      const target = this.fiefTarget();
+      for (const h of list) {
+        const b = document.createElement('button');
+        b.setAttribute('aria-pressed', String(h.id === target));
+        const sw = document.createElement('span');
+        sw.className = 'swatch';
+        sw.style.background = this.houseHex(w.political.kingdoms[current], h);
+        b.append(sw, h.name);
+        b.title = `Paint the fief of ${h.name}`;
+        b.addEventListener('click', () => {
+          this.fiefHouse = h.id;
+          for (const x of hs.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+          this.host.renderer.requestOverlay();
+        });
+        hs.append(b);
+      }
+      if (!list.length) {
+        const none = document.createElement('p');
+        none.className = 'hint';
+        none.textContent = 'This realm has no houses yet. Open its card and add one.';
+        hs.append(none);
+      }
+      out.push(optGroup('House', hs, 'Land you paint joins this house’s fief, inside its own realm only'));
+    }
     const reset = document.createElement('button');
     reset.className = 'btn';
-    reset.textContent = 'Reset borders';
-    const painted = hasPaintedBorders(w);
+    const painted = fief ? hasPaintedFiefs(w) : hasPaintedBorders(w);
+    reset.textContent = fief ? 'Reset fief borders' : 'Reset borders';
     reset.disabled = !painted;
-    reset.title = painted ? 'Forget every border you painted; realms reach as far as the terrain lets them (one undo step)' : 'No borders are painted yet';
+    reset.title = painted
+      ? fief ? 'Forget every fief border you painted; fiefs spread from their seats again (one undo step)' : 'Forget every border you painted; realms reach as far as the terrain lets them (one undo step)'
+      : fief ? 'No fief borders are painted yet' : 'No borders are painted yet';
     reset.addEventListener('click', () => {
       const { doc } = this.host;
       doc.begin();
-      resetClaims(doc.world);
-      if (!doc.commit('Reset borders', { kind: 'political' })) doc.cancel();
-      this.host.toast('Borders are worked out from the terrain again. Ctrl+Z brings your painting back.');
+      if (fief) resetFiefClaims(doc.world);
+      else resetClaims(doc.world);
+      if (!doc.commit(fief ? 'Reset fief borders' : 'Reset borders', { kind: 'political' })) doc.cancel();
+      this.host.toast(fief ? 'Fiefs spread from their seats again. Ctrl+Z brings your painting back.' : 'Borders are worked out from the terrain again. Ctrl+Z brings your painting back.');
       this.buildOptions();
     });
-    return [optGroup('Realm', g, 'Pick the realm to paint with, or No owner to take land out of every realm'), reset];
+    out.push(reset);
+    return out;
   }
 
   private queuePreview(): void {

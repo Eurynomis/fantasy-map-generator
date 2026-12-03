@@ -83,6 +83,8 @@ export interface MapStyle {
     bandAlpha: number;
     bandWidth: number;
     border: { color: string; width: number; dash: number[] };
+    /** The thin dashed line between the fiefs of one realm. */
+    fief: { color: string; width: number; dash: number[] };
   };
   labels: {
     font: string;
@@ -237,6 +239,7 @@ export const VIVID: MapStyle = {
     bandWidth: 3,
     // Borders: a near-black dash-dot line over a band of the kingdom's colour (roads are red dashes).
     border: { color: 'rgba(28, 26, 36, 0.88)', width: 0.42, dash: [2.2, 0.8, 0.35, 0.8] },
+    fief: { color: 'rgba(28, 26, 36, 0.6)', width: 0.2, dash: [0.9, 0.8] },
   },
   labels: {
     font: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
@@ -350,6 +353,7 @@ export const VINTAGE: MapStyle = {
     bandAlpha: 0.38,
     bandWidth: 2.4,
     border: { color: 'rgba(42, 26, 16, 0.9)', width: 0.4, dash: [2.2, 0.8, 0.35, 0.8] },
+    fief: { color: 'rgba(66, 40, 22, 0.62)', width: 0.2, dash: [0.9, 0.8] },
   },
   labels: {
     font: '"IM Fell English", Georgia, "Times New Roman", serif',

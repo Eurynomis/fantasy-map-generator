@@ -17,6 +17,7 @@ function setup() {
   const renderer = {
     features: null,
     realmShapes: () => [],
+    fiefShapes: () => [],
     zoomForSpan: (span: number) => 400 / span,
     flyTo: (x: number, y: number, z: number) => flights.push([x, y, z]),
     markPlace: (x: number, y: number) => marks.push([x, y]),

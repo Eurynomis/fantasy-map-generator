@@ -8,6 +8,7 @@ import { CULTURES, NameBook, cultureById, type Culture } from './names';
 import type { MapParams } from './params';
 import type { Arms } from './heraldry';
 import type { Government, Role } from './realm-info';
+import { computeFiefs, reconcileHouses, type House } from './houses';
 
 export type SettlementKind = 'capital' | 'town' | 'village' | 'fort';
 
@@ -56,6 +57,10 @@ export interface Political {
   kingdoms: Kingdom[];
   /** Kingdom id per cell (also offshore water near its coast), -1 = unclaimed. */
   territory: Int16Array;
+  /** Noble houses, one per fief (see houses.ts). Absent on a world that has not been through `retarget` yet. */
+  houses?: House[];
+  /** House id per land cell (derived from the houses and `World.fiefClaims`), -1 elsewhere. */
+  fiefTerritory?: Int16Array;
 }
 
 /** The parts of a world the political layer needs. */
@@ -295,7 +300,11 @@ export function generatePolitical(input: PoliticalInput): Political {
     settlements.push(f);
   }
 
-  return { settlements, kingdoms, territory };
+  // --- noble houses and fiefs: their own random streams (see houses.ts), after everything else is settled ---
+  const houseCtx = { params, water: hydro.water, territory, settlements, kingdoms };
+  const houses = reconcileHouses(houseCtx, undefined);
+  const fiefTerritory = computeFiefs({ params, heights: input.heights, water: hydro.water, biome: input.biome }, territory, settlements, houses);
+  return { settlements, kingdoms, territory, houses, fiefTerritory };
 }
 
 /**

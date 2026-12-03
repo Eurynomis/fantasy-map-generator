@@ -199,6 +199,22 @@ export function defaultArms(seed: string, kingdomId: number, culture: string, co
   return { shape, division, field, charge, chargeTincture, count };
 }
 
+/**
+ * A house's arms made from its realm's: the same shield, pattern and field colours, with its own emblem
+ * (another of the culture's charges, one or three, in a colour that reads on the field). Same inputs, same arms.
+ */
+export function cadetArms(parent: Arms, seed: string, culture: string): Arms {
+  const rng = createRng(`${seed}/cadet`);
+  const pref = CULTURE_ARMS[culture] ?? CULTURE_ARMS.saxon;
+  const others = [...pref.charges, ...CHARGE_IDS.filter((c) => c !== 'none')].filter((c, i, a) => c !== parent.charge && a.indexOf(c) === i);
+  const charge = others[Math.min(pref.charges.length - 1, Math.floor(rng.next() ** 1.2 * Math.max(1, pref.charges.length)))] ?? others[0];
+  const count: 1 | 3 = parent.division === 'plain' && rng.chance(0.3) ? 3 : 1;
+  const wanted = rng.chance(0.5) ? parent.chargeTincture : parent.field[rng.chance(0.5) ? 1 : 0];
+  const pick = (n: number) => Math.floor(rng.next() * n);
+  const chargeTincture = legibleCharge(parent.division, parent.field, wanted, pick)!;
+  return { shape: parent.shape, division: parent.division, field: [parent.field[0], parent.field[1]], charge, chargeTincture, count };
+}
+
 /** The arms to show for a realm: its own, or the default ones. */
 export function armsOf(seed: string, k: { id: number; culture: string; arms?: Arms }, coastal = false): Arms {
   return k.arms ?? defaultArms(seed, k.id, k.culture, coastal);

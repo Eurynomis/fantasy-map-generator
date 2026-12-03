@@ -101,6 +101,48 @@ export function governmentOf(k: Pick<Kingdom, 'name' | 'culture' | 'government'>
   return k.government && k.government in GOVERNMENTS ? k.government : defaultGovernment(k);
 }
 
+// ------------------------------------------------------------------ courts: who rules, who holds the fiefs
+
+/** A government's court: its ruler's title, three vassal ranks (high to low), what their lands are called. */
+export interface Court {
+  ruler: string;
+  ladder: [string, string, string];
+  domain: [string, string, string];
+  /** The royal house's own land. */
+  crown: string;
+}
+
+const court = (ruler: string, ladder: [string, string, string], domain: [string, string, string], crown = 'Crown Lands'): Court => ({ ruler, ladder, domain, crown });
+
+export const GOV_TITLES: Record<Government, Court> = {
+  monarchy: court('King', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony']),
+  kingdom: court('King', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony']),
+  queendom: court('Queen', ['Duchess', 'Countess', 'Baroness'], ['Duchy', 'County', 'Barony']),
+  empire: court('Emperor', ['Grand Duke', 'Duke', 'Count'], ['Grand Duchy', 'Duchy', 'County'], 'Imperial Domain'),
+  dynasty: court('Emperor', ['Prince', 'Marquis', 'Lord'], ['Principality', 'March', 'Manor'], 'Imperial Domain'),
+  principality: court('Prince', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony'], 'Princely Lands'),
+  duchy: court('Duke', ['Count', 'Viscount', 'Baron'], ['County', 'Viscounty', 'Barony'], 'Ducal Lands'),
+  sultanate: court('Sultan', ['Emir', 'Bey', 'Agha'], ['Emirate', 'Beylik', 'Aghalik'], 'Sultan’s Domain'),
+  shogunate: court('Shogun', ['Great Daimyo', 'Daimyo', 'Hatamoto'], ['Great Domain', 'Domain', 'Estate'], 'Shogun’s Domain'),
+  republic: court('Consul', ['Governor', 'Magistrate', 'Warden'], ['Province', 'District', 'Ward'], 'Capital District'),
+  oligarchy: court('Prime Magnate', ['Magnate', 'Merchant Prince', 'Guildmaster'], ['Syndicate', 'Concession', 'Quarter'], 'Capital District'),
+  council: court('First Elder', ['Elder', 'Warden', 'Steward'], ['Circle', 'Ward', 'Holding'], 'Capital District'),
+  freeCities: court('First Magistrate', ['Mayor', 'Magistrate', 'Syndic'], ['Free City', 'Borough', 'Ward'], 'Capital District'),
+  theocracy: court('High Priest', ['Archbishop', 'Bishop', 'Abbot'], ['Archdiocese', 'Diocese', 'Abbey'], 'Holy See'),
+  clans: court('Warchief', ['Great Chieftain', 'Chieftain', 'Clan Elder'], ['Greater Clanlands', 'Clanlands', 'Glen'], 'Homeland'),
+  jarldom: court('High Jarl', ['Jarl', 'Hersir', 'Thegn'], ['Jarldom', 'Hundred', 'Holding'], 'Homeland'),
+  thanedom: court('High Thane', ['Thane', 'Reeve', 'Steward'], ['Thanedom', 'Shire', 'Holding'], 'Homeland'),
+  khanate: court('Khan', ['Noyan', 'Beg', 'Bahadur'], ['Ulus', 'Tumen', 'Ail'], 'Khan’s Horde'),
+  horde: court('Warlord', ['Warchief', 'Chieftain', 'Captain'], ['Great Warband', 'Warband', 'Camp'], 'Warcamp'),
+  tyranny: court('Tyrant', ['Satrap', 'Governor', 'Overseer'], ['Satrapy', 'Province', 'Holding'], 'Tyrant’s Domain'),
+  tribalConfederation: court('Paramount Chief', ['Great Chieftain', 'Chieftain', 'Elder'], ['Great Tribe', 'Tribe', 'Band'], 'Homeland'),
+  magocracy: court('Archmage', ['Magus', 'Warden-Mage', 'Adept'], ['Arcanate', 'Circle', 'Spire'], 'Arcane Heartland'),
+  elvenCourt: court('High King', ['Prince', 'Lord', 'Warden'], ['Princedom', 'Lordship', 'Wardenship'], 'Court Lands'),
+  dwarvenHolds: court('High King', ['Thane', 'Lord', 'Steward'], ['Great Hold', 'Hold', 'Hall'], 'Throne Hold'),
+  necrocracy: court('Lich King', ['Necromancer', 'Revenant Lord', 'Wight'], ['Necropolis', 'Barrow', 'Crypt'], 'Deathlands'),
+  dragonDominion: court('Great Dragon', ['Drake Lord', 'Wyrm Knight', 'Scale-Warden'], ['Roost', 'Eyrie', 'Lair'], 'Dragon’s Hoard'),
+};
+
 // ------------------------------------------------------------------ names that match the government
 
 /** How a realm's name is written under each government: "Empire of Line", "Line Clans". */
@@ -237,6 +279,7 @@ export const ROLES = {
   mining: 'Mining town',
   fishing: 'Fishing village',
   holy: 'Holy site',
+  houseSeat: 'Seat of a noble house',
 } as const;
 export type Role = keyof typeof ROLES;
 export const ROLE_IDS = Object.keys(ROLES) as Role[];
@@ -245,6 +288,8 @@ export const ROLE_IDS = Object.keys(ROLES) as Role[];
 export function defaultRole(world: World, s: Settlement): Role {
   if (s.kind === 'fort') return 'fortress';
   if (s.kind === 'capital') return 'seat';
+  // A town that holds a fief is first of all its house's seat.
+  if (world.political.houses?.some((h) => h.seat === s.id)) return 'houseSeat';
   if (s.port) return s.kind === 'village' ? 'fishing' : 'port';
   const { width: W } = world.params;
   const c = s.y * W + s.x;
@@ -263,4 +308,17 @@ export function defaultRole(world: World, s: Settlement): Role {
 
 export function roleOf(world: World, s: Settlement): Role {
   return s.role && s.role in ROLES ? s.role : defaultRole(world, s);
+}
+
+/** The role as shown: a house seat names its house ("Seat of House Valdren"). */
+export function roleLabel(world: World, s: Settlement, role: Role): string {
+  if (role === 'houseSeat') {
+    const h = world.political.houses?.find((o) => o.seat === s.id);
+    if (h) return `Seat of House ${h.name}`;
+  }
+  if (role === 'seat') {
+    const h = world.political.houses?.find((o) => o.seat === s.id && o.royal);
+    if (h) return `Seat of the realm (House ${h.name})`;
+  }
+  return ROLES[role];
 }

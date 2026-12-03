@@ -7,6 +7,7 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
 import { drawKingdomLabels, drawSettlements, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
+import { buildFiefs, drawFiefLabels, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
 import { volcanicSymbols, type LandColoring, type MapStyle, type SymbolStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
@@ -40,6 +41,8 @@ export interface LayerVisibility {
   coastline: boolean;
   political: boolean;
   borders: boolean;
+  /** Thin dashed borders between the fiefs of a realm, and the fiefs' names when zoomed in. */
+  fiefs: boolean;
   settlements: boolean;
   labels: boolean;
   /** Names of mountain ranges, woods, deserts, lakes and seas. */
@@ -62,6 +65,7 @@ export const DEFAULT_LAYERS: LayerVisibility = {
   coastline: true,
   political: true,
   borders: true,
+  fiefs: true,
   settlements: true,
   labels: true,
   places: true,
@@ -154,6 +158,9 @@ export class Renderer {
   private terrainMode: LandColoring | null = null;
   private vectors: VectorLayers | null = null;
   private kingdoms: KingdomShape[] = [];
+  private fiefGeom: FiefGeometry = { lines: new Path2D(), shapes: [] };
+  /** Where the fiefs' names were drawn last frame, in CSS pixels (for hit-testing). */
+  placedFiefs: PlacedFief[] = [];
   private symbols: Symbols | null = null;
   private volcanicSyms = new Map<string, SymbolStyle>();
   /** Woods' outlines as one path, for the symbols it was made from. */
@@ -319,6 +326,7 @@ export class Renderer {
   rebuildPolitical(): void {
     if (!this.world) return;
     this.kingdoms = buildKingdomShapes(this.world);
+    this.fiefGeom = buildFiefs(this.world);
     this.refreshRoads();
     // Draw the pictures of this map's settlements while the page is idle, before anyone zooms in.
     const sym = this.style.symbols;
@@ -508,6 +516,11 @@ export class Renderer {
   /** Realm outlines and label anchors (for search). */
   realmShapes(): readonly KingdomShape[] {
     return this.kingdoms;
+  }
+
+  /** Fief label anchors (for search). */
+  fiefShapes(): readonly FiefShape[] {
+    return this.fiefGeom.shapes;
   }
 
   /** The zoom at which `span` cells take about half of the free part of the screen. */
@@ -885,6 +898,7 @@ export class Renderer {
         id: f.id,
         boxes: f.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })),
       }));
+      this.placedFiefs = this.placedFiefs.map((f) => ({ id: f.id, box: { x0: f.box.x0 / dpr, y0: f.box.y0 / dpr, x1: f.box.x1 / dpr, y1: f.box.y1 / dpr } }));
       this.placedNotes = this.overlayNotes.map((n) => ({ ...n, boxes: n.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })) }));
       // Store hit-test data in CSS pixels.
       this.placed = placed.map((p) => ({
@@ -989,6 +1003,18 @@ export class Renderer {
     if (L.symbols && this.roads && style.symbols && !stale && !sparse && pxPerUnit >= LOD_PX[0]) this.drawLandmarks(ctx, view, pxPerUnit);
 
     if (L.roads && this.roads && !stale) this.drawRoads(ctx, pxPerUnit);
+
+    if (L.fiefs && !stale) {
+      // The fiefs of a realm: a thin dashed line, under the realm's own border.
+      ctx.save();
+      ctx.clip(vec.coast, 'evenodd');
+      ctx.strokeStyle = style.political.fief.color;
+      ctx.lineWidth = Math.max(style.political.fief.width, minLine);
+      ctx.setLineDash(style.political.fief.dash);
+      ctx.stroke(this.fiefGeom.lines);
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
 
     if (L.borders && !stale) {
       ctx.save();
@@ -1572,6 +1598,16 @@ export class Renderer {
       }
       this.overlayFeatures = drawFeatureLabels(ctx, world, this.features, this.style, view, taken);
       for (const f of this.overlayFeatures) this.overlayNameBoxes.push(...f.boxes);
+    }
+    // Fief names are the quietest names: they take what room is left.
+    this.placedFiefs = [];
+    if (L.fiefs && L.political && this.fiefGeom.shapes.length) {
+      const taken = [...avoid, ...this.overlayNameBoxes];
+      for (const p of placed) {
+        taken.push({ x0: p.sx - p.r, y0: p.sy - p.r, x1: p.sx + p.r, y1: p.sy + p.r });
+        if (p.label) taken.push(p.label);
+      }
+      this.placedFiefs = drawFiefLabels(ctx, world, this.fiefGeom.shapes, this.style, view, taken);
     }
     drawLegendOnTop();
     return placed;

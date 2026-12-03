@@ -96,3 +96,38 @@ describe('the place index', () => {
     expect(searchPlaces(idx, 'ulmar')[0]?.name).toBe('Spine of Ulmar');
   });
 });
+
+describe('finding noble houses and fiefs', () => {
+  const houses = world.political.houses ?? [];
+
+  it('lists every house and every fief with its realm', () => {
+    expect(houses.length).toBeGreaterThan(3);
+    const index = placeIndex(world, features, realms);
+    for (const h of houses) {
+      const k = world.political.kingdoms[h.kingdom];
+      const hit = index.find((p) => p.kind === 'house' && p.ref === h.id);
+      expect(hit?.name).toBe(`House ${h.name}`);
+      expect(hit?.detail).toContain(k.name);
+      expect(index.some((p) => p.kind === 'fief' && p.ref === h.id)).toBe(true);
+    }
+  });
+
+  it('finds a house by its bare name and goes to its seat, or to the fief name spot when it has one', () => {
+    const h = houses.find((x) => !x.royal)!;
+    const seat = world.political.settlements.find((s) => s.id === h.seat)!;
+    const at = (list: ReturnType<typeof placeIndex>) => searchPlaces(list, h.name, 20).find((p) => p.kind === 'house' && p.ref === h.id)!;
+    expect([at(placeIndex(world, features, realms)).x, at(placeIndex(world, features, realms)).y]).toEqual([seat.x, seat.y]);
+    const anchored = placeIndex(world, features, realms, [{ id: h.id, labelX: seat.x + 3, labelY: seat.y + 2, area: 900 }]);
+    expect([at(anchored).x, at(anchored).y]).toEqual([seat.x + 3, seat.y + 2]);
+  });
+
+  it('finds a fief by the name it carries on the map, and a typed fief name replaces the default', () => {
+    const h = houses.find((x) => !x.royal)!;
+    const find = (q: string) => searchPlaces(placeIndex(world, features, realms), q, 20).filter((p) => p.kind === 'fief' && p.ref === h.id);
+    const was = h.domain;
+    h.domain = 'Hollowmere March';
+    expect(find('hollowmere')).toHaveLength(1);
+    h.domain = was;
+    expect(find('hollowmere')).toHaveLength(0);
+  });
+});

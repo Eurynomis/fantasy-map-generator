@@ -8,6 +8,7 @@ import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
 import { applyClaims, computeTerritory, generatePolitical, type Political } from './political';
+import { computeFiefs, reconcileHouses, type House } from './houses';
 
 /**
  * A world.
@@ -43,6 +44,11 @@ export interface World {
    * showing biome b (as it was when the area was locked, so a re-roll's new climate cannot change it). Source data.
    */
   locks?: Uint8Array;
+  /**
+   * Fief borders the user painted, per cell: 0 = worked out from the seats, h + 1 = the fief of house h (only inside
+   * that house's own realm). They win over the computed fiefs. Absent means none. Source data.
+   */
+  fiefClaims?: Int16Array;
   climate: Climate;
   hydro: Hydrology;
   biome: Uint8Array;
@@ -122,11 +128,11 @@ export function deriveNatural(
  */
 export function rederiveWorld(world: World): World {
   const natural = deriveNatural(world.params, world.heights, world.biomeOverride, world.springs, world.lakeSeeds ?? [], world.locks);
-  return { ...natural, title: world.title, political: retarget(natural, world.political, world.claims), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}), ...(world.claims ? { claims: world.claims } : {}) };
+  return { ...natural, title: world.title, political: retarget(natural, world.political, world.claims, world.fiefClaims), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}), ...(world.claims ? { claims: world.claims } : {}), ...(world.fiefClaims ? { fiefClaims: world.fiefClaims } : {}) };
 }
 
 /** Recompute territory for the current terrain. */
-export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>, claims: Int8Array | undefined = natural.claims): Political {
+export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms' | 'houses'>, claims: Int8Array | undefined = natural.claims, fiefClaims: Int16Array | undefined = natural.fiefClaims): Political {
   const { width: W } = natural.params;
   const settlements = political.settlements.filter((s) => natural.hydro.water[s.y * W + s.x] === LAND);
   const kingdoms = political.kingdoms;
@@ -149,7 +155,25 @@ export function retarget(natural: NaturalWorld, political: Pick<Political, 'sett
   const territory = computeTerritory(natural, kingdoms, settlements);
   applyClaims(territory, claims, natural.hydro.water, kingdoms, settlements, W);
   for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
-  return { settlements, kingdoms, territory };
+  return { settlements, kingdoms, territory, ...settleHouses(natural, territory, settlements, kingdoms, political.houses, fiefClaims) };
+}
+
+/**
+ * The houses for the current realms (made, updated or dropped as the map requires, see `reconcileHouses`) and the
+ * land of their fiefs. Run whenever territory or settlements changed.
+ */
+export function settleHouses(
+  natural: Pick<NaturalWorld, 'params' | 'heights' | 'hydro' | 'biome'>,
+  territory: Int16Array,
+  settlements: Political['settlements'],
+  kingdoms: Political['kingdoms'],
+  houses: House[] | undefined,
+  fiefClaims?: Int16Array,
+): { houses: House[]; fiefTerritory: Int16Array } {
+  const water = natural.hydro.water;
+  const list = reconcileHouses({ params: natural.params, water, territory, settlements, kingdoms }, houses);
+  const fiefTerritory = computeFiefs({ params: natural.params, heights: natural.heights, water, biome: natural.biome }, territory, settlements, list, fiefClaims);
+  return { houses: list, fiefTerritory };
 }
 
 const TITLE_FORMS = [

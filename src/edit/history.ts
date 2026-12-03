@@ -1,4 +1,5 @@
 import type { Kingdom, Settlement } from '../gen/political';
+import type { House } from '../gen/houses';
 import type { FeatureName } from '../gen/features';
 import type { Notes } from '../gen/notes';
 import type { MapParams } from '../gen/params';
@@ -7,7 +8,7 @@ import { rederiveWorld, retarget, type World } from '../gen/world';
 /** How much of the world a change touched, so the UI can refresh only what's needed. */
 export type ChangeKind = 'all' | 'political' | 'meta';
 
-type NumArray = Float32Array | Uint8Array | Int8Array;
+type NumArray = Float32Array | Uint8Array | Int8Array | Int16Array;
 
 /** Sparse diff of a typed array, or a full copy when the size changed / most cells changed. */
 interface ArrayDiff<T extends NumArray> {
@@ -40,6 +41,8 @@ interface Entry {
   claims: ArrayDiff<Int8Array> | null;
   /** Locked ground (World.locks). */
   locks: ArrayDiff<Uint8Array> | null;
+  /** Painted fief borders (World.fiefClaims). */
+  fiefClaims: ArrayDiff<Int16Array> | null;
   before: Meta;
   after: Meta;
   bytes: number;
@@ -51,6 +54,7 @@ interface Snapshot {
   sculpt: Uint8Array | undefined;
   claims: Int8Array | undefined;
   locks: Uint8Array | undefined;
+  fiefClaims: Int16Array | undefined;
   meta: Meta;
 }
 
@@ -63,7 +67,7 @@ function meta(world: World): Meta {
     title: world.title,
     springs: [...world.springs],
     lakeSeeds: [...(world.lakeSeeds ?? [])],
-    political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms }),
+    political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms, houses: world.political.houses }),
     featureNames: JSON.stringify(world.featureNames ?? []),
     notes: JSON.stringify(world.notes ?? null),
     mapId: world.mapId,
@@ -154,7 +158,7 @@ export class MapDoc {
   /** Remember the current state; call before mutating the world. */
   begin(): void {
     if (this.snapshot) return;
-    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), claims: this.world.claims?.slice(), locks: this.world.locks?.slice(), meta: meta(this.world) };
+    this.snapshot = { heights: this.world.heights.slice(), biome: this.world.biomeOverride.slice(), sculpt: this.world.sculpt?.slice(), claims: this.world.claims?.slice(), locks: this.world.locks?.slice(), fiefClaims: this.world.fiefClaims?.slice(), meta: meta(this.world) };
   }
 
   /** Abandon the pending edit without recording it (the world keeps its changes). */
@@ -195,10 +199,11 @@ export class MapDoc {
     const metaChanged = JSON.stringify(after) !== JSON.stringify(snap.meta);
     const claims = this.claimsDiff(snap);
     const locks = this.locksDiff(snap);
-    if (!heights && !biome && !metaChanged && !claims && !locks) return false;
+    const fiefClaims = this.fiefClaimsDiff(snap);
+    if (!heights && !biome && !metaChanged && !claims && !locks && !fiefClaims) return false;
     const sculpt = this.markSculpt(snap, true);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, before: snap.meta, after, bytes });
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + sizeOf(fiefClaims) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, fiefClaims, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.modified = true;
@@ -222,8 +227,9 @@ export class MapDoc {
     const sculpt = this.markSculpt(snap, opts.sculpt ?? true, opts.clearSculpt);
     const claims = this.claimsDiff(snap);
     const locks = this.locksDiff(snap);
-    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + after.political.length * 4 + 512;
-    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, before: snap.meta, after, bytes });
+    const fiefClaims = this.fiefClaimsDiff(snap);
+    const bytes = sizeOf(heights) + sizeOf(biome) + sizeOf(sculpt) + sizeOf(claims) + sizeOf(locks) + sizeOf(fiefClaims) + after.political.length * 4 + 512;
+    this.undoStack.push({ label, heights, biome, sculpt, claims, locks, fiefClaims, before: snap.meta, after, bytes });
     this.redoStack = [];
     this.trim();
     this.world = world;
@@ -300,10 +306,10 @@ export class MapDoc {
 
   private finishPolitical(e: Entry, next: World): void {
     // Locking ground changes nothing about the realms, so undoing it needs no new borders.
-    const lockOnly = !!e.locks && !e.claims && e.before.political === e.after.political;
+    const lockOnly = !!e.locks && !e.claims && !e.fiefClaims && e.before.political === e.after.political;
     if (!lockOnly) next.political = retarget(next, next.political);
     this.world = next;
-    this.emit(e.before.political === e.after.political && !e.claims ? 'meta' : 'political');
+    this.emit(e.before.political === e.after.political && !e.claims && !e.fiefClaims ? 'meta' : 'political');
   }
 
   /** The world as it was before / after entry `e`, and whether its terrain must be re-derived. */
@@ -318,7 +324,9 @@ export class MapDoc {
     if (e.locks) locks = apply(locks && locks.length === heights.length ? locks : new Uint8Array(heights.length), e.locks, which);
     let claims = w.claims;
     if (e.claims) claims = apply(claims && claims.length === heights.length ? claims : new Int8Array(heights.length), e.claims, which);
-    const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[] };
+    let fiefClaims = w.fiefClaims;
+    if (e.fiefClaims) fiefClaims = apply(fiefClaims && fiefClaims.length === heights.length ? fiefClaims : new Int16Array(heights.length), e.fiefClaims, which);
+    const pol = JSON.parse(m.political) as { settlements: Settlement[]; kingdoms: Kingdom[]; houses?: House[] };
     const sizeOrTerrain = e.heights || e.biome || JSON.stringify(m.params) !== JSON.stringify(w.params) || m.springs.join() !== w.springs.join() || m.lakeSeeds.join() !== (w.lakeSeeds ?? []).join();
     const next: World = {
       ...w,
@@ -328,10 +336,11 @@ export class MapDoc {
       biomeOverride,
       sculpt: sculpt && sculpt.some((v) => v) ? sculpt : undefined,
       claims: claims && claims.some((v) => v) ? claims : undefined,
+      fiefClaims: fiefClaims && fiefClaims.some((v) => v) ? fiefClaims : undefined,
       locks: locks && locks.some((v) => v) ? locks : undefined,
       springs: [...m.springs],
       lakeSeeds: [...m.lakeSeeds],
-      political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms },
+      political: { ...w.political, settlements: pol.settlements, kingdoms: pol.kingdoms, houses: pol.houses },
       featureNames: JSON.parse(m.featureNames ?? '[]') as FeatureName[],
       notes: (JSON.parse(m.notes ?? 'null') as Notes | null) ?? undefined,
       mapId: m.mapId,
@@ -378,6 +387,14 @@ export class MapDoc {
     const N = this.world.heights.length;
     const now = this.world.claims && this.world.claims.length === N ? this.world.claims : new Int8Array(N);
     const was = snap.claims && snap.claims.length === N ? snap.claims : new Int8Array(N);
+    return diff(was, now);
+  }
+
+  /** What changed in the painted fief borders since `snap` (null: nothing). */
+  private fiefClaimsDiff(snap: Snapshot): ArrayDiff<Int16Array> | null {
+    const N = this.world.heights.length;
+    const now = this.world.fiefClaims && this.world.fiefClaims.length === N ? this.world.fiefClaims : new Int16Array(N);
+    const was = snap.fiefClaims && snap.fiefClaims.length === N ? snap.fiefClaims : new Int16Array(N);
     return diff(was, now);
   }
 

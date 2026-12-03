@@ -7,7 +7,8 @@ import { normalizeTuning, type MapParams, type Tuning } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
 import { DECOR_KINDS, emptyNotes, GRID_KM, MAX_DECOR_EDITS, PIN_KINDS, PIN_TITLES, type DecorEdit, type DecorKind, type Notes, type PinKind } from '../gen/notes';
 import { deriveNatural, retarget, type World } from '../gen/world';
-import { decodeFloat32, decodeUint8, encodeFloat32, encodeUint8 } from './codec';
+import { decodeFloat32, decodeInt16, decodeUint8, encodeFloat32, encodeInt16, encodeUint8 } from './codec';
+import { MAX_HOUSES_PER_REALM, type House } from '../gen/houses';
 
 export const PROJECT_FORMAT = 'fantasy-map-generator';
 /** Bump when the layout changes and add a step to `migrate`. */
@@ -30,11 +31,15 @@ export interface ProjectFile {
   /** Painted borders per cell (0 worked out, 255 = -1 no owner, k+1 realm k), as bytes (optional). */
   claims?: string;
   locks?: string;
+  /** Painted fief borders per cell (0 worked out, h + 1 = house h), Int16 bytes (optional). */
+  fiefClaims?: string;
   springs: number[];
   /** Cells inside hand-drawn lakes (optional; older files have none). */
   lakeSeeds?: number[];
   settlements: Settlement[];
   kingdoms: Kingdom[];
+  /** Noble houses, one per fief (optional: older files have none, and get them when opened). */
+  houses?: House[];
   /** Names the user gave to mountain ranges, woods, seas… (optional). */
   featureNames?: FeatureName[];
   /** Pins, area names, grid and legend (optional; older files have none). */
@@ -67,10 +72,12 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
     ...(world.locks?.some((v) => v) ? { locks: await encodeUint8(world.locks) } : {}),
     ...(world.claims?.some((v) => v) ? { claims: await encodeUint8(new Uint8Array(world.claims.buffer, world.claims.byteOffset, world.claims.length)) } : {}),
+    ...(world.fiefClaims?.some((v) => v) ? { fiefClaims: await encodeInt16(world.fiefClaims) } : {}),
     springs: [...world.springs],
     lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
     kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
+    ...(world.political.houses ? { houses: structuredClone(world.political.houses) } : {}),
     ...(world.featureNames?.length ? { featureNames: world.featureNames.map((n) => ({ ...n })) } : {}),
     ...(world.notes ? { notes: JSON.parse(JSON.stringify(world.notes)) as Notes } : {}),
   };
@@ -139,13 +146,27 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
     }
   }
 
+  // Painted fief borders: optional and never fatal; a claim for a house that is not there is simply not used.
+  let fiefClaims: Int16Array | undefined;
+  if (typeof o.fiefClaims === 'string') {
+    try {
+      const m = await decodeInt16(o.fiefClaims, N);
+      fiefClaims = m.map((v) => (v > 0 ? v : 0));
+      if (!fiefClaims.some((v) => v)) fiefClaims = undefined;
+    } catch {
+      fiefClaims = undefined;
+    }
+  }
+
   const natural = deriveNatural(params, heights, override, springs, lakeSeeds, locks);
-  const political = retarget(natural, { settlements, kingdoms }, claims);
+  // Houses missing from the file (an older one) are made now, from the realms, and the file itself is left as it was.
+  const houses = readHouses(o.houses, kingdoms.length);
+  const political = retarget(natural, { settlements, kingdoms, houses }, claims, fiefClaims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
+    world: { ...natural, ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), ...(fiefClaims ? { fiefClaims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
@@ -250,6 +271,50 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
 }
 
 const MAX_NOTE = 8000;
+
+/**
+ * Noble houses: undefined when the file has none (they are made when the map opens). Anything malformed is dropped,
+ * never fatal; a house that points at a missing realm is dropped, and `reconcileHouses` repairs seats afterwards.
+ */
+function readHouses(v: unknown, realms: number): House[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: House[] = [];
+  const ids = new Set<number>();
+  const perRealm = new Map<number, number>();
+  const short = (s: unknown, max: number) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
+  for (const e of v.slice(0, 64 * MAX_HOUSES_PER_REALM)) {
+    if (!e || typeof e !== 'object') continue;
+    const h = e as Obj;
+    const id = h.id;
+    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 30000 || ids.has(id)) continue;
+    const kingdom = h.kingdom;
+    if (typeof kingdom !== 'number' || !Number.isInteger(kingdom) || kingdom < 0 || kingdom >= realms) continue;
+    const seat = h.seat;
+    if (typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0) continue;
+    const name = short(h.name, 60);
+    if (!name) continue;
+    if ((perRealm.get(kingdom) ?? 0) >= MAX_HOUSES_PER_REALM) continue;
+    ids.add(id);
+    perRealm.set(kingdom, (perRealm.get(kingdom) ?? 0) + 1);
+    const arms = readArms(h.arms);
+    const note = typeof h.notes === 'string' ? h.notes.slice(0, MAX_NOTE) : '';
+    const domain = short(h.domain, 80);
+    out.push({
+      id,
+      kingdom,
+      seat,
+      name,
+      leader: short(h.leader, 60) || name,
+      ...(h.royal === true ? { royal: true } : {}),
+      ...(h.rank === 0 || h.rank === 1 || h.rank === 2 ? { rank: h.rank } : {}),
+      ...(domain ? { domain } : {}),
+      ...(arms ? { arms } : {}),
+      ...(typeof h.color === 'number' && Number.isInteger(h.color) && h.color >= 0 ? { color: h.color % PALETTE } : {}),
+      ...(note ? { notes: note } : {}),
+    });
+  }
+  return out;
+}
 
 /** A realm's arms, government, notes and own names: optional, and dropped (not fatal) when malformed. */
 function realmExtras(e: Obj): Partial<Kingdom> {

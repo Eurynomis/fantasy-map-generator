@@ -152,7 +152,7 @@ describe('Thai names are kept: undo, redo and the project file', () => {
 /** A canvas that only records what is drawn. */
 function recorder() {
   const drawn: { text: string; font: string }[] = [];
-  const ctx = {
+  const ctx: { font: string } & Record<string, unknown> = {
     font: '',
     measureText: (s: string) => ({ width: s.length * 7 }),
     save() {},
@@ -161,10 +161,10 @@ function recorder() {
     rotate() {},
     strokeText() {},
     fillText(text: string) {
-      drawn.push({ text, font: this.font });
+      drawn.push({ text, font: ctx.font });
     },
-  } as unknown as CanvasRenderingContext2D & { font: string };
-  return { ctx, drawn };
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, drawn };
 }
 
 describe('curved Thai names on the map', () => {

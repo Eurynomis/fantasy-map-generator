@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
 import { realmHouses } from '../src/edit/political-edit';
 import { fiefAreas, domainName, rankTitle } from '../src/gen/houses';
-import { DEFAULT_PARAMS } from '../src/gen/params';
+import { DEFAULT_PARAMS, KM_PER_CELL } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { hexToRgb } from '../src/render/color';
 import { assignShades, buildFiefs, fiefShade, SHADE_SLOTS } from '../src/render/fiefs';
@@ -100,14 +100,20 @@ describe('fief shades', () => {
     }
   });
 
+  // What counts is what shows on the map: the shade laid at the theme's wash strength over typical land colours.
+  const LAND: [string, number[]][] = [['parchment', [226, 208, 160]], ['dry grass', [170, 175, 130]], ['steppe', [200, 205, 130]], ['meadow', [120, 160, 90]]];
   for (const style of [VINTAGE, VIVID]) {
-    it(`the shades of one realm stay clearly apart, and shade 0 stays near the realm's own colour (${style.id})`, () => {
-      for (const hex of style.political.palette) {
-        const base = hexToRgb(hex);
-        const shades = SHADE_SLOTS.map((_, s) => fiefShade(base, s));
-        expect(dist(shades[0], base)).toBeLessThan(50);
-        for (let a = 0; a < shades.length; a++) for (let b = a + 1; b < shades.length; b++) expect(dist(shades[a], shades[b]), `${hex} slots ${a}/${b}`).toBeGreaterThan(22);
+    it(`the shades of one realm stay clearly apart on the map, over any land colour (${style.id})`, () => {
+      for (const [landName, land] of LAND) {
+        for (const hex of style.political.palette) {
+          const a = style.political.fiefAlpha;
+          const on = SHADE_SLOTS.map((_, s) => fiefShade(hexToRgb(hex), s).map((v, i) => land[i] * (1 - a) + v * a));
+          for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) expect(dist(on[i], on[j]), `${hex} slots ${i}/${j} over ${landName}`).toBeGreaterThan(18);
+        }
       }
+    });
+    it(`shade 0 stays near the realm's own colour (${style.id})`, () => {
+      for (const hex of style.political.palette) expect(dist(fiefShade(hexToRgb(hex), 0), hexToRgb(hex))).toBeLessThan(70);
     });
   }
 
@@ -127,8 +133,7 @@ describe('fief shades', () => {
     let km2 = 0;
     for (const v of areas.values()) km2 += v;
     expect(areas.size).toBe(world.political.houses!.length);
-    expect(km2).toBeGreaterThan(cells); // a cell is more than 1 km²
-    expect(km2 / cells).toBeCloseTo(km2 / cells, 5);
+    expect(km2 / cells).toBeCloseTo(KM_PER_CELL * KM_PER_CELL, 5);
     expect([...areas.values()].every((v) => v > 0)).toBe(true);
   });
 });

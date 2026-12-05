@@ -51,15 +51,14 @@ export interface FiefGeometry {
 
 /**
  * How each shade slot differs from the realm's colour: hue (degrees), saturation and lightness (added, 0–1). The slots
- * are far enough apart to stay apart under the map's pale wash, yet all read as the realm's own colour.
+ * are far enough apart to stay apart (tested after the wash is laid over typical land colours), yet all read as the realm's own colour.
  */
 export const SHADE_SLOTS: readonly { dh: number; ds: number; dl: number }[] = [
   { dh: 0, ds: 0, dl: 0 },
-  { dh: 10, ds: -0.08, dl: 0.2 },
-  { dh: -10, ds: 0.12, dl: -0.18 },
-  { dh: 16, ds: 0.22, dl: 0.04 },
-  { dh: -16, ds: -0.22, dl: -0.04 },
-  { dh: 0, ds: -0.15, dl: 0.3 },
+  { dh: -13, ds: -0.23, dl: -0.27 },
+  { dh: 0, ds: 0.25, dl: -0.17 },
+  { dh: -29, ds: 0.23, dl: 0.03 },
+  { dh: -30, ds: -0.1, dl: 0.19 },
 ];
 
 function rgbToHsl([r, g, b]: RGB): [number, number, number] {

@@ -192,9 +192,13 @@ inspector.focusFief = (id) => focusFief(id);
 function focusFief(id: number): void {
   if (!findHouse(doc.world, id)) return;
   const r = canvas.getBoundingClientRect();
-  // The house card takes the right side of a wide screen and the lower part of a phone's: the fief is framed in what is left.
-  renderer.flyToFief(id, 700, r.width > 900 ? 320 : 0, r.width > 900 ? 0 : r.height * 0.55);
-  inspector.house(id, r.width / 2, r.height / 2);
+  const wide = r.width > 900;
+  // Open the card first, at the right edge on a wide screen, then frame the fief in what the card leaves free.
+  inspector.house(id, wide ? r.width - 8 : r.width / 2, wide ? r.height / 2 : r.height);
+  const card = document.querySelector('.inspector')?.getBoundingClientRect();
+  const right = wide && card ? Math.max(0, r.right - card.left + 12) : 0;
+  const bottom = !wide && card ? Math.min(r.height * 0.85, Math.max(0, r.bottom - card.top + 8)) : 0;
+  renderer.flyToFief(id, 700, right, bottom);
 }
 const search = new PlaceSearch($('search'), {
   renderer,

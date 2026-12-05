@@ -7,8 +7,9 @@ import '@fontsource/alegreya-sans/500.css';
 import '@fontsource/alegreya-sans/700.css';
 import './fonts-th.css';
 import './styles.css';
-import { detectLang, getLang, onLang, setLang, type Lang } from './i18n';
+import { detectLang, getLang, onLang, setLang, tr, type Lang } from './i18n';
 import { watchDom } from './i18n/dom';
+import { loadThaiFonts } from './render/fonts';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
 import { findHouse, hasPaintedBorders, rerollRealms } from './edit/political-edit';
@@ -510,7 +511,7 @@ function applyReroll(key: string): void {
     const world = await worldJob({ op: 'reroll', world: doc.world, reroll });
     // One undo step; the new ground is generated, not hand-shaped, so a later re-roll may change it again.
     doc.replace(world, 'Re-roll terrain', { edited: true, sculpt: false, clearSculpt: reroll.keep === false });
-    const what = [reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean).join(', ') || 'sliders';
+    const what = ([reroll.terrain && 'ground', reroll.climate && 'climate', reroll.realms && 'realms'].filter(Boolean) as string[]).map(tr).join(', ') || tr('sliders');
     const cleared = clears ? ' The biomes you painted and the ground you shaped were cleared.' : '';
     toast(
       hadPaint ? `Re-rolled the ${what} on the same coastline. The borders you painted were cleared with the old realms.${cleared} Ctrl+Z brings them back.` : `Re-rolled the ${what} on the same coastline.${cleared} Ctrl+Z undoes it.`,
@@ -554,6 +555,7 @@ function switchStyle(s: MapStyle): void {
   clearOptions();
   store.set('fmg.style', s.id);
   renderer.style = s;
+  warmFonts();
   writeParamsToHash(doc.world.params);
   busy('Repainting…', async () => {
     const b = await renderInWorker(doc.world, s);
@@ -588,7 +590,19 @@ markLang();
 onLang(() => {
   markLang();
   renderKingdomList();
+  updateStatus();
+  warmFonts();
 });
+/** Thai letters on the canvas need their face loaded first (see render/fonts.ts); lay the map out again when it is. */
+function warmFonts(): void {
+  if (getLang() !== 'th') return;
+  void loadThaiFonts(renderer.style).then(() => {
+    renderer.relayout();
+    renderer.rebuildPolitical();
+    renderer.requestDraw();
+  });
+}
+warmFonts();
 watchDom();
 
 // The address bar edited by hand (style=, seed=, size=…): follow it without a reload.
@@ -603,6 +617,7 @@ window.addEventListener('hashchange', () => {
 /** Switch style without repainting (the caller is about to load a world, which repaints). */
 function adoptStyle(style: MapStyle): void {
   renderer.style = style;
+  warmFonts();
   markStyleButtons(style.id);
   store.set('fmg.style', style.id);
   writeParamsToHash(doc.world.params);
@@ -769,7 +784,7 @@ function updateStatus(): void {
     u.textContent = ' · ● saving…';
     statusInfo.append(u);
   }
-  document.title = `${pendingSave ? '● ' : ''}${w.title} — Fantasy Map Generator`;
+  document.title = `${pendingSave ? '● ' : ''}${w.title} — ${tr('Fantasy Map Generator')}`;
   updateAutosaveNote();
 }
 
@@ -1061,6 +1076,7 @@ const inPngVillages = $<HTMLInputElement>('in-png-villages');
 $('btn-png').addEventListener('click', () =>
   busy('Rendering PNG… 0%', async () => {
     await document.fonts?.ready;
+    await loadThaiFonts(renderer.style);
     const want = Number(inPngSize.value);
     const canvas = await renderer.renderExport(want, {
       villages: inPngVillages.checked,
@@ -1109,6 +1125,7 @@ $('print-box').addEventListener('toggle', () => {
 $('btn-pdf').addEventListener('click', () =>
   busy('Rendering for print… 0%', async () => {
     await document.fonts?.ready;
+    await loadThaiFonts(renderer.style);
     const L = currentPrintLayout();
     const canvas = await renderer.renderExport(L.pxW, {
       villages: inPngVillages.checked,

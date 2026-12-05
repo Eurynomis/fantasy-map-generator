@@ -25,6 +25,7 @@ import type { SettlementKind } from '../gen/political';
 import { createRng } from '../core/random';
 import { generateTitle } from '../gen/world';
 import type { Renderer } from '../render/renderer';
+import { translateTree } from '../i18n/dom';
 import { DECOR_NAMES, setDecor, type DecorKind, deletePin, deleteText, findPin, findText, notesOf, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { KM_PER_CELL } from '../gen/params';
 import { armsOf, cadetArms, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
@@ -853,7 +854,11 @@ export class Inspector {
     const preview = document.createElement('p');
     preview.className = 'meta name-preview';
     const showPreview = () => {
-      preview.textContent = `New places would be called: ${sampleRealmNames(this.doc.world, kingdom(), 5).join(', ')}`;
+      const names = document.createElement('span');
+      names.setAttribute('translate', 'no');
+      names.textContent = sampleRealmNames(this.doc.world, kingdom(), 5).join(', ');
+      preview.replaceChildren('New places would be called: ', names);
+      translateTree(preview);
     };
     showPreview();
     const again = document.createElement('button');

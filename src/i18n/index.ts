@@ -59,14 +59,14 @@ function esc(s: string): string {
 function compile(): Pattern[] {
   const out: Pattern[] = [];
   for (const [en, th] of Object.entries(dict)) {
-    if (!HOLE.test(en)) continue;
+    if (!HOLE.test(en) || en.startsWith('§')) continue;
     HOLE.lastIndex = 0;
     const holes: { n: number; tr: boolean }[] = [];
     let src = '';
     let last = 0;
     let weight = 0;
     for (let m = HOLE.exec(en); m; m = HOLE.exec(en)) {
-      src += esc(en.slice(last, m.index)) + '([\\s\\S]+?)';
+      src += esc(en.slice(last, m.index)) + '([\\s\\S]*?)';
       weight += m.index - last;
       holes.push({ n: Number(m[2]), tr: m[1] === 't' });
       last = m.index + m[0].length;
@@ -110,6 +110,18 @@ function lookup(text: string): string {
     const inner = lookup(trimmed);
     return inner === trimmed ? text : text.slice(0, text.length - text.trimStart().length) + inner + text.slice(text.trimEnd().length);
   }
+  // "Seat of the realm (auto)": a text with a note in brackets at its end.
+  const tail = /^(.+?)( \((?:auto|its seat|capital)\))$/.exec(text);
+  if (tail) {
+    const note = lookup(tail[2]);
+    if (note !== tail[2]) return lookup(tail[1]) + note;
+  }
+  // "Raise land (R)": a name with its key in brackets.
+  const key = /^(.+?) (\([A-Z0-9?/\[\]+ ]{1,14}\))$/.exec(text);
+  if (key) {
+    const inner = lookup(key[1]);
+    if (inner !== key[1]) return `${inner} ${key[2]}`;
+  }
   patterns ??= compile();
   for (const p of patterns) {
     const m = p.re.exec(text);
@@ -125,6 +137,12 @@ function lookup(text: string): string {
     const done = parts.map((p) => lookup(p));
     if (done.some((d, i) => d !== parts[i])) return done.join(' · ');
   }
+  // "ruins" for the entry "Ruins": a word dropped into a sentence in lower case.
+  const first = text.charAt(0);
+  if (first && first !== first.toUpperCase()) {
+    const up = dict[first.toUpperCase() + text.slice(1)];
+    if (up !== undefined) return up;
+  }
   return text;
 }
 
@@ -133,7 +151,7 @@ function lookup(text: string): string {
  * the key itself is filled in.
  */
 export function t(key: string, ...args: (string | number)[]): string {
-  const th = current === 'th' ? dict[key] : undefined;
+  const th = current === 'th' ? (dict['§' + key] ?? dict[key]) : undefined;
   return fill(th ?? key, args);
 }
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { TOOL_GROUPS, TOOLS } from './tools';
 
 /**
@@ -163,7 +164,7 @@ export function runGuide(card: HTMLElement, set: (key: string, value: string) =>
     card.replaceChildren();
     const count = document.createElement('p');
     count.className = 'guide-count';
-    count.textContent = `${i + 1} of ${GUIDE_STEPS.length}`;
+    count.textContent = t('{0} of {1}', i + 1, GUIDE_STEPS.length);
     const h = document.createElement('h2');
     h.textContent = step.title;
     const p = document.createElement('p');

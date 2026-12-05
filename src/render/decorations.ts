@@ -1,3 +1,5 @@
+import { getLang, tr } from '../i18n';
+import { hasThai } from './text';
 import { LAND } from '../gen/hydrology';
 import { KM_PER_CELL } from '../gen/params';
 import type { World } from '../gen/world';
@@ -108,7 +110,7 @@ export function drawDecorations(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${t.size}px ${d.titleFont}`;
-    const text = world.title.toUpperCase();
+    const text = hasThai(world.title) ? world.title : world.title.toUpperCase();
     // Shrink to fit if the user typed a very long title.
     const maxW = t.w - t.size * 1.2;
     const w = ctx.measureText(text).width;
@@ -250,12 +252,17 @@ function drawCompass(ctx: CanvasRenderingContext2D, x: number, y: number, r: num
   ctx.fillStyle = d.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `700 ${r * 0.26}px ${d.titleFont}`;
-  ctx.fillText('N', 0, -r * 1.14);
-  ctx.font = `600 ${r * 0.17}px ${d.titleFont}`;
-  ctx.fillText('E', r * 1.07, 0);
-  ctx.fillText('S', 0, r * 1.07);
-  ctx.fillText('W', -r * 1.07, 0);
+  const th = getLang() === 'th';
+  ctx.font = `700 ${r * (th ? 0.2 : 0.26)}px ${d.titleFont}`;
+  ctx.fillText(th ? 'เหนือ' : 'N', 0, -r * 1.14);
+  ctx.font = `600 ${r * (th ? 0.14 : 0.17)}px ${d.titleFont}`;
+  // The Thai words are longer than a letter: set them clear of the rose (east to its right, west to its left).
+  ctx.textAlign = th ? 'left' : 'center';
+  ctx.fillText(th ? 'ตะวันออก' : 'E', r * 1.07, 0);
+  ctx.textAlign = 'center';
+  ctx.fillText(th ? 'ใต้' : 'S', 0, r * 1.07);
+  ctx.textAlign = th ? 'right' : 'center';
+  ctx.fillText(th ? 'ตะวันตก' : 'W', -r * 1.07, 0);
   ctx.restore();
 }
 
@@ -285,7 +292,7 @@ function drawScale(ctx: CanvasRenderingContext2D, s: DecorLayout['scale'], style
   ctx.textAlign = 'center';
   ctx.fillText(String(s.km / 2), s.x + s.len / 2, ty);
   ctx.textAlign = 'right';
-  ctx.fillText(`${s.km} km`, s.x + s.len, ty);
+  ctx.fillText(`${s.km} ${tr('km')}`, s.x + s.len, ty);
 }
 
 /** True if a world point lies inside the title cartouche. */

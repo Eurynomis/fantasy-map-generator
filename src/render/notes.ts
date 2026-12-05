@@ -1,3 +1,4 @@
+import { tr } from '../i18n';
 import { gridSegments, PIN_KINDS, PIN_TITLES, type Notes, type PinKind } from '../gen/notes';
 import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
@@ -216,7 +217,7 @@ export function drawLegend(ctx: CanvasRenderingContext2D, style: MapStyle, legen
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.font = `700 ${row * 0.58}px ${style.labels.kingdomFont}`;
-  ctx.fillText('LEGEND', r.x + r.w / 2, r.y + row * 0.75);
+  ctx.fillText(tr('LEGEND'), r.x + r.w / 2, r.y + row * 0.75);
   ctx.textAlign = 'left';
   ctx.font = `500 ${row * 0.52}px ${style.labels.font}`;
   const keyW = row * 1.5;
@@ -278,7 +279,7 @@ export function drawLegend(ctx: CanvasRenderingContext2D, style: MapStyle, legen
       ctx.restore();
     }
     ctx.fillStyle = style.labels.color;
-    ctx.fillText(it.label, kx + keyW + row * 0.35, cy);
+    ctx.fillText(tr(it.label), kx + keyW + row * 0.35, cy);
   });
   ctx.restore();
 }

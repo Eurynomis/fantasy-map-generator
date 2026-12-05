@@ -1,0 +1,23 @@
+/** The Re-roll tuning strip (ui/tuning-panel.ts). */
+export const TUNING: Record<string, string> = {
+  "How much of the land is high ground. Needs “Mountains and ground inland”.": "สัดส่วนแผ่นดินที่เป็นที่สูง ต้องเปิด “ภูเขาและพื้นที่ในแผ่นดิน”",
+  "low, smooth": "ต่ำ เรียบ",
+  "tall, jagged": "สูง ขรุขระ",
+  "How tall and rugged the ranges are. Needs “Mountains and ground inland”.": "เทือกเขาสูงและขรุขระแค่ไหน ต้องเปิด “ภูเขาและพื้นที่ในแผ่นดิน”",
+  "World temperature": "อุณหภูมิโลก",
+  "Warms or cools every place by up to 10 °C: tundra and glaciers spread when cold, deserts and jungle when hot.": "ทำให้ทุกที่อุ่นขึ้นหรือเย็นลงได้ถึง 10 °C: ทุนดราและธารน้ำแข็งขยายเมื่ออากาศเย็น ทะเลทรายและป่าดิบขยายเมื่ออากาศร้อน",
+  "How much rain falls: dry means desert and steppe, wet means forest and swamp.": "ปริมาณฝน: แล้งคือทะเลทรายและทุ่งหญ้าสเต็ปป์ ชุ่มชื้นคือป่าและหนองน้ำ",
+  "How many streams, rivers and lakes there are (shallower hollows fill with water when many).": "จำนวนลำธาร แม่น้ำ และทะเลสาบ (แอ่งตื้นก็มีน้ำขังเมื่อมีมาก)",
+  "Forest density": "ความหนาแน่นของป่า",
+  "Whether in-between ground becomes grassland or forest.": "พื้นที่ระหว่างกลางจะเป็นทุ่งหญ้าหรือป่า",
+  "Themes": "ธีม",
+  "A theme sets the sliders below; change them freely afterwards.": "ธีมจะตั้งค่าแถบเลื่อนด้านล่าง หลังจากนั้นปรับเองได้อิสระ",
+  "Which way the main mountain ranges run": "ทิศทางของเทือกเขาหลัก",
+  "Which way the main ranges run: any, north–south or east–west. Needs “Mountains and ground inland”.": "ทิศทางของเทือกเขาหลัก: ใดก็ได้ เหนือ–ใต้ หรือตะวันออก–ตะวันตก ต้องเปิด “ภูเขาและพื้นที่ในแผ่นดิน”",
+  "Random": "สุ่ม",
+  "North–South": "เหนือ–ใต้",
+  "East–West": "ตะวันออก–ตะวันตก",
+  "Draw mountains and highlands in dark volcanic rock": "วาดภูเขาและที่ราบสูงเป็นหินภูเขาไฟสีเข้ม",
+  " Dark volcanic rock": " หินภูเขาไฟสีเข้ม",
+  "Reset sliders": "รีเซ็ตแถบเลื่อน",
+};

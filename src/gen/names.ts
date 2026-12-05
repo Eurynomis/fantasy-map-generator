@@ -17,7 +17,18 @@ export interface Culture {
   roots?: string[];
   /** Kingdom name patterns; {n} is replaced by a generated name. */
   states: string[];
+  /** Never drawn by the generator: the user picks it for a realm (it is for maps in a Thai / ancient Siamese style). */
+  manual?: boolean;
+  /** Names built from Thai words written in Latin letters: prefix + root, root + suffix, or two roots. */
+  thai?: { prefixes: string[]; roots: string[]; suffixes: string[] };
 }
+
+/** Siamese words, as written in Latin letters; translit.ts holds their Thai spelling (นคร, เวียง, ศรี, บุรี…). */
+export const SIAM = {
+  prefixes: ['Nakhon', 'Wiang', 'Krung', 'Mueang', 'Chiang'],
+  roots: ['Sawan', 'Kaew', 'Thong', 'Sri', 'Chai', 'Phet', 'Mani', 'Rung', 'Mongkhon', 'Suphan', 'Phra', 'Doi', 'Chan', 'Suriya', 'Sawat', 'Kham', 'Daeng', 'Khiao', 'Thep', 'Maha', 'Nilakan', 'Phirom', 'Rattana', 'Wanna', 'Sukho', 'Yot', 'Lanna', 'Phayao'],
+  suffixes: ['buri', 'pura', 'nakhon'],
+};
 
 export const CULTURES: Culture[] = [
   {
@@ -93,6 +104,17 @@ export const CULTURES: Culture[] = [
     endings: ['gor', 'dush', 'mok', 'gash', 'roth', 'nak', 'ul', 'zhar', 'goth', 'mar'],
     states: ['Dominion of {n}', '{n} Horde', '{n}', 'Dread Realm of {n}', 'Warlands of {n}'],
   },
+  {
+    id: 'siam',
+    name: 'Siamese',
+    manual: true,
+    onsets: [],
+    vowels: [],
+    codas: [],
+    endings: [],
+    thai: SIAM,
+    states: ['Kingdom of {n}', 'Krung {n}', 'Nakhon {n}', 'Mueang {n}', '{n}'],
+  },
 ];
 
 export function cultureById(id: string): Culture {
@@ -118,6 +140,7 @@ function tidy(s: string): string {
 
 /** Generate one name in a culture's style. */
 export function makeName(culture: Culture, rng: Rng): string {
+  if (culture.thai) return makeSiamName(culture.thai, rng);
   if (culture.roots && rng.chance(0.75)) {
     const root = rng.pick(culture.roots);
     let end = rng.pick(culture.endings);
@@ -145,6 +168,16 @@ export function makeName(culture: Culture, rng: Rng): string {
     .map((p) => capitalize(p))
     .join('-');
   return name;
+}
+
+function makeSiamName(w: NonNullable<Culture['thai']>, rng: Rng): string {
+  const root = rng.pick(w.roots);
+  const form = rng.weighted([0, 1, 2], [5, 4, 2]);
+  if (form === 0) return `${rng.pick(w.prefixes)} ${root}`;
+  if (form === 1) return capitalize(root.toLowerCase() + rng.pick(w.suffixes));
+  let other = rng.pick(w.roots);
+  if (other === root) other = w.roots[(w.roots.indexOf(root) + 1) % w.roots.length];
+  return `${root} ${other}`;
 }
 
 /** Name generator that never repeats within one map. */

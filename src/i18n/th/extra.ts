@@ -52,7 +52,7 @@ export const EXTRA: Record<string, string> = {
   'Field: {t0}': 'พื้นโล่: {t0}', 'Pattern colour: {t0}': 'สีลวดลาย: {t0}', 'Emblem colour: {t0}': 'สีสัญลักษณ์: {t0}',
   // cultures (the languages a realm's names can come from)
   Sylvan: 'ซิลวาน (เอลฟ์ป่า)', Nordic: 'นอร์ดิก', Imperial: 'อิมพีเรียล (จักรวรรดิ)', Eastern: 'ตะวันออก', Saxon: 'แซกซอน',
-  Dwarven: 'ดวาร์ฟ', Dark: 'ดาร์ก (ความมืด)',
+  Dwarven: 'ดวาร์ฟ', Dark: 'ดาร์ก (ความมืด)', Siamese: 'สยาม (ไทยโบราณ)',
   'Make a world': 'สร้างโลก',
   // Formats for t() only (the leading § keeps them out of the patterns that read page text).
   '§{0} of {1}': '{0} จาก {1}',

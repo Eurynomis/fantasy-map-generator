@@ -176,7 +176,7 @@ export const GOV_NAME_FORM: Record<Government, { before?: string; after?: string
 };
 
 /** Forms the name generator itself uses (names.ts) that are not one of the above; removed to find the bare name. */
-const OLD_BEFORE = ['Caliphate of', 'County of', 'Imperium of', 'Elvenhold of', 'Elven High Court of', 'Confederation of', 'Mountain Kingdom of', 'Under-realm of', 'Dread Realm of', 'Warlands of', 'Celestial'];
+const OLD_BEFORE = ['Caliphate of', 'County of', 'Imperium of', 'Elvenhold of', 'Elven High Court of', 'Confederation of', 'Mountain Kingdom of', 'Under-realm of', 'Dread Realm of', 'Warlands of', 'Celestial', 'Krung', 'Nakhon', 'Mueang'];
 const OLD_AFTER = ['Emirate', 'Vale', 'Empire'];
 const OLD_JOINED = ['mark', 'shire'];
 

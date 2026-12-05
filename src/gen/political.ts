@@ -193,7 +193,7 @@ export function cultureFor(input: PoliticalInput, cell: number, rng: Rng): Cultu
   }
   if (b === B.WETLAND) w.dark += 2;
   if (t > 15 && t < 22) w.imperial += 2;
-  const ids = CULTURES.map((c) => c.id);
+  const ids = CULTURES.filter((c) => !c.manual).map((c) => c.id);
   return cultureById(rng.weighted(ids, ids.map((id) => w[id] ?? 1)));
 }
 

@@ -205,11 +205,16 @@ function syllableThai(s: Syl, lastSyl: boolean, firstInWord: boolean): string {
 
 /** English words inside names (the Saxon culture, and the endings every culture shares). */
 const ENDINGS: Record<string, string> = {
+  buri: 'บุรี', pura: 'ปุระ', nakhon: 'นคร',
   ford: 'ฟอร์ด', zhou: 'โจว', bury: 'เบอรี', ham: 'แฮม', wick: 'วิก', mere: 'เมียร์', by: 'บี', field: 'ฟิลด์', ley: 'ลีย์', stead: 'สเตด', worth: 'เวิร์ธ',
   combe: 'คูมบ์', dale: 'เดล', bridge: 'บริดจ์', ton: 'ตัน', shire: 'เชียร์', mark: 'มาร์ก', heim: 'ไฮม์', gard: 'การ์ด', vik: 'วิก', fjord: 'ฟยอร์ด',
   stad: 'สตาด', holm: 'ฮอล์ม', berg: 'แบร์ก', havn: 'ฮาฟน์', vald: 'วัลด์', vale: 'เวล', hold: 'โฮลด์', holds: 'โฮลด์ส', ium: 'เอียม', ensis: 'เอนซิส',
 };
 const ROOTS: Record<string, string> = {
+  // Siamese words (the culture of that name, gen/names.ts SIAM)
+  nakhon: 'นคร', wiang: 'เวียง', krung: 'กรุง', mueang: 'เมือง', chiang: 'เชียง', sawan: 'สวรรค์', kaew: 'แก้ว', thong: 'ทอง', sri: 'ศรี', chai: 'ชัย', phet: 'เพชร',
+  mani: 'มณี', rung: 'รุ่ง', mongkhon: 'มงคล', suphan: 'สุพรรณ', phra: 'พระ', doi: 'ดอย', chan: 'จันทร์', suriya: 'สุริยา', sawat: 'สวัสดิ์', kham: 'คำ', daeng: 'แดง',
+  khiao: 'เขียว', thep: 'เทพ', maha: 'มหา', nilakan: 'นิลกาฬ', phirom: 'พิรุณ', rattana: 'รัตนะ', wanna: 'วรรณา', sukho: 'สุโข', yot: 'ยศ', lanna: 'ล้านนา', phayao: 'พะเยา',
   ash: 'แอช', bram: 'แบรม', wex: 'เวกซ์', hal: 'แฮล', ox: 'ออกซ์', ches: 'เชส', wel: 'เวล', dun: 'ดัน', mar: 'มาร์', thorn: 'ธอร์น', elm: 'เอล์ม', wil: 'วิล',
   black: 'แบล็ก', red: 'เรด', kings: 'คิงส์', stan: 'สแตน', ald: 'ออลด์', hart: 'ฮาร์ต', lang: 'แลง', brad: 'แบรด', grey: 'เกรย์', sut: 'ซัต', win: 'วิน',
   whit: 'วิต', fen: 'เฟน', rother: 'รอเทอร์', mil: 'มิล', ever: 'เอเวอร์',

@@ -6,6 +6,9 @@ import { fold, placeIndex, searchPlaces } from '../src/gen/search';
 import { generateWorld } from '../src/gen/world';
 import { houseLabel, placeName, realmName, setMapLang, thaiFeature, thaiPlace, thaiRealm, thaiTitle, titleName } from '../src/i18n/mapnames';
 import { thaiName } from '../src/i18n/translit';
+import { CULTURES, makeName } from '../src/gen/names';
+import { createRng } from '../src/core/random';
+import { renameRealmPlaces } from '../src/edit/political-edit';
 import { parseProject, serializeProject } from '../src/io/project';
 import { drawFeatureLabels } from '../src/render/feature-labels';
 import { VINTAGE } from '../src/render/style';
@@ -190,4 +193,48 @@ describe('curved Thai names on the map', () => {
       expect(drawn.some((d) => /italic/.test(d.font) && /[ก-ฮ]/.test(d.text))).toBe(false);
     });
   }
+});
+
+describe('the Siamese culture', () => {
+  const siam = CULTURES.find((c) => c.id === 'siam')!;
+  const FIRST = /^(นคร|เวียง|กรุง|เมือง|เชียง)/;
+  const LAST = /(บุรี|ปุระ|นคร)$/;
+
+  it('is there to pick, and the generator never picks it on its own', () => {
+    expect(siam).toBeTruthy();
+    expect(siam.manual).toBe(true);
+    for (const seed of ['winter-crown-1228', 'northern-shore-7583', 'ember-vale-5894']) {
+      const w = generateWorld({ ...DEFAULT_PARAMS, seed, width: 288, height: 192 });
+      expect(w.political.kingdoms.some((k) => k.culture === 'siam'), seed).toBe(false);
+    }
+  });
+
+  it('makes names that read as old Siamese places: นคร…, เวียง…, …บุรี, …ปุระ', () => {
+    const rng = createRng('siam-names');
+    const th = Array.from({ length: 200 }, () => thaiPlace(makeName(siam, rng)));
+    for (const n of th) expect(n).toMatch(THAI_NAME);
+    expect(th.some((n) => FIRST.test(n))).toBe(true);
+    expect(th.some((n) => LAST.test(n))).toBe(true);
+    expect(th.some((n) => /บุรี$/.test(n))).toBe(true);
+    expect(th.some((n) => /ปุระ$/.test(n))).toBe(true);
+    expect(new Set(th).size).toBeGreaterThan(60);
+  });
+
+  it('a realm switched to it gets Siamese names for its places, in Thai too', () => {
+    const w = structuredClone(world);
+    const k = w.political.kingdoms[0];
+    k.culture = 'siam';
+    expect(renameRealmPlaces(w, k.id)).toBeGreaterThan(0);
+    const mine = w.political.settlements.filter((s) => s.kingdom === k.id);
+    setMapLang('th');
+    const shown = mine.map((s) => placeName(s).replace(/^ป้อม/, ''));
+    expect(shown.filter((n) => FIRST.test(n) || LAST.test(n) || /[ก-ฮ]/.test(n)).length).toBe(shown.length);
+    expect(shown.some((n) => FIRST.test(n) || LAST.test(n))).toBe(true);
+  });
+
+  it('its realm names take the Thai forms: กรุง…, นคร…, ราชอาณาจักร…', () => {
+    expect(thaiRealm('Krung Kaewburi')).toBe('กรุงแก้วบุรี');
+    expect(thaiRealm('Nakhon Sawan')).toBe('นครสวรรค์');
+    expect(thaiRealm('Kingdom of Thongburi')).toBe('ราชอาณาจักรทองบุรี');
+  });
 });

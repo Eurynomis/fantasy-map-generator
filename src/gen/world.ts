@@ -190,7 +190,7 @@ const TITLE_FORMS = [
 
 export function generateTitle(seed: string): string {
   const rng = createRng(seed).fork('title');
-  const culture = rng.pick(CULTURES.filter((c) => c.id !== 'dark'));
+  const culture = rng.pick(CULTURES.filter((c) => c.id !== 'dark' && !c.manual));
   let name = makeName(culture, rng);
   for (let i = 0; i < 10 && (name.length > 10 || name.length < 4); i++) name = makeName(culture, rng);
   return rng.pick(TITLE_FORMS).replace('{n}', name);

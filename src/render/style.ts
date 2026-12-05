@@ -84,6 +84,8 @@ export interface MapStyle {
     /** Soft inner band along borders. */
     bandAlpha: number;
     bandWidth: number;
+    /** Strokes stacked into the band, each narrower than the last: 1 is one flat band, more fade from strong at the border to nothing inside. `bandAlpha` is each stroke's strength. */
+    bandLayers?: number;
     border: { color: string; width: number; dash: number[] };
     /** The thin dashed line between the fiefs of one realm. */
     fief: { color: string; width: number; dash: number[] };
@@ -351,12 +353,15 @@ export const VINTAGE: MapStyle = {
     sea: { hull: '#8a6038', hullShade: '#5a3a1e', sail: '#f3e8cc', sailShade: '#cdb98e', flag: '#8e2a1c', serpent: '#9c9562', serpentShade: '#615a35', belly: '#e3d4a2', wave: 'rgba(59, 36, 20, 0.7)' },
   },
   political: {
-    palette: ['#b5523b', '#4f6f9a', '#c08f2e', '#7a5a8f', '#4b8b72', '#b56a8a', '#7d8f3c', '#b8743f', '#5a8fa6', '#8a6d4b'],
-    fillAlpha: 0.1,
-    fiefAlpha: 0.38,
-    bandAlpha: 0.38,
-    bandWidth: 2.4,
-    border: { color: 'rgba(42, 26, 16, 0.9)', width: 0.4, dash: [2.2, 0.8, 0.35, 0.8] },
+    // Hues the land never has (no olive, ochre or brown: those are the grass, the desert and the hills),
+    // and saturated enough to stay apart from the parchment under the wash.
+    palette: ['#b83a30', '#3f6db0', '#d6761a', '#7a4a9c', '#37a39b', '#cf4f86', '#9c2f55', '#33489a', '#4f9bbd', '#a35cc0'],
+    fillAlpha: 0.17,
+    fiefAlpha: 0.4,
+    bandAlpha: 0.17,
+    bandWidth: 8,
+    bandLayers: 4,
+    border: { color: 'rgba(36, 20, 12, 0.95)', width: 0.55, dash: [2.4, 0.8, 0.5, 0.8] },
     fief: { color: 'rgba(66, 40, 22, 0.74)', width: 0.28, dash: [0.9, 0.7] },
   },
   labels: {

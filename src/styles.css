@@ -1199,7 +1199,7 @@ input[type='checkbox'] {
 
 .inspector .facts {
   display: grid;
-  grid-template-columns: 1.4fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0 8px;
 }
 
@@ -2126,6 +2126,12 @@ input[type='checkbox'] {
 }
 
 .kingdom-list .role-place {
+  grid-template-columns: minmax(0, 1fr) auto auto;
   cursor: pointer;
   padding-left: 22px;
+}
+
+.kingdom-list .role-place .pop {
+  min-width: 4.5em;
+  text-align: right;
 }

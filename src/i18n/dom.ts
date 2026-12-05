@@ -74,17 +74,18 @@ export function translateTree(root: Node): void {
   if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
   if (root.nodeType === 1) {
     const el = root as Element;
-    if (SKIP.has(el.tagName) || isData(el)) return;
-    doAttrs(el);
+    if (isData(el)) return;
+    doAttrs(el); // a textarea's text is the user's, but its placeholder is ours
+    if (SKIP.has(el.tagName)) return;
   }
   const walk = (node: Node): void => {
     for (let c = node.firstChild; c; c = c.nextSibling) {
       if (c.nodeType === 3) doText(c as Text);
       else if (c.nodeType === 1) {
         const el = c as Element;
-        if (SKIP.has(el.tagName) || el.getAttribute('translate') === 'no') continue;
+        if (el.getAttribute('translate') === 'no') continue;
         doAttrs(el);
-        walk(el);
+        if (!SKIP.has(el.tagName)) walk(el);
       }
     }
   };

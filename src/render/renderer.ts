@@ -1075,8 +1075,12 @@ export class Renderer {
           ctx.save();
           ctx.clip(sh.path, 'evenodd');
           ctx.strokeStyle = rgbToCss(color, pol.bandAlpha);
-          ctx.lineWidth = pol.bandWidth;
-          ctx.stroke(sh.path);
+          // Stacked strokes, each narrower than the last: densest on the border, fading inwards.
+          const layers = pol.bandLayers ?? 1;
+          for (let n = 0; n < layers; n++) {
+            ctx.lineWidth = pol.bandWidth * (1 - n / layers);
+            ctx.stroke(sh.path);
+          }
           ctx.restore();
         }
       }

@@ -49,9 +49,9 @@ function english(root: Node): string[] {
       if (c.nodeType === 3) check((c as Text).data);
       else if (c.nodeType === 1) {
         const el = c as Element;
-        if (['SCRIPT', 'STYLE', 'CANVAS', 'TEXTAREA'].includes(el.tagName) || el.getAttribute('translate') === 'no') continue;
+        if (el.getAttribute('translate') === 'no') continue;
         for (const a of ['title', 'placeholder', 'aria-label', 'alt']) check(el.getAttribute(a));
-        walk(el);
+        if (!['SCRIPT', 'STYLE', 'CANVAS', 'TEXTAREA'].includes(el.tagName)) walk(el);
       }
     }
   };

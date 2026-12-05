@@ -7,6 +7,7 @@ import { GLYPHS } from './glyphs';
 import { overlaps, settlementGlyph, type Box, type ScreenView } from './labels';
 import { getAtlas, tierIndex, TIERS } from './sprites';
 import type { MapStyle } from './style';
+import { fontFor, graphemes, spacingFor } from './text';
 
 /**
  * Drawing the worldbuilder's notes: the grid and the legend are part of the
@@ -415,8 +416,8 @@ export function drawAreaTexts(ctx: CanvasRenderingContext2D, notes: Notes | unde
     const line0 = toScreen(spine, view, px * 4);
     if (!line0) continue;
     const text = t.text.toUpperCase();
-    const chars = [...text];
-    const font = (s: number) => `600 ${s}px ${style.labels.font}`;
+    const chars = graphemes(text);
+    const font = (s: number) => fontFor(`600 ${s}px ${style.labels.font}`, text);
     const unit = letterWidths(ctx, font(100), text);
     let widths = unit.map((w) => (w * px) / 100);
     const len = line0.len[line0.len.length - 1];
@@ -429,7 +430,7 @@ export function drawAreaTexts(ctx: CanvasRenderingContext2D, notes: Notes | unde
       sum = widths.reduce((a, b) => a + b, 0);
     }
     // Spread the letters along the curve (spaced lettering), up to one letter-height apart.
-    const spacing = chars.length > 1 ? Math.min(px * 1.2, (len - sum) / (chars.length - 1)) : 0;
+    const spacing = chars.length > 1 ? spacingFor(text, Math.min(px * 1.2, (len - sum) / (chars.length - 1))) : 0;
     const total = sum + spacing * (chars.length - 1);
     const line = soften(line0, px);
     const glyphs = layout(line, widths, spacing, 0, (len - total) / 2);

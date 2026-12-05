@@ -2,6 +2,7 @@ import { featureLabel, type FeatureData, type FeatureKind, type MapFeature } fro
 import type { World } from '../gen/world';
 import { overlaps, type Box, type ScreenView } from './labels';
 import type { MapStyle } from './style';
+import { fontFor, graphemes, spacingFor } from './text';
 
 /**
  * Names of mountain ranges, woods, deserts, lakes and seas, set along a curve
@@ -54,11 +55,11 @@ export function drawFeatureLabels(
     if (!pts) continue;
     const water = f.kind === 'ocean' || f.kind === 'sea' || f.kind === 'bay' || f.kind === 'lake';
     const text = featureLabel(world, data, f);
-    const font = (size: number) => `${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`;
-    const spacing = water ? 0.12 : 0.1;
+    const font = (size: number) => fontFor(`${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`, text);
+    const spacing = spacingFor(text, water ? 0.12 : 0.1);
     // Letter widths, measured once at 100 px and scaled.
     const unit = letterWidths(ctx, font(100), text);
-    const chars = [...text];
+    const chars = graphemes(text);
     const measure = (size: number) => unit.map((w) => (w * size) / 100);
     let widths = measure(px);
     let total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);
@@ -135,7 +136,7 @@ export function letterWidths(ctx: CanvasRenderingContext2D, font: string, text: 
   if (!w) {
     if (widthCache.size > 2000) widthCache.clear();
     ctx.font = font;
-    w = [...text].map((ch) => ctx.measureText(ch).width);
+    w = graphemes(text).map((ch) => ctx.measureText(ch).width);
     widthCache.set(key, w);
   }
   return w;

@@ -387,3 +387,52 @@ export const STYLES: MapStyle[] = [VINTAGE, VIVID];
 export function styleById(id: string): MapStyle {
   return STYLES.find((s) => s.id === id) ?? VINTAGE;
 }
+
+// ------------------------------------------------------------------ Thai lettering
+
+export type ThaiFontId = 'charmonman' | 'srisakdi' | 'charm' | 'noto-serif-thai' | 'sarabun';
+
+/** Thai faces for names on the map (all embedded, see fonts-th.css). */
+export const THAI_FONTS: { id: ThaiFontId; family: string; label: string }[] = [
+  { id: 'charmonman', family: 'Charmonman', label: 'Charmonman' },
+  { id: 'srisakdi', family: 'Srisakdi', label: 'Srisakdi' },
+  { id: 'charm', family: 'Charm', label: 'Charm' },
+  { id: 'noto-serif-thai', family: 'Noto Serif Thai', label: 'Noto Serif Thai' },
+  { id: 'sarabun', family: 'Sarabun', label: 'Sarabun' },
+];
+
+export const DEFAULT_THAI_FONT: Record<string, ThaiFontId> = { vintage: 'charmonman', vivid: 'noto-serif-thai' };
+
+const FONT_KEYS = [
+  ['labels', 'font'],
+  ['labels', 'kingdomFont'],
+  ['decor', 'titleFont'],
+  ['decor', 'textFont'],
+] as const;
+const baseStacks = new Map<MapStyle, string[]>();
+const thaiChoice = new Map<string, ThaiFontId>();
+
+export function thaiFontOf(style: MapStyle): ThaiFontId {
+  return thaiChoice.get(style.id) ?? DEFAULT_THAI_FONT[style.id] ?? 'noto-serif-thai';
+}
+
+export function thaiFamily(id: ThaiFontId): string {
+  return (THAI_FONTS.find((f) => f.id === id) ?? THAI_FONTS[3]).family;
+}
+
+/**
+ * Choose the Thai face of a theme: its name goes into every font stack of the style, just before the generic
+ * family. Latin letters keep the theme's own fonts (they come first); Thai letters, which those lack, fall through
+ * to this one. Thai text uses no other stack.
+ */
+export function setThaiFont(style: MapStyle, id: ThaiFontId): void {
+  let base = baseStacks.get(style);
+  if (!base) baseStacks.set(style, (base = FONT_KEYS.map(([g, k]) => (style[g] as Record<string, string>)[k])));
+  thaiChoice.set(style.id, id);
+  const fam = thaiFamily(id);
+  FONT_KEYS.forEach(([g, k], i) => {
+    (style[g] as Record<string, string>)[k] = base![i].replace(/,\s*(serif|sans-serif)\s*$/, `, "${fam}", $1`);
+  });
+}
+
+for (const s of STYLES) setThaiFont(s, DEFAULT_THAI_FONT[s.id]);

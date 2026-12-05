@@ -9,6 +9,7 @@ import { DESIGNS, roofOfCulture } from './sprites-oblique';
 import type { MapStyle } from './style';
 import { armsOf } from '../gen/heraldry';
 import { ARMS_ASPECT, armsBitmap } from './heraldry';
+import { graphemes, spacingFor } from './text';
 
 /** Maps world coordinates to the target context's pixel space. */
 export interface ScreenView {
@@ -113,15 +114,15 @@ export function drawKingdomLabels(
     const text = k.name.toUpperCase();
     // Measure at 100 px, then size to fit ~1.7× the free radius on each side.
     ctx.font = `600 100px ${style.labels.kingdomFont}`;
-    const spacing = 0.18; // em
-    const w100 = ctx.measureText(text).width + spacing * 100 * (text.length - 1);
+    const spacing = spacingFor(text, 0.18); // em (none for Thai)
+    const w100 = ctx.measureText(text).width + spacing * 100 * (graphemes(text).length - 1);
     const maxWorldWidth = sh.room * 3.4;
     let sizeWorld = Math.min(sh.room * 0.9, Math.sqrt(sh.area) * 0.075, (maxWorldWidth / w100) * 100);
     sizeWorld = Math.max(sizeWorld, 2.2);
     // Keep them readable but not overwhelming on screen; a long name in a small realm
     // goes on two lines (or a little smaller) rather than spilling into the sea.
     const maxPx = Math.max(10 * view.ui, Math.min(sizeWorld * view.scale, 36 * view.ui));
-    const measure = (str: string, size: number) => (ctx.measureText(str).width + spacing * 100 * (str.length - 1)) * (size / 100);
+    const measure = (str: string, size: number) => (ctx.measureText(str).width + spacing * 100 * (graphemes(str).length - 1)) * (size / 100);
     // About the realm's own width (its free radius on each side, a little over): no further.
     const { lines, px } = realmLines(text, measure, sh.room * 2.2 * view.scale, maxPx, 10 * view.ui);
     const textW = Math.max(...lines.map((l) => measure(l, px)));
@@ -175,12 +176,12 @@ export function drawKingdomLabels(
 }
 
 function drawSpaced(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, spacing: number, halo: boolean): void {
-  const widths = [...text].map((ch) => ctx.measureText(ch).width);
-  const total = widths.reduce((a, b) => a + b, 0) + spacing * (text.length - 1);
+  const chars = graphemes(text);
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const total = widths.reduce((a, b) => a + b, 0) + spacing * (chars.length - 1);
   let x = cx - total / 2;
   const prevAlign = ctx.textAlign;
   ctx.textAlign = 'left';
-  const chars = [...text];
   if (halo) {
     let hx = x;
     chars.forEach((ch, i) => {

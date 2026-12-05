@@ -5,7 +5,10 @@ import '@fontsource/cinzel/700.css';
 import '@fontsource/alegreya-sans/400.css';
 import '@fontsource/alegreya-sans/500.css';
 import '@fontsource/alegreya-sans/700.css';
+import './fonts-th.css';
 import './styles.css';
+import { detectLang, getLang, onLang, setLang, type Lang } from './i18n';
+import { watchDom } from './i18n/dom';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
 import { findHouse, hasPaintedBorders, rerollRealms } from './edit/political-edit';
@@ -559,6 +562,34 @@ function switchStyle(s: MapStyle): void {
     renderKingdomList();
   });
 }
+
+// ---------- interface language ----------
+const langSwitch = $('lang-switch');
+const langButtons = new Map<Lang, HTMLButtonElement>();
+const LANG_NAME: Record<Lang, string> = { th: 'ไทย', en: 'English' };
+function markLang(): void {
+  for (const [l, b] of langButtons) b.setAttribute('aria-checked', String(l === getLang()));
+}
+for (const l of ['th', 'en'] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = LANG_NAME[l];
+  b.lang = l;
+  b.setAttribute('role', 'radio');
+  b.addEventListener('click', () => {
+    store.set('fmg.lang', l);
+    setLang(l);
+  });
+  langSwitch.append(b);
+  langButtons.set(l, b);
+}
+setLang(detectLang(store.get('fmg.lang'), navigator.language));
+markLang();
+onLang(() => {
+  markLang();
+  renderKingdomList();
+});
+watchDom();
 
 // The address bar edited by hand (style=, seed=, size=…): follow it without a reload.
 window.addEventListener('hashchange', () => {

@@ -17,8 +17,8 @@
   --accent-ink: #2a1d06;
   --danger: #d0705a;
   --radius: 8px;
-  --ui: 'Alegreya Sans', 'Gill Sans', 'Segoe UI', system-ui, sans-serif;
-  --display: Cinzel, 'Palatino Linotype', Georgia, serif;
+  --ui: 'Alegreya Sans', Sarabun, 'Gill Sans', 'Segoe UI', system-ui, sans-serif;
+  --display: Cinzel, Sarabun, 'Palatino Linotype', Georgia, serif;
   --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
   color-scheme: dark;
 }
@@ -1995,4 +1995,52 @@ input[type='checkbox'] {
 
 .inspector .house-text {
   flex: 1 1 auto;
+}
+
+/* Language switch in the panel header */
+.panel-head {
+  position: relative;
+}
+
+.lang-switch {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--desk);
+}
+
+.lang-switch button {
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lang-switch button[aria-checked='true'] {
+  background: var(--panel-2);
+  color: var(--accent-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* Thai: marks above and below the line need more room; no tight line boxes */
+:lang(th) body,
+:lang(th) button,
+:lang(th) input,
+:lang(th) select,
+:lang(th) textarea {
+  line-height: 1.6;
+  letter-spacing: 0;
+}
+
+:lang(th) .wordmark {
+  line-height: 1.3;
+  letter-spacing: 0;
 }

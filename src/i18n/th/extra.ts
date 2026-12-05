@@ -76,6 +76,8 @@ export const EXTRA: Record<string, string> = {
   '{0} speaks {t1}': '{0} ใช้ภาษา{t1}',
   'House {0}': 'ตระกูล {0}',
   // map language and Thai names
+  'Show places by role': 'ดูสถานที่ตามบทบาท',
+  All: 'ทั้งหมด',
   '≈ {0} million': 'ประมาณ {0} ล้านคน',
   '≈ {0}': 'ประมาณ {0} คน',
   '{0} km²': '{0} ตร.กม.',

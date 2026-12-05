@@ -2,6 +2,8 @@ import { isThaiMap, houseTh, placeTh, realmName, realmTh } from '../i18n/mapname
 import { domainName, domainTh, houseLabel } from './houses';
 import { featureLabel, featureShownTh, type FeatureData, type FeatureKind } from './features';
 import { CULTURES } from './names';
+import { ROLES, roleOf, roleTerms } from './realm-info';
+import { tr } from '../i18n';
 import { PIN_TITLES } from './notes';
 import type { World } from './world';
 
@@ -21,6 +23,8 @@ export interface Place {
   alt?: string;
   /** Second line: "Town · Kingdom of Varorith", "Mountain range"… */
   detail: string;
+  /** Words of the town's role (id, English and Thai names): a search for a role finds the places that have it. */
+  roleTerms?: string[];
   /** Where to look (cells) and roughly how big it is (cells across). */
   x: number;
   y: number;
@@ -99,7 +103,8 @@ export function placeIndex(world: World, features: FeatureData | null, realms: r
   }
   for (const s of settlements) {
     const realm = realmOf(s.kingdom);
-    out.push({ kind: s.kind, ...pair(s.name, placeTh(s)), detail: realm ? `${KIND_TITLE[s.kind]} · ${realm}` : KIND_TITLE[s.kind], x: s.x, y: s.y, span: s.kind === 'capital' ? 64 : s.kind === 'village' ? 36 : 48, ref: s.id });
+    const role = roleOf(world, s);
+    out.push({ kind: s.kind, ...pair(s.name, placeTh(s)), detail: `${KIND_TITLE[s.kind]}${realm ? ` · ${realm}` : ''} · ${ROLES[role]}`, roleTerms: roleTerms(role, tr(ROLES[role])), x: s.x, y: s.y, span: s.kind === 'capital' ? 64 : s.kind === 'village' ? 36 : 48, ref: s.id });
   }
   for (const h of world.political.houses ?? []) {
     const k = kingdoms[h.kingdom];
@@ -192,16 +197,24 @@ export function matchScore(name: string, q: string): number {
 }
 
 /** The best `limit` places for `query`, best first. */
+export const ROLE_LIMIT = 40;
+
 export function searchPlaces(index: readonly Place[], query: string, limit = 12): Place[] {
   const q = fold(query);
   if (!q) return [];
   const scored: { p: Place; s: number }[] = [];
+  let byRole = false;
   for (const p of index) {
-    const s = Math.max(matchScore(fold(p.name), q), p.alt ? matchScore(fold(p.alt), q) * 0.95 : 0);
+    const named = Math.max(matchScore(fold(p.name), q), p.alt ? matchScore(fold(p.alt), q) * 0.95 : 0);
+    // A role matches below any name that matches as well as it does; a whole-word role ("port") beats a loose one.
+    let role = 0;
+    if (p.roleTerms && q.length >= 2) for (const t of p.roleTerms) role = Math.max(role, matchScore(fold(t), q) * 0.5);
+    if (role > named) byRole = true;
+    const s = Math.max(named, role);
     if (s > 0) scored.push({ p, s });
   }
   scored.sort((a, b) => b.s - a.s || KIND_ORDER[a.p.kind] - KIND_ORDER[b.p.kind] || a.p.name.localeCompare(b.p.name));
-  return scored.slice(0, limit).map((x) => x.p);
+  return scored.slice(0, byRole ? Math.max(limit, ROLE_LIMIT) : limit).map((x) => x.p);
 }
 
 export function placeKindTitle(kind: PlaceKind): string {

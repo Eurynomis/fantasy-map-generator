@@ -32,6 +32,7 @@ import { STYLES, THAI_FONTS, setThaiFont, styleById, thaiFontOf, type MapStyle, 
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
 import { BACKUP_FORMAT, isBackup, MapLibrary, newMapId, whenEdited } from './io/library';
+import { ROLES, ROLE_IDS, roleCounts, settlementsByRole, type Role } from './gen/realm-info';
 import { PlaceSearch } from './ui/search';
 import { bestOrientation, buildPdf, printLayout, type Orientation, type Paper, type PrintLayout } from './io/pdf';
 import { LibraryDialog } from './ui/library';
@@ -802,6 +803,29 @@ for (const key of Object.keys(LAYER_LABELS) as (keyof LayerVisibility)[]) {
 }
 
 // ---------- kingdom list ----------
+/** The role chosen in the filter above the list: null shows the realms, a role shows the places that have it. */
+let roleFilter: Role | null = null;
+
+function renderRoleFilter(counts: Map<Role, number>): void {
+  const box = $('role-filter');
+  box.replaceChildren();
+  if (roleFilter && !counts.has(roleFilter)) roleFilter = null;
+  const chip = (role: Role | null, label: string, n: number) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.setAttribute('aria-pressed', String(roleFilter === role));
+    b.append(label, ...(role ? [Object.assign(document.createElement('small'), { textContent: String(n), translate: false })] : []));
+    b.addEventListener('click', () => {
+      roleFilter = role;
+      renderKingdomList();
+    });
+    box.append(b);
+  };
+  chip(null, 'All', 0);
+  for (const role of ROLE_IDS) if (counts.has(role)) chip(role, ROLES[role], counts.get(role)!);
+}
+
 function renderKingdomList(): void {
   const list = $('kingdom-list');
   list.replaceChildren();
@@ -813,6 +837,49 @@ function renderKingdomList(): void {
   }
   const palette = renderer.style.political.palette;
   const sorted = [...world.political.kingdoms].sort((a, b) => (area.get(b.id) ?? 0) - (area.get(a.id) ?? 0));
+  renderRoleFilter(roleCounts(world));
+  if (roleFilter) {
+    for (const g of settlementsByRole(world, roleFilter, sorted.map((k) => k.id))) {
+      const k = world.political.kingdoms[g.kingdom];
+      const head = document.createElement('li');
+      head.className = 'role-group';
+      const sw = document.createElement('span');
+      sw.className = 'swatch';
+      if (k) sw.style.background = palette[k.color % palette.length];
+      const hn = document.createElement('span');
+      hn.className = 'kname';
+      hn.translate = false;
+      hn.textContent = k ? realmName(k) : tr('Unclaimed land');
+      head.append(sw, hn);
+      list.append(head);
+      for (const s of g.settlements) {
+        const li = document.createElement('li');
+        li.className = 'role-place';
+        const nm = document.createElement('span');
+        nm.className = 'kname';
+        nm.translate = false;
+        nm.textContent = placeName(s);
+        const kind = document.createElement('span');
+        kind.className = 'kmeta';
+        kind.textContent = { capital: 'Capital', town: 'Town', village: 'Village', fort: 'Fort' }[s.kind];
+        li.append(nm, kind);
+        li.tabIndex = 0;
+        const go = () => {
+          const z = Math.max(renderer.camera.zoom, renderer.fitZoom() * 2.5);
+          const { width, height } = renderer.viewSize;
+          renderer.camera = { zoom: z, x: width / 2 - s.x * z, y: height / 2 - s.y * z };
+          renderer.requestView();
+          inspector.settlement(s.id, width / 2, height / 2);
+        };
+        li.addEventListener('click', go);
+        li.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') go();
+        });
+        list.append(li);
+      }
+    }
+    return;
+  }
   for (const k of sorted) {
     const li = document.createElement('li');
     const sw = document.createElement('span');

@@ -322,3 +322,33 @@ export function roleLabel(world: World, s: Settlement, role: Role): string {
   }
   return ROLES[role];
 }
+
+/** The words a search for a role matches: its id (`port`), its English name and, in a Thai interface, its Thai name. */
+export function roleTerms(role: Role, thaiLabel?: string): string[] {
+  return [role, ROLES[role], ...(thaiLabel && thaiLabel !== ROLES[role] ? [thaiLabel] : [])];
+}
+
+/** The settlements of `role` (the role they were given or the one read from the map), grouped by realm. Realms in the order of `realmOrder`, places biggest first. */
+export function settlementsByRole(world: World, role: Role, realmOrder: readonly number[] = []): { kingdom: number; settlements: Settlement[] }[] {
+  const by = new Map<number, Settlement[]>();
+  for (const s of world.political.settlements) {
+    if (roleOf(world, s) !== role) continue;
+    const list = by.get(s.kingdom) ?? [];
+    list.push(s);
+    by.set(s.kingdom, list);
+  }
+  const rank = (k: number) => {
+    const i = realmOrder.indexOf(k);
+    return i < 0 ? 1e6 + (k < 0 ? 1e5 : k) : i;
+  };
+  return [...by.entries()]
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .map(([kingdom, settlements]) => ({ kingdom, settlements: settlements.sort((a, b) => b.population - a.population || a.id - b.id) }));
+}
+
+/** How many settlements have each role (roles nobody has are left out). */
+export function roleCounts(world: World): Map<Role, number> {
+  const n = new Map<Role, number>();
+  for (const s of world.political.settlements) n.set(roleOf(world, s), (n.get(roleOf(world, s)) ?? 0) + 1);
+  return n;
+}

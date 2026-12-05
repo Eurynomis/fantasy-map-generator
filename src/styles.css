@@ -2082,3 +2082,50 @@ input[type='checkbox'] {
   color: var(--muted);
   opacity: 0.7;
 }
+
+/* Role filter above the Realms list */
+.role-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.role-filter .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.role-filter .chip small {
+  opacity: 0.7;
+}
+
+.role-filter .chip[aria-pressed='true'] {
+  background: var(--panel-2);
+  color: var(--accent-2);
+  border-color: var(--accent);
+}
+
+.kingdom-list .role-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: default;
+}
+
+.kingdom-list .role-place {
+  cursor: pointer;
+  padding-left: 22px;
+}

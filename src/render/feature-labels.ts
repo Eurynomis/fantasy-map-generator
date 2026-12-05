@@ -2,7 +2,7 @@ import { featureShown, type FeatureData, type FeatureKind, type MapFeature } fro
 import type { World } from '../gen/world';
 import { overlaps, type Box, type ScreenView } from './labels';
 import type { MapStyle } from './style';
-import { fontFor, graphemes, spacingFor } from './text';
+import { fontFor, graphemes, hasThai, spacingFor } from './text';
 
 /**
  * Names of mountain ranges, woods, deserts, lakes and seas, set along a curve
@@ -46,15 +46,19 @@ export function drawFeatureLabels(
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
   for (const f of list) {
+    const text = featureShown(world, data, f);
+    // Thai letters stand smaller than Latin ones at the same size: the range is a little larger.
+    const grow = hasThai(text) ? 1.18 : 1;
     const spec = KIND[f.kind];
+    const lo = spec.min * grow;
+    const hi = spec.max * grow;
     const want = f.size * spec.k * view.scale;
     // Too small to read at this zoom: it appears when zoomed in.
-    if (want < spec.min * 0.6 * view.ui) continue;
-    let px = Math.min(spec.max * view.ui, Math.max(spec.min * view.ui, want));
+    if (want < lo * 0.6 * view.ui) continue;
+    let px = Math.min(hi * view.ui, Math.max(lo * view.ui, want));
     const pts = toScreen(f.spine, view, px * 4);
     if (!pts) continue;
     const water = f.kind === 'ocean' || f.kind === 'sea' || f.kind === 'bay' || f.kind === 'lake';
-    const text = featureShown(world, data, f);
     const font = (size: number) => fontFor(`${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`, text);
     const spacing = spacingFor(text, water ? 0.12 : 0.1);
     // Letter widths, measured once at 100 px and scaled.
@@ -67,7 +71,7 @@ export function drawFeatureLabels(
     // Fit the name in the region's length, shrinking it if need be.
     if (total > len * 1.1) {
       const scale = (len * 1.1) / total;
-      if (px * scale < spec.min * view.ui * 0.85) continue;
+      if (px * scale < lo * view.ui * 0.85) continue;
       px *= scale;
       widths = measure(px);
       total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);

@@ -368,6 +368,7 @@ export function drawPins(ctx: CanvasRenderingContext2D, notes: Notes | undefined
     drawPinIcon(ctx, p.kind, sx, sy, r, style);
     const icon = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
     const boxes = [icon];
+    ctx.font = fontFor(`italic 600 ${size}px ${style.labels.font}`, p.name);
     const tw = ctx.measureText(p.name).width;
     const spots = [
       { x: sx + r * 1.4, y: sy, align: 'left' as const },

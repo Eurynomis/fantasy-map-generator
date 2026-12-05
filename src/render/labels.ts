@@ -10,7 +10,7 @@ import { DESIGNS, roofOfCulture } from './sprites-oblique';
 import type { MapStyle } from './style';
 import { armsOf } from '../gen/heraldry';
 import { ARMS_ASPECT, armsBitmap } from './heraldry';
-import { graphemes, spacingFor } from './text';
+import { fontFor, graphemes, spacingFor } from './text';
 
 /** Maps world coordinates to the target context's pixel space. */
 export interface ScreenView {
@@ -432,7 +432,7 @@ export function drawSettlements(
       const s = it.s;
       const size = labelSize(s.kind, view.zoomRatio, view.scale / u / Math.max(1e-6, view.zoomRatio)) * u;
       const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
-      const font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
+      const font = fontFor(`${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`, placeName(s));
       ctx.font = font;
       const tw = ctx.measureText(placeName(s)).width;
       // Beside the picture itself (not beyond its jetty), still clear of the jetty and anchor.

@@ -1910,11 +1910,20 @@ input[type='checkbox'] {
   min-width: 0;
 }
 
-.inspector .house-text strong,
-.inspector .house-text .meta {
+.inspector .house-text strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The rank, name and fief line may take two lines (Thai titles run long); a longer one is cut with an ellipsis. */
+.inspector .house-text .meta {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .inspector .fief-info {

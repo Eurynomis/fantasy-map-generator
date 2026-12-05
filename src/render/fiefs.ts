@@ -8,6 +8,7 @@ import { blur3 } from './terrain';
 import type { Box, ScreenView } from './labels';
 import { overlaps } from './labels';
 import type { MapStyle } from './style';
+import { fontFor } from './text';
 
 /**
  * Fiefs on the map: thin dashed borders between the fiefs of one realm, and a name for each fief where there
@@ -390,7 +391,7 @@ export function drawFiefLabels(ctx: CanvasRenderingContext2D, world: World, shap
     // As wide as the fief allows, never bigger than a town name, and not worth drawing below a legible size.
     const px = Math.min(sh.room * 0.5 * view.scale, 15 * view.ui);
     if (px < 9 * view.ui) continue;
-    ctx.font = `italic ${px}px ${style.labels.font}`;
+    ctx.font = fontFor(`italic ${px}px ${style.labels.font}`, text);
     const textW = ctx.measureText(text).width;
     const dot = px * 0.55;
     const width = textW + dot + px * 0.3;

@@ -10,6 +10,7 @@ import './styles.css';
 import { detectLang, getLang, onLang, setLang, tr, type Lang } from './i18n';
 import { watchDom } from './i18n/dom';
 import { loadThaiFonts } from './render/fonts';
+import { detectMapLang, getMapLang, onMapLang, placeName, realmName, setMapLang, titleName, type MapLang } from './i18n/mapnames';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
 import { findHouse, hasPaintedBorders, rerollRealms } from './edit/political-edit';
@@ -27,7 +28,7 @@ import { sketchChanged, type Sketch } from './gen/sketch';
 import { hasPaintedWork, type RerollOptions } from './gen/reroll';
 import { runPreviewJob, runRoadsJob, runWorldJob, type PreviewJob } from './worker/client';
 import { MAX_EXPORT_PIXELS, POLITICAL_MODES, Renderer, type LayerVisibility, type PoliticalMode } from './render/renderer';
-import { STYLES, styleById, type MapStyle } from './render/style';
+import { STYLES, THAI_FONTS, setThaiFont, styleById, thaiFontOf, type MapStyle, type ThaiFontId } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
 import { BACKUP_FORMAT, isBackup, MapLibrary, newMapId, whenEdited } from './io/library';
@@ -282,7 +283,7 @@ function syncControls(): void {
   inKingdoms.value = String(params.kingdoms);
   inSettlements.value = String(params.settlementDensity);
   inAutoLakes.checked = params.autoLakes !== false;
-  if (document.activeElement !== inTitle) inTitle.value = doc.world.title;
+  if (document.activeElement !== inTitle) inTitle.value = shownTitle();
   const notes = doc.world.notes;
   inGrid.value = notes?.grid.type ?? 'none';
   if (document.activeElement !== inGridKm) inGridKm.value = String(notes?.grid.km ?? 100);
@@ -593,15 +594,67 @@ onLang(() => {
   updateStatus();
   warmFonts();
 });
+
+// ---------- map language (the names written on the map; apart from the interface language) ----------
+const mapLangSwitch = $('maplang-switch');
+const mapLangButtons = new Map<MapLang, HTMLButtonElement>();
+const MAP_LANG_NAME: Record<MapLang, string> = { en: 'English', th: 'ไทย' };
+for (const l of ['en', 'th'] as const) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = MAP_LANG_NAME[l];
+  b.lang = l;
+  b.setAttribute('role', 'radio');
+  b.addEventListener('click', () => {
+    store.set('fmg.mapLang', l);
+    setMapLang(l);
+  });
+  mapLangSwitch.append(b);
+  mapLangButtons.set(l, b);
+}
+const thaiFontField = $('thaifont-field');
+const inThaiFont = $('in-thaifont') as HTMLSelectElement;
+for (const f of THAI_FONTS) {
+  const o = document.createElement('option');
+  o.value = f.id;
+  o.textContent = f.label;
+  inThaiFont.append(o);
+}
+for (const st of STYLES) {
+  const saved = store.get(`fmg.thaiFont.${st.id}`);
+  if (THAI_FONTS.some((f) => f.id === saved)) setThaiFont(st, saved as ThaiFontId);
+}
+function markMapLang(): void {
+  for (const [l, b] of mapLangButtons) b.setAttribute('aria-checked', String(l === getMapLang()));
+  thaiFontField.hidden = getMapLang() !== 'th';
+  inThaiFont.value = thaiFontOf(renderer.style);
+  if (document.activeElement !== inTitle) inTitle.value = shownTitle();
+}
+inThaiFont.addEventListener('change', () => {
+  const id = inThaiFont.value as ThaiFontId;
+  setThaiFont(renderer.style, id);
+  store.set(`fmg.thaiFont.${renderer.style.id}`, id);
+  warmFonts();
+});
+setMapLang(detectMapLang(store.get('fmg.mapLang'), navigator.language));
+onMapLang(() => {
+  markMapLang();
+  renderKingdomList();
+  updateStatus();
+  warmFonts();
+  if (getMapLang() !== 'th') redrawNames();
+});
+function redrawNames(): void {
+  renderer.relayout();
+  renderer.rebuildPolitical();
+  renderer.requestDraw();
+}
 /** Thai letters on the canvas need their face loaded first (see render/fonts.ts); lay the map out again when it is. */
 function warmFonts(): void {
-  if (getLang() !== 'th') return;
-  void loadThaiFonts(renderer.style).then(() => {
-    renderer.relayout();
-    renderer.rebuildPolitical();
-    renderer.requestDraw();
-  });
+  if (getLang() !== 'th' && getMapLang() !== 'th') return;
+  void loadThaiFonts(renderer.style).then(redrawNames);
 }
+markMapLang();
 warmFonts();
 watchDom();
 
@@ -623,18 +676,32 @@ function adoptStyle(style: MapStyle): void {
   writeParamsToHash(doc.world.params);
 }
 
-function setTitle(v: string): void {
+/** The title as the Title box shows it: in the map language. */
+function shownTitle(): string {
+  return titleName(doc.world.title, doc.world.titleTh);
+}
+/** Typing in the Title box names the map in the map language; the other language's name is kept apart. */
+function setTitle(v: string, fresh = false): void {
   const title = v.trim();
-  if (!title || title === doc.world.title) return;
   doc.begin();
-  doc.world.title = title;
+  if (fresh) {
+    if (!title || title === doc.world.title) return void doc.cancel();
+    doc.world.title = title;
+    delete doc.world.titleTh;
+  } else if (getMapLang() === 'th') {
+    if (!title || title === shownTitle()) return void doc.cancel();
+    doc.world.titleTh = title;
+  } else {
+    if (!title || title === doc.world.title) return void doc.cancel();
+    doc.world.title = title;
+  }
   doc.commit('Rename map', { kind: 'meta' });
 }
 inTitle.addEventListener('change', () => setTitle(inTitle.value));
 inTitle.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') inTitle.blur();
 });
-$('btn-title-random').addEventListener('click', () => setTitle(generateTitle(`${doc.world.params.seed}/${Math.random()}`)));
+$('btn-title-random').addEventListener('click', () => setTitle(generateTitle(`${doc.world.params.seed}/${Math.random()}`), true));
 
 // ---------- map notes: grid and legend (part of the map: undoable, saved, exported) ----------
 const inGrid = $('in-grid') as HTMLSelectElement;
@@ -755,9 +822,10 @@ function renderKingdomList(): void {
     const arms = armsCanvas(armsOf(world.params.seed, k, !!capS?.port), 20, renderer.style.id === 'vintage');
     const name = document.createElement('span');
     name.className = 'kname';
-    name.textContent = k.name;
+    name.textContent = realmName(k);
+    name.translate = false;
     const cap = world.political.settlements.find((s) => s.id === k.capital);
-    name.title = `${k.name}\nCapital: ${cap?.name ?? '—'}\nCulture: ${cultureById(k.culture).name}\nClick for the realm's card: arms, government, people, history`;
+    name.title = `${realmName(k)}\nCapital: ${cap ? placeName(cap) : '—'}\nCulture: ${cultureById(k.culture).name}\nClick for the realm's card: arms, government, people, history`;
     const meta = document.createElement('span');
     meta.className = 'kmeta';
     meta.textContent = `${Math.round(((area.get(k.id) ?? 0) * 16) / 1000)}k km²`;
@@ -784,7 +852,7 @@ function updateStatus(): void {
     u.textContent = ' · ● saving…';
     statusInfo.append(u);
   }
-  document.title = `${pendingSave ? '● ' : ''}${w.title} — ${tr('Fantasy Map Generator')}`;
+  document.title = `${pendingSave ? '● ' : ''}${titleName(w.title, w.titleTh)} — ${tr('Fantasy Map Generator')}`;
   updateAutosaveNote();
 }
 
@@ -1138,7 +1206,7 @@ $('btn-pdf').addEventListener('click', () =>
     canvas.width = canvas.height = 0;
     if (!blob) throw new Error('your browser could not create a picture this large — try a smaller paper size');
     const jpeg = new Uint8Array(await blob.arrayBuffer());
-    const pdf = buildPdf({ pageW: L.pageW, pageH: L.pageH, x: L.x, y: L.y, w: L.w, h: L.h, image: { jpeg, width, height }, title: doc.world.title });
+    const pdf = buildPdf({ pageW: L.pageW, pageH: L.pageH, x: L.x, y: L.y, w: L.w, h: L.h, image: { jpeg, width, height }, title: shownTitle() });
     downloadBlob(new Blob([pdf as BlobPart], { type: 'application/pdf' }), `${slug(doc.world.title)}-${L.paper}-${L.orientation}.pdf`);
     const dpi = Math.round((width / L.w) * 25.4);
     toast(`PDF saved — ${L.paper} ${L.orientation}, map ${(L.w / 10).toFixed(1)} × ${(L.h / 10).toFixed(1)} cm at ${dpi} dpi. Print at 100% (“actual size”).`, 6000);
@@ -1271,7 +1339,7 @@ attachCamera(renderer, {
       parts.push(BAND_LABEL[bandOf(h)].toLowerCase(), `${Math.round(h * METERS_PER_UNIT_LAND)} m`);
       parts.push(`${Math.round(world.climate.temperature[c])} °C`);
       const k = world.political.territory[c];
-      parts.push(k >= 0 && world.political.kingdoms[k] ? world.political.kingdoms[k].name : 'Unclaimed');
+      parts.push(k >= 0 && world.political.kingdoms[k] ? realmName(world.political.kingdoms[k]) : 'Unclaimed');
     }
     statusHover.textContent = parts.join(' · ');
   },

@@ -1,5 +1,6 @@
-import { domainName, houseLabel } from './houses';
-import { featureLabel, type FeatureData, type FeatureKind } from './features';
+import { isThaiMap, houseTh, placeTh, realmName, realmTh } from '../i18n/mapnames';
+import { domainName, domainTh, houseLabel } from './houses';
+import { featureLabel, featureShownTh, type FeatureData, type FeatureKind } from './features';
 import { CULTURES } from './names';
 import { PIN_TITLES } from './notes';
 import type { World } from './world';
@@ -14,7 +15,10 @@ export type PlaceKind = 'capital' | 'town' | 'village' | 'fort' | 'realm' | 'hou
 
 export interface Place {
   kind: PlaceKind;
+  /** In the map language. */
   name: string;
+  /** The same name in the other language (English when the map is Thai and the other way round), so both are found. */
+  alt?: string;
   /** Second line: "Town · Kingdom of Varorith", "Mountain range"… */
   detail: string;
   /** Where to look (cells) and roughly how big it is (cells across). */
@@ -83,16 +87,19 @@ export interface FiefAnchor {
 export function placeIndex(world: World, features: FeatureData | null, realms: readonly RealmAnchor[], fiefs: readonly FiefAnchor[] = []): Place[] {
   const out: Place[] = [];
   const { kingdoms, settlements } = world.political;
-  const realmName = (id: number) => (id >= 0 ? kingdoms[id]?.name : undefined);
+  const thai = isThaiMap();
+  /** [shown, other] for a name that has an English and a Thai form. */
+  const pair = (en: string, th: string): { name: string; alt: string } => (thai ? { name: th, alt: en } : { name: en, alt: th });
+  const realmOf = (id: number) => (id >= 0 && kingdoms[id] ? realmName(kingdoms[id]) : undefined);
   for (const r of realms) {
     const k = kingdoms[r.id];
     if (!k) continue;
     const culture = CULTURES.find((c) => c.id === k.culture)?.name;
-    out.push({ kind: 'realm', name: k.name, detail: culture ? `Realm · ${culture}` : 'Realm', x: r.labelX, y: r.labelY, span: Math.sqrt(r.area) * 1.3, ref: k.id });
+    out.push({ kind: 'realm', ...pair(k.name, realmTh(k)), detail: culture ? `Realm · ${culture}` : 'Realm', x: r.labelX, y: r.labelY, span: Math.sqrt(r.area) * 1.3, ref: k.id });
   }
   for (const s of settlements) {
-    const realm = realmName(s.kingdom);
-    out.push({ kind: s.kind, name: s.name, detail: realm ? `${KIND_TITLE[s.kind]} · ${realm}` : KIND_TITLE[s.kind], x: s.x, y: s.y, span: s.kind === 'capital' ? 64 : s.kind === 'village' ? 36 : 48, ref: s.id });
+    const realm = realmOf(s.kingdom);
+    out.push({ kind: s.kind, ...pair(s.name, placeTh(s)), detail: realm ? `${KIND_TITLE[s.kind]} · ${realm}` : KIND_TITLE[s.kind], x: s.x, y: s.y, span: s.kind === 'capital' ? 64 : s.kind === 'village' ? 36 : 48, ref: s.id });
   }
   for (const h of world.political.houses ?? []) {
     const k = kingdoms[h.kingdom];
@@ -102,8 +109,8 @@ export function placeIndex(world: World, features: FeatureData | null, realms: r
     const x = a?.labelX ?? seat.x;
     const y = a?.labelY ?? seat.y;
     const span = a ? Math.max(24, Math.sqrt(a.area) * 1.3) : 48;
-    out.push({ kind: 'house', name: houseLabel(h), detail: `${h.royal ? 'Royal house' : 'Noble house'} · ${k.name}`, x, y, span, ref: h.id });
-    out.push({ kind: 'fief', name: domainName(k, h, seat), detail: `Fief · ${k.name}`, x, y, span, ref: h.id });
+    out.push({ kind: 'house', ...pair(houseLabel(h), `ตระกูล ${houseTh(h)}`), detail: `${h.royal ? 'Royal house' : 'Noble house'} · ${realmName(k)}`, x, y, span, ref: h.id });
+    out.push({ kind: 'fief', ...pair(domainName(k, h, seat), domainTh(k, h, seat)), detail: `Fief · ${realmName(k)}`, x, y, span, ref: h.id });
   }
   if (features) {
     features.features.forEach((f, i) => {
@@ -114,7 +121,7 @@ export function placeIndex(world: World, features: FeatureData | null, realms: r
       // The name runs along the spine: show all of it.
       let len = 0;
       for (let j = 1; j < n; j++) len += Math.hypot(f.spine[j * 2] - f.spine[j * 2 - 2], f.spine[j * 2 + 1] - f.spine[j * 2 - 1]);
-      out.push({ kind: f.kind, name: featureLabel(world, features, f), detail: KIND_TITLE[f.kind], x, y, span: Math.max(len * 1.4, Math.sqrt(f.area), 12), ref: i });
+      out.push({ kind: f.kind, ...pair(featureLabel(world, features, f), featureShownTh(world, features, f)), detail: KIND_TITLE[f.kind], x, y, span: Math.max(len * 1.4, Math.sqrt(f.area), 12), ref: i });
     });
   }
   for (const p of world.notes?.pins ?? []) {
@@ -190,7 +197,7 @@ export function searchPlaces(index: readonly Place[], query: string, limit = 12)
   if (!q) return [];
   const scored: { p: Place; s: number }[] = [];
   for (const p of index) {
-    const s = matchScore(fold(p.name), q);
+    const s = Math.max(matchScore(fold(p.name), q), p.alt ? matchScore(fold(p.alt), q) * 0.95 : 0);
     if (s > 0) scored.push({ p, s });
   }
   scored.sort((a, b) => b.s - a.s || KIND_ORDER[a.p.kind] - KIND_ORDER[b.p.kind] || a.p.name.localeCompare(b.p.name));

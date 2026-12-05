@@ -1,4 +1,4 @@
-import { featureLabel, type FeatureData, type FeatureKind, type MapFeature } from '../gen/features';
+import { featureShown, type FeatureData, type FeatureKind, type MapFeature } from '../gen/features';
 import type { World } from '../gen/world';
 import { overlaps, type Box, type ScreenView } from './labels';
 import type { MapStyle } from './style';
@@ -54,7 +54,7 @@ export function drawFeatureLabels(
     const pts = toScreen(f.spine, view, px * 4);
     if (!pts) continue;
     const water = f.kind === 'ocean' || f.kind === 'sea' || f.kind === 'bay' || f.kind === 'lake';
-    const text = featureLabel(world, data, f);
+    const text = featureShown(world, data, f);
     const font = (size: number) => fontFor(`${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`, text);
     const spacing = spacingFor(text, water ? 0.12 : 0.1);
     // Letter widths, measured once at 100 px and scaled.

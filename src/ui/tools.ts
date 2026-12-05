@@ -1,7 +1,8 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findHouse, findSettlement, hasPaintedBorders, hasPaintedFiefs, moveSettlement, paintClaims, paintFiefClaims, realmHouses, refreshTerritory, resetClaims, resetFiefClaims } from '../edit/political-edit';
-import { domainName, fiefAreas, houseColor, rankTitle } from '../gen/houses';
+import { fiefAreas, houseColor, shownDomain, shownLeaderLine } from '../gen/houses';
+import { houseLabel, houseName, realmName } from '../i18n/mapnames';
 import { hasLocks, paintLocks } from '../edit/lock-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
@@ -708,11 +709,11 @@ export class Tools {
       const dot = document.createElement('i');
       dot.style.background = r.fiefHex(id) ?? '#999';
       const name = document.createElement('strong');
-      name.textContent = domainName(k, h, seat);
+      name.textContent = shownDomain(k, h, seat);
       const l2 = document.createElement('span');
-      l2.textContent = `House ${h.name} · ${rankTitle(k, h)} ${h.leader}`;
+      l2.textContent = `${houseLabel(h)} · ${shownLeaderLine(k, h)}`;
       const l3 = document.createElement('span');
-      l3.textContent = `${k.name} · ${km2.toLocaleString('en-US')} km²`;
+      l3.textContent = `${realmName(k)} · ${km2.toLocaleString('en-US')} km²`;
       const head = document.createElement('div');
       head.className = 'fief-tip-head';
       head.append(dot, name);
@@ -1619,7 +1620,7 @@ export class Tools {
       });
       g.append(b);
     };
-    for (const k of w.political.kingdoms) chip(k.id, k.name, pal[k.color % pal.length]);
+    for (const k of w.political.kingdoms) chip(k.id, realmName(k), pal[k.color % pal.length]);
     if (!fief) chip(-1, 'No owner', null);
     const out: HTMLElement[] = [optGroup('Paint', modes, 'Realm borders move land between realms; Fiefs only divide a realm among its houses')];
     out.push(optGroup('Realm', g, fief ? 'The realm whose fiefs you paint' : 'Pick the realm to paint with, or No owner to take land out of every realm'));
@@ -1634,8 +1635,8 @@ export class Tools {
         const sw = document.createElement('span');
         sw.className = 'swatch';
         sw.style.background = this.houseHex(w.political.kingdoms[current], h);
-        b.append(sw, h.name);
-        b.title = `Paint the fief of ${h.name}`;
+        b.append(sw, houseName(h));
+        b.title = `Paint the fief of ${houseName(h)}`;
         b.addEventListener('click', () => {
           this.fiefHouse = h.id;
           for (const x of hs.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));

@@ -19,7 +19,8 @@ import {
   suggestName,
 } from '../edit/political-edit';
 import { BIOMES } from '../gen/biomes';
-import { featureLabel, makeFeatureName, renameFeature, type FeatureKind } from '../gen/features';
+import { featureLabel, featureShown, makeFeatureName, renameFeature, userFeatureName, type FeatureKind } from '../gen/features';
+import { featureTh, getMapLang, houseLabel, houseName, houseTh, personTh, placeName, placeTh, realmName, realmTh, titleTh } from '../i18n/mapnames';
 import { CULTURES, cultureById, parseNameList, type NameMode } from '../gen/names';
 import type { SettlementKind } from '../gen/political';
 import { createRng } from '../core/random';
@@ -31,7 +32,7 @@ import { KM_PER_CELL } from '../gen/params';
 import { armsOf, cadetArms, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
 import { defaultRole, roleLabel, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
 import { armsCanvas, tinctureColor } from '../render/heraldry';
-import { courtOf, domainName, fiefAreas, fiefStats, houseArms, houseColor, leaderLine, MAX_HOUSES_PER_REALM, rankTitle, type House } from '../gen/houses';
+import { courtOf, domainName, domainTh, fiefAreas, fiefStats, houseArms, houseColor, MAX_HOUSES_PER_REALM, shownDomain, shownLeaderLine, type House } from '../gen/houses';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
@@ -231,7 +232,14 @@ export class Inspector {
       this.renderer.requestDraw();
       el.append(header({ capital: 'Capital', town: 'Town', village: 'Village', fort: 'Fort' }[s.kind], () => this.close()));
       el.append(
-        nameRow(s.name, (v) => this.edit(`Rename ${s.name}`, () => (findSettlement(this.doc.world, t.id)!.name = v)), () => suggestName(w, s.y * w.params.width + s.x)),
+        nameFields({
+          en: s.name,
+          th: s.nameTh,
+          autoTh: placeTh({ name: s.name }),
+          suggest: () => suggestName(w, s.y * w.params.width + s.x),
+          onEn: (v) => this.edit(`Rename ${s.name}`, () => (findSettlement(this.doc.world, t.id)!.name = v)),
+          onTh: (v) => this.edit(`Thai name of ${s.name}`, () => setTh(findSettlement(this.doc.world, t.id)!, v)),
+        }),
       );
       const kinds: [SettlementKind, string][] = [
         ['capital', 'Capital'],
@@ -251,7 +259,8 @@ export class Inspector {
       }
       el.append(g);
       const c = s.y * w.params.width + s.x;
-      const realm = s.kingdom >= 0 ? w.political.kingdoms[s.kingdom]?.name : 'Unclaimed land';
+      const sk = s.kingdom >= 0 ? w.political.kingdoms[s.kingdom] : undefined;
+      const realm = sk ? realmName(sk) : 'Unclaimed land';
       el.append(meta(`${realm} · ${BIOMES[w.biome[c]].name}${s.port ? ' · on the coast' : ''}`));
       const facts = document.createElement('div');
       facts.className = 'facts';
@@ -294,17 +303,20 @@ export class Inspector {
       const right = document.createElement('div');
       right.className = 'realm-head';
       right.append(
-        nameRow(
-          k.name,
-          (v, dice) =>
+        nameFields({
+          en: k.name,
+          th: k.nameTh,
+          autoTh: realmTh({ name: k.name }),
+          suggest: () => suggestKingdomName(w, k),
+          onEn: (v, dice) =>
             this.edit(`Rename ${k.name}`, () => {
               const kk = this.doc.world.political.kingdoms[t.id];
               kk.name = v;
               // A name made by the dice is still a generated one; only typing makes it the user's own.
               if (!dice) kk.nameEdited = true;
             }),
-          () => suggestKingdomName(w, k),
-        ),
+          onTh: (v) => this.edit(`Thai name of ${k.name}`, () => setTh(this.doc.world.political.kingdoms[t.id], v)),
+        }),
       );
       right.append(this.governmentField(t.id, governmentOf(k)));
       top.append(shield, right);
@@ -320,7 +332,7 @@ export class Inspector {
         if (tip) dd.title = tip;
         facts.append(dt, dd);
       };
-      fact('Capital', cap?.name ?? '—');
+      fact('Capital', cap ? placeName(cap) : '—');
       fact('Population', formatPopulation(st.population), `About ${st.urban.toLocaleString('en')} in towns and villages and ${st.rural.toLocaleString('en')} on the land around them (an estimate from the realm's size and how fertile it is)`);
       fact('Land', `${Math.round(st.area).toLocaleString('en')} km²`);
       fact('Places', `${st.towns} town${st.towns === 1 ? '' : 's'}, ${st.villages} village${st.villages === 1 ? '' : 's'}${st.forts ? `, ${st.forts} fort${st.forts === 1 ? '' : 's'}` : ''}`);
@@ -363,21 +375,28 @@ export class Inspector {
       if (!data || !f) return this.close();
       el.append(header(FEATURE_TITLES[f.kind], () => this.close()));
       el.append(
-        nameRow(
-          featureLabel(w, data, f),
-          (v) => {
+        nameFields({
+          en: featureLabel(w, data, f),
+          th: userFeatureName(w, data, f)?.nameTh,
+          autoTh: featureTh(userFeatureName(w, data, f)?.name ?? f.name),
+          suggest: () => makeFeatureName(f.kind, createRng(`${w.params.seed}/feature/${Math.random()}`), null),
+          onEn: (v) => {
             this.doc.begin();
             renameFeature(this.doc.world, data, f, v);
             this.doc.commit(`Rename ${FEATURE_TITLES[f.kind].toLowerCase()}`, { kind: 'meta' });
           },
-          () => makeFeatureName(f.kind, createRng(`${w.params.seed}/feature/${Math.random()}`), null),
-        ),
+          onTh: (v) => {
+            this.doc.begin();
+            renameFeature(this.doc.world, data, f, featureLabel(this.doc.world, data, f), v);
+            this.doc.commit(`Thai name of ${FEATURE_TITLES[f.kind].toLowerCase()}`, { kind: 'meta' });
+          },
+        }),
       );
-      if (f.name !== featureLabel(w, data, f)) {
+      if (userFeatureName(w, data, f)) {
         const actions = document.createElement('div');
         actions.className = 'actions';
         actions.append(
-          button(`Use generated name (${f.name})`, () => {
+          button(`Use generated name (${featureShown(w, data, { ...f, name: f.name })})`, () => {
             this.doc.begin();
             renameFeature(this.doc.world, data, f, null);
             this.doc.commit('Reset name', { kind: 'meta' });
@@ -388,15 +407,23 @@ export class Inspector {
     } else {
       el.append(header('Map title', () => this.close()));
       el.append(
-        nameRow(
-          w.title,
-          (v) => {
+        nameFields({
+          en: w.title,
+          th: w.titleTh,
+          autoTh: titleTh(w.title),
+          suggest: () => generateTitle(`${w.params.seed}/${Math.random()}`),
+          onEn: (v) => {
             this.doc.begin();
             this.doc.world.title = v;
             this.doc.commit('Rename map', { kind: 'meta' });
           },
-          () => generateTitle(`${w.params.seed}/${Math.random()}`),
-        ),
+          onTh: (v) => {
+            this.doc.begin();
+            if (v) this.doc.world.titleTh = v;
+            else delete this.doc.world.titleTh;
+            this.doc.commit('Thai name of the map', { kind: 'meta' });
+          },
+        }),
       );
     }
     this.place();
@@ -509,15 +536,15 @@ export class Inspector {
       const seat = findSettlement(w, h.seat);
       const row = document.createElement('button');
       row.className = 'house-row';
-      row.title = `Open House ${h.name}’s card`;
+      row.title = `Open House ${houseName(h)}’s card`;
       row.append(armsCanvas(houseArms(w.params.seed, k, h, !!seat?.port), 22, muted));
       const text = document.createElement('span');
       text.className = 'house-text';
       const name = document.createElement('strong');
-      name.textContent = `House ${h.name}`;
+      name.textContent = houseLabel(h);
       const sub = document.createElement('span');
       sub.className = 'meta';
-      sub.textContent = `${leaderLine(k, h)} · ${domainName(k, h, seat)}`;
+      sub.textContent = `${shownLeaderLine(k, h)} · ${shownDomain(k, h, seat)}`;
       text.append(name, sub);
       row.append(text);
       // The fief's shade on the map and its size: the list is ordered by the latter.
@@ -553,13 +580,13 @@ export class Inspector {
     const out: HTMLElement[] = [];
     const info = document.createElement('p');
     info.className = 'meta fief-info';
-    info.textContent = holder ? `${domainName(k, holder, findSettlement(w, holder.seat))} · House ${holder.name}${seatOf ? ' (its seat)' : ''}` : 'Not in any fief';
+    info.textContent = holder ? `${shownDomain(k, holder, findSettlement(w, holder.seat))} · ${houseLabel(holder)}${seatOf ? ' (its seat)' : ''}` : 'Not in any fief';
     out.push(info);
     const mine = realmHouses(w, s.kingdom);
     if (mine.length > 1) {
       const sel = selectField(
         'Fief',
-        mine.map((h) => [String(h.id), `${domainName(k, h, findSettlement(w, h.seat))} · House ${h.name}`]),
+        mine.map((h) => [String(h.id), `${shownDomain(k, h, findSettlement(w, h.seat))} · ${houseLabel(h)}`]),
         String(here),
         (v) => {
           const id = Number(v);
@@ -595,13 +622,35 @@ export class Inspector {
     const right = document.createElement('div');
     right.className = 'realm-head';
     right.append(
-      labelled('House', nameRow(h.name, (v) => this.edit(`Rename House ${h.name}`, () => (house().name = v)), () => suggestHouseName(w, h.kingdom)), 'The family name, shown as “House …”'),
-      labelled('Head of the house', nameRow(h.leader, (v) => this.edit(`New head of House ${h.name}`, () => (house().leader = v)), () => suggestHouseName(w, h.kingdom)), `${rankTitle(k, h)} ${h.leader}`),
+      labelled(
+        'House',
+        nameFields({
+          en: h.name,
+          th: h.nameTh,
+          autoTh: houseTh({ name: h.name }),
+          suggest: () => suggestHouseName(w, h.kingdom),
+          onEn: (v) => this.edit(`Rename House ${h.name}`, () => (house().name = v)),
+          onTh: (v) => this.edit(`Thai name of House ${h.name}`, () => setTh(house(), v)),
+        }),
+        'The family name, shown as “House …”',
+      ),
+      labelled(
+        'Head of the house',
+        nameFields({
+          en: h.leader,
+          th: h.leaderTh,
+          autoTh: personTh({ leader: h.leader }),
+          suggest: () => suggestHouseName(w, h.kingdom),
+          onEn: (v) => this.edit(`New head of House ${h.name}`, () => (house().leader = v)),
+          onTh: (v) => this.edit(`Thai name of the head of House ${h.name}`, () => setTh(house(), v, 'leaderTh')),
+        }),
+        shownLeaderLine(k, h),
+      ),
     );
     top.append(shield, right);
     el.append(top);
     if (h.royal) {
-      el.append(meta(`${court.ruler} of ${k.name}. The ruling house cannot be dissolved.`));
+      el.append(meta(`${court.ruler} of ${realmName(k)}. The ruling house cannot be dissolved.`));
     } else {
       el.append(
         selectField(
@@ -613,32 +662,51 @@ export class Inspector {
         ),
       );
     }
-    el.append(
-      labelled(
-        'Fief name',
-        (() => {
-          const input = document.createElement('input');
-          input.type = 'text';
-          input.spellcheck = false;
-          input.value = h.domain ?? '';
-          input.placeholder = domainName(k, { ...h, domain: undefined }, seat);
-          input.addEventListener('keydown', (e) => {
-            e.stopPropagation();
-            if (e.key === 'Enter') input.blur();
-          });
-          input.addEventListener('change', () => {
-            const v = input.value.trim().slice(0, 80);
-            if (v === (h.domain ?? '')) return;
-            this.edit(`Name the fief of House ${h.name}`, () => {
-              if (v) house().domain = v;
-              else delete house().domain;
-            });
-          });
-          return input;
-        })(),
-        'The name of the land the house holds, shown on the map when zoomed in. Empty: made from the rank and the seat',
-      ),
+    const fiefInput = (value: string, placeholder: string, lang: 'en' | 'th', save: (v: string) => void) => {
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.lang = lang;
+      input.spellcheck = false;
+      input.value = value;
+      input.placeholder = placeholder;
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') input.blur();
+      });
+      input.addEventListener('change', () => {
+        const v = input.value.trim().slice(0, 80);
+        if (v !== value) save(v);
+      });
+      return input;
+    };
+    const fiefEn = fiefInput(h.domain ?? '', domainName(k, { ...h, domain: undefined }, seat), 'en', (v) =>
+      this.edit(`Name the fief of House ${h.name}`, () => {
+        if (v) house().domain = v;
+        else delete house().domain;
+      }),
     );
+    const fiefTh = fiefInput(h.domainTh ?? '', domainTh(k, { ...h, domain: undefined, domainTh: undefined }, seat), 'th', (v) =>
+      this.edit(`Thai name of the fief of House ${h.name}`, () => setTh(house(), v || null, 'domainTh')),
+    );
+    const fiefBox = document.createElement('div');
+    fiefBox.className = 'name-fields';
+    const cap = (text: string) => {
+      const c = document.createElement('small');
+      c.className = 'name-cap';
+      c.textContent = text;
+      return c;
+    };
+    const fiefRows = [
+      [fiefEn, cap('English name')],
+      [fiefTh, cap('Thai name')],
+    ];
+    if (getMapLang() === 'th') fiefRows.reverse();
+    for (const r of fiefRows) {
+      const d = document.createElement('div');
+      d.append(...r);
+      fiefBox.append(d);
+    }
+    el.append(labelled('Fief name', fiefBox, 'The name of the land the house holds, shown on the map when zoomed in. Empty: made from the rank and the seat'));
     const st = fiefStats(w, h.id);
     const facts = document.createElement('dl');
     facts.className = 'fact-list';
@@ -650,8 +718,8 @@ export class Inspector {
       if (tip) dd.title = tip;
       facts.append(dt, dd);
     };
-    fact('Realm', k.name);
-    fact('Seat', seat ? `${seat.name}${seat.kind === 'capital' ? ' (capital)' : ''}` : '—');
+    fact('Realm', realmName(k));
+    fact('Seat', seat ? `${placeName(seat)}${seat.kind === 'capital' ? ' (capital)' : ''}` : '—');
     fact('Land', `${Math.round(st.area).toLocaleString('en')} km²`);
     fact('Places', `${st.towns} town${st.towns === 1 ? '' : 's'}, ${st.villages} village${st.villages === 1 ? '' : 's'}`);
     el.append(facts);
@@ -1053,6 +1121,69 @@ function button(text: string, onClick: () => void, danger = false): HTMLButtonEl
 }
 
 /** Text field + dice button; commits on Enter or blur. */
+
+interface NameFields {
+  en: string;
+  th?: string;
+  /** What the rules spell in Thai while the user has typed no Thai name. */
+  autoTh: string;
+  suggest: () => string;
+  onEn: (v: string, dice?: boolean) => void;
+  /** `null`: clear the Thai name (the rule spells it again). */
+  onTh: (v: string | null) => void;
+}
+
+/**
+ * A name in both languages: the map language's field first (with the dice), the other below it. Typing a Thai name
+ * is the user's own spelling; empty goes back to the transliteration shown as the placeholder.
+ */
+function nameFields(o: NameFields): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'name-fields';
+  const en = document.createElement('div');
+  en.className = 'name-en';
+  const enRow = nameRow(o.en, o.onEn, o.suggest);
+  enRow.querySelector('input')!.lang = 'en';
+  enRow.querySelector('input')!.setAttribute('aria-label', 'English name');
+  const enCap = document.createElement('small');
+  enCap.className = 'name-cap';
+  enCap.textContent = 'English name';
+  en.append(enRow, enCap);
+  const th = document.createElement('div');
+  th.className = 'name-th';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.lang = 'th';
+  input.spellcheck = false;
+  input.maxLength = 120;
+  input.value = o.th ?? '';
+  input.placeholder = o.autoTh;
+  input.setAttribute('aria-label', 'Thai name');
+  input.title = 'Your own Thai spelling. Left empty, the name is written in Thai automatically (shown in grey)';
+  let value = input.value;
+  const commit = () => {
+    const v = input.value.trim().slice(0, 120);
+    if (v === value) return;
+    value = v;
+    o.onTh(v || null);
+  };
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape') {
+      input.value = value;
+      input.blur();
+    }
+  });
+  input.addEventListener('change', commit);
+  const thCap = document.createElement('small');
+  thCap.className = 'name-cap';
+  thCap.textContent = 'Thai name';
+  th.append(input, thCap);
+  box.append(...(getMapLang() === 'th' ? [th, en] : [en, th]));
+  return box;
+}
+
 function nameRow(value: string, onCommit: (v: string, dice?: boolean) => void, suggest: () => string): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row';
@@ -1146,6 +1277,13 @@ function notesField(value: string, placeholder: string, onCommit: (v: string) =>
     if (note.value !== value) onCommit(note.value.slice(0, 8000));
   });
   return note;
+}
+
+/** Set a Thai spelling the user typed; `null` clears it (the rules spell the name again). */
+function setTh(o: object, v: string | null, key: 'nameTh' | 'leaderTh' | 'domainTh' = 'nameTh'): void {
+  const r = o as Record<string, string | undefined>;
+  if (v) r[key] = v;
+  else delete r[key];
 }
 
 function setNote(o: { notes?: string }, v: string): void {

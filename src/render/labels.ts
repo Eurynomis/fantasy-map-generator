@@ -1,3 +1,4 @@
+import { placeName, realmName } from '../i18n/mapnames';
 import type { Settlement } from '../gen/political';
 import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
@@ -111,7 +112,7 @@ export function drawKingdomLabels(
   for (const sh of [...shapes].sort((a, b) => b.area - a.area)) {
     const k = world.political.kingdoms[sh.id];
     if (!k) continue;
-    const text = k.name.toUpperCase();
+    const text = realmName(k).toUpperCase();
     // Measure at 100 px, then size to fit ~1.7× the free radius on each side.
     ctx.font = `600 100px ${style.labels.kingdomFont}`;
     const spacing = spacingFor(text, 0.18); // em (none for Thai)
@@ -433,7 +434,7 @@ export function drawSettlements(
       const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
       const font = `${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`;
       ctx.font = font;
-      const tw = ctx.measureText(s.name).width;
+      const tw = ctx.measureText(placeName(s)).width;
       // Beside the picture itself (not beyond its jetty), still clear of the jetty and anchor.
       const box = labelSpot(it.picBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
       if (box) {
@@ -464,9 +465,9 @@ export function drawSettlements(
     ctx.strokeStyle = style.labels.halo;
     // Thin italic village names get a slightly wider halo so they read over busy ground.
     ctx.lineWidth = (it.s.kind === 'village' ? 3.6 : 3) * u;
-    ctx.strokeText(it.s.name, l.box.x0 + 2 * u, ly);
+    ctx.strokeText(placeName(it.s), l.box.x0 + 2 * u, ly);
     ctx.fillStyle = style.labels.color;
-    ctx.fillText(it.s.name, l.box.x0 + 2 * u, ly);
+    ctx.fillText(placeName(it.s), l.box.x0 + 2 * u, ly);
   }
   ctx.restore();
   return placed;

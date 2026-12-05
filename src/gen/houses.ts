@@ -1,3 +1,4 @@
+import { domainThai, isThaiMap, personName, placeTh, thaiDomain, thaiRank } from '../i18n/mapnames';
 import { DIST8, DX8, DY8 } from '../core/grid';
 import { createRng, type Rng } from '../core/random';
 import { BIOMES } from './biomes';
@@ -27,14 +28,20 @@ export interface House {
   seat: number;
   /** Family name, shown as "House {name}". */
   name: string;
+  /** The Thai family name, when the user wrote one. */
+  nameTh?: string;
   /** The current head of the house (given name). */
   leader: string;
+  /** The Thai name of the head, when the user wrote one. */
+  leaderTh?: string;
   /** The ruling dynasty: seated in the capital, cannot be deleted. */
   royal?: boolean;
   /** Vassal rank, 0 (highest) … 2, an index into the government's ladder. Royal houses have none. */
   rank?: 0 | 1 | 2;
   /** The fief's own name, when the user gave one (otherwise "{Duchy} of {seat}"). */
   domain?: string;
+  /** The Thai name of the fief, when the user wrote one. */
+  domainTh?: string;
   /** The house's own arms (otherwise the realm's arms with a difference, see heraldry.ts). */
   arms?: Arms;
   /** Palette index of the house's colour (otherwise worked out from the realm's colour). */
@@ -71,6 +78,32 @@ export function domainName(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, 
   const c = courtOf(k);
   const word = h.royal ? c.crown : c.domain[h.rank ?? 2];
   return seat ? `${word} of ${seat.name}` : word;
+}
+
+// ------------------------------------------------------------------ names in the map language
+
+/** The fief's name in Thai: the user's Thai name, else the English one written in Thai by rule. */
+export function domainTh(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: House, seat: Pick<Settlement, 'name' | 'nameTh'> | undefined): string {
+  if (h.domainTh?.trim()) return h.domainTh.trim();
+  if (h.domain?.trim()) return thaiDomain(h.domain.trim());
+  const c = courtOf(k);
+  const word = h.royal ? c.crown : c.domain[h.rank ?? 2];
+  return domainThai(word, seat ? placeTh(seat) : '');
+}
+
+/** The fief's name in the map language. */
+export function shownDomain(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: House, seat: Pick<Settlement, 'name' | 'nameTh'> | undefined): string {
+  return isThaiMap() ? domainTh(k, h, seat) : domainName(k, h, seat);
+}
+
+/** "Duke Aldric" / ดยุกอัลดริก. */
+export function shownLeaderLine(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: House): string {
+  return isThaiMap() ? `${thaiRank(rankTitle(k, h))} ${personName(h)}` : leaderLine(k, h);
+}
+
+/** The rank alone, in the map language. */
+export function shownRank(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: Pick<House, 'royal' | 'rank'>): string {
+  return isThaiMap() ? thaiRank(rankTitle(k, h)) : rankTitle(k, h);
 }
 
 // ------------------------------------------------------------------ making houses

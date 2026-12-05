@@ -22,6 +22,8 @@ export interface ProjectFile {
   style?: string;
   params: MapParams;
   title: string;
+  /** The map name in Thai, when the user typed one. */
+  titleTh?: string;
   /** Float32 heightmap, deflated and base64-encoded: lossless, so carved rivers survive. */
   heights: string;
   /** Painted biomes (255 = none), same encoding as bytes. */
@@ -67,6 +69,7 @@ export async function serializeProject(world: World, style?: string): Promise<Pr
     style,
     params: { ...world.params },
     title: world.title,
+    ...(world.titleTh ? { titleTh: world.titleTh } : {}),
     heights: await encodeFloat32(world.heights),
     biomeOverride: await encodeUint8(world.biomeOverride),
     ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
@@ -166,7 +169,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
   repairCapitals(political.settlements, political.kingdoms);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), ...(fiefClaims ? { fiefClaims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
+    world: { ...natural, ...thaiTitle(o.titleTh), ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), ...(fiefClaims ? { fiefClaims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
   };
@@ -241,6 +244,7 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
       capital: int(e.capital, 'kingdom capital', -1, 1e9),
       color: ((int(e.color, 'kingdom colour', 0, 1e6) % PALETTE) + PALETTE) % PALETTE,
       expansion: typeof e.expansion === 'number' && Number.isFinite(e.expansion) ? Math.min(3, Math.max(0.3, e.expansion)) : 1,
+      ...thaiOf(e.nameTh),
       ...realmExtras(e),
     };
   });
@@ -261,6 +265,7 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
       y: int(e.y, 'settlement y', 0, H - 1),
       kingdom: -1, // recomputed from territory
       port: e.port === true,
+      ...thaiOf(e.nameTh),
       population: typeof e.population === 'number' && Number.isFinite(e.population) ? Math.max(0, Math.round(e.population)) : 0,
       ...(typeof e.role === 'string' && e.role in ROLES ? { role: e.role as Role } : {}),
       ...(typeof e.notes === 'string' && e.notes ? { notes: e.notes.slice(0, MAX_NOTE) } : {}),
@@ -270,7 +275,14 @@ function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; 
   return { settlements, kingdoms };
 }
 
+const thaiTitle = (v: unknown): { titleTh?: string } => thaiOf(v, 'titleTh');
 const MAX_NOTE = 8000;
+
+/** The Thai spelling the user gave a name (optional; anything but a short string is dropped). */
+function thaiOf(v: unknown, key = 'nameTh'): Record<string, string> {
+  const t = typeof v === 'string' ? v.trim().slice(0, 120) : '';
+  return t ? { [key]: t } : {};
+}
 
 /**
  * Noble houses: undefined when the file has none (they are made when the map opens). Anything malformed is dropped,
@@ -308,6 +320,9 @@ function readHouses(v: unknown, realms: number): House[] | undefined {
       ...(h.royal === true ? { royal: true } : {}),
       ...(h.rank === 0 || h.rank === 1 || h.rank === 2 ? { rank: h.rank } : {}),
       ...(domain ? { domain } : {}),
+      ...thaiOf(h.nameTh),
+      ...thaiOf(h.leaderTh, 'leaderTh'),
+      ...thaiOf(h.domainTh, 'domainTh'),
       ...(arms ? { arms } : {}),
       ...(typeof h.color === 'number' && Number.isInteger(h.color) && h.color >= 0 ? { color: h.color % PALETTE } : {}),
       ...(note ? { notes: note } : {}),
@@ -347,7 +362,7 @@ function readFeatureNames(v: unknown, params: MapParams): FeatureName[] {
     const x = n.x as number;
     const y = n.y as number;
     if (x < 0 || y < 0 || x >= params.width || y >= params.height) continue;
-    out.push({ kind, x, y, name: n.name.trim().slice(0, 80) });
+    out.push({ kind, x, y, name: n.name.trim().slice(0, 80), ...thaiOf(n.nameTh) });
   }
   return out;
 }

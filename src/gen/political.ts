@@ -15,6 +15,8 @@ export type SettlementKind = 'capital' | 'town' | 'village' | 'fort';
 export interface Settlement {
   id: number;
   name: string;
+  /** The Thai name, when the user wrote one (otherwise the English name is written in Thai by rule, see i18n/mapnames.ts). */
+  nameTh?: string;
   kind: SettlementKind;
   x: number;
   y: number;
@@ -31,6 +33,8 @@ export interface Settlement {
 export interface Kingdom {
   id: number;
   name: string;
+  /** The Thai name, when the user wrote one. */
+  nameTh?: string;
   culture: string;
   /** Settlement id of the capital, or -1 if the capital was removed. */
   capital: number;

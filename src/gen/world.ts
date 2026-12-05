@@ -22,6 +22,8 @@ import { computeFiefs, reconcileHouses, type House } from './houses';
 export interface World {
   params: MapParams;
   title: string;
+  /** The Thai title, when the user wrote one. */
+  titleTh?: string;
   heights: Float32Array;
   /** Painted biome per cell, NO_OVERRIDE (255) where the climate decides. */
   biomeOverride: Uint8Array;

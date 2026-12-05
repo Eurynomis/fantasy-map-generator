@@ -1,5 +1,5 @@
 import { DX4, DY4 } from '../core/grid';
-import { domainName, houseColor, type House } from '../gen/houses';
+import { houseColor, shownDomain, type House } from '../gen/houses';
 import type { World } from '../gen/world';
 import { LAND } from '../gen/hydrology';
 import type { RGB } from './color';
@@ -384,7 +384,7 @@ export function drawFiefLabels(ctx: CanvasRenderingContext2D, world: World, shap
     const k = world.political.kingdoms[h.kingdom];
     if (!k) continue;
     const seat = world.political.settlements.find((s) => s.id === h.seat);
-    const text = domainName(k, h, seat);
+    const text = shownDomain(k, h, seat);
     const sx = sh.labelX * view.scale + view.ox;
     const sy0 = sh.labelY * view.scale + view.oy;
     // As wide as the fief allows, never bigger than a town name, and not worth drawing below a legible size.

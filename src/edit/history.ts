@@ -20,6 +20,7 @@ interface ArrayDiff<T extends NumArray> {
 interface Meta {
   params: MapParams;
   title: string;
+  titleTh?: string;
   springs: number[];
   lakeSeeds: number[];
   political: string;
@@ -65,6 +66,7 @@ function meta(world: World): Meta {
   return {
     params: { ...world.params },
     title: world.title,
+    titleTh: world.titleTh,
     springs: [...world.springs],
     lakeSeeds: [...(world.lakeSeeds ?? [])],
     political: JSON.stringify({ settlements: world.political.settlements, kingdoms: world.political.kingdoms, houses: world.political.houses }),
@@ -332,6 +334,7 @@ export class MapDoc {
       ...w,
       params: { ...m.params },
       title: m.title,
+      titleTh: m.titleTh,
       heights,
       biomeOverride,
       sculpt: sculpt && sculpt.some((v) => v) ? sculpt : undefined,

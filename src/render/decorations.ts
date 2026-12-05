@@ -1,3 +1,4 @@
+import { titleName } from '../i18n/mapnames';
 import { getLang, tr } from '../i18n';
 import { hasThai } from './text';
 import { LAND } from '../gen/hydrology';
@@ -110,7 +111,8 @@ export function drawDecorations(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${t.size}px ${d.titleFont}`;
-    const text = hasThai(world.title) ? world.title : world.title.toUpperCase();
+    const shown = titleName(world.title, world.titleTh);
+    const text = hasThai(shown) ? shown : shown.toUpperCase();
     // Shrink to fit if the user typed a very long title.
     const maxW = t.w - t.size * 1.2;
     const w = ctx.measureText(text).width;

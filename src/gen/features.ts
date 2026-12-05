@@ -1,3 +1,4 @@
+import { featureName, featureTh, isThaiMap } from '../i18n/mapnames';
 import { DX8, DY8 } from '../core/grid';
 import { createRng, type Rng } from '../core/random';
 import { B } from './biomes';
@@ -25,6 +26,8 @@ export interface FeatureName {
   x: number;
   y: number;
   name: string;
+  /** The Thai name the user wrote for it (shown when the map language is Thai). */
+  nameTh?: string;
 }
 
 export interface MapFeature {
@@ -151,15 +154,48 @@ export function featureLabel(world: World, data: FeatureData, f: MapFeature): st
   return f.name;
 }
 
+/** The feature's name in the map language: the user's Thai name, or the English name written in Thai by rule. */
+export function featureShown(world: World, data: FeatureData, f: MapFeature): string {
+  const en = featureLabel(world, data, f);
+  if (!isThaiMap()) return en;
+  const u = userFeatureName(world, data, f);
+  return featureName(u ? u.name : f.name, u?.nameTh);
+}
+
+/** The feature's name in Thai, whatever the map language is. */
+export function featureShownTh(world: World, data: FeatureData, f: MapFeature): string {
+  const u = userFeatureName(world, data, f);
+  return featureTh(u ? u.name : f.name, u?.nameTh);
+}
+
+/** The name entry the user stored for a feature, if any. */
+export function userFeatureName(world: World, data: FeatureData, f: MapFeature): FeatureName | null {
+  const names = world.featureNames;
+  if (!names?.length) return null;
+  const W = world.params.width;
+  for (let i = names.length - 1; i >= 0; i--) {
+    const n = names[i];
+    if (n.kind !== f.kind) continue;
+    const grid = WATER_KINDS.has(n.kind) ? data.water : data.land;
+    const c = n.y * W + n.x;
+    if (c >= 0 && c < grid.length && grid[c] === f.id) return n;
+  }
+  return null;
+}
+
 /**
  * Store a user's name for a feature, replacing any earlier one for the same
  * region; `null` goes back to the generated name.
  */
-export function renameFeature(world: World, data: FeatureData, f: MapFeature, name: string | null): void {
+export function renameFeature(world: World, data: FeatureData, f: MapFeature, name: string | null, nameTh?: string | null): void {
   const W = world.params.width;
   const grid = WATER_KINDS.has(f.kind) ? data.water : data.land;
-  const keep = (world.featureNames ?? []).filter((n) => !(n.kind === f.kind && grid[n.y * W + n.x] === f.id));
-  if (name !== null) keep.push({ kind: f.kind, x: f.ax, y: f.ay, name });
+  const mine = (n: FeatureName) => n.kind === f.kind && grid[n.y * W + n.x] === f.id;
+  const prev = (world.featureNames ?? []).find(mine);
+  const keep = (world.featureNames ?? []).filter((n) => !mine(n));
+  // The Thai name rides along with the entry: kept when only the English name changes, set or cleared when given.
+  const th = nameTh === undefined ? prev?.nameTh : nameTh?.trim() || undefined;
+  if (name !== null) keep.push({ kind: f.kind, x: f.ax, y: f.ay, name, ...(th ? { nameTh: th } : {}) });
   world.featureNames = keep;
 }
 

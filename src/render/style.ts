@@ -79,6 +79,8 @@ export interface MapStyle {
   political: {
     palette: string[];
     fillAlpha: number;
+    /** Strength of the wash in the Fiefs mode (the shades must stay apart, so a little stronger than the realms'). */
+    fiefAlpha: number;
     /** Soft inner band along borders. */
     bandAlpha: number;
     bandWidth: number;
@@ -235,11 +237,12 @@ export const VIVID: MapStyle = {
   political: {
     palette: ['#e6554a', '#3f7fd8', '#f2b233', '#8e5bd0', '#2fb39a', '#e57ab8', '#7cb342', '#ef7d32', '#4cc3e0', '#b08a5a'],
     fillAlpha: 0.22,
+    fiefAlpha: 0.36,
     bandAlpha: 0.5,
     bandWidth: 3,
     // Borders: a near-black dash-dot line over a band of the kingdom's colour (roads are red dashes).
     border: { color: 'rgba(28, 26, 36, 0.88)', width: 0.42, dash: [2.2, 0.8, 0.35, 0.8] },
-    fief: { color: 'rgba(28, 26, 36, 0.6)', width: 0.2, dash: [0.9, 0.8] },
+    fief: { color: 'rgba(28, 26, 36, 0.72)', width: 0.28, dash: [0.9, 0.7] },
   },
   labels: {
     font: '"Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif',
@@ -350,10 +353,11 @@ export const VINTAGE: MapStyle = {
   political: {
     palette: ['#b5523b', '#4f6f9a', '#c08f2e', '#7a5a8f', '#4b8b72', '#b56a8a', '#7d8f3c', '#b8743f', '#5a8fa6', '#8a6d4b'],
     fillAlpha: 0.1,
+    fiefAlpha: 0.32,
     bandAlpha: 0.38,
     bandWidth: 2.4,
     border: { color: 'rgba(42, 26, 16, 0.9)', width: 0.4, dash: [2.2, 0.8, 0.35, 0.8] },
-    fief: { color: 'rgba(66, 40, 22, 0.62)', width: 0.2, dash: [0.9, 0.8] },
+    fief: { color: 'rgba(66, 40, 22, 0.74)', width: 0.28, dash: [0.9, 0.7] },
   },
   labels: {
     font: '"IM Fell English", Georgia, "Times New Roman", serif',

@@ -7,7 +7,7 @@ import { drawDecorations, layoutDecorations, type DecorLayout } from './decorati
 import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
 import { drawKingdomLabels, drawSettlements, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
-import { buildFiefs, drawFiefLabels, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
+import { buildFiefs, drawFiefLabels, fiefShade, rgbToHex, type FiefFill, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
 import { volcanicSymbols, type LandColoring, type MapStyle, type SymbolStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
@@ -56,6 +56,10 @@ export interface LayerVisibility {
   /** A small coat of arms beside each realm's name. */
   arms: boolean;
 }
+
+/** What the political colour shows: the realms (as before), the fiefs inside them (shades of the realm's colour), or nothing. */
+export type PoliticalMode = 'realms' | 'fiefs' | 'off';
+export const POLITICAL_MODES: readonly PoliticalMode[] = ['realms', 'fiefs', 'off'];
 
 export const DEFAULT_LAYERS: LayerVisibility = {
   biomes: true,
@@ -158,7 +162,13 @@ export class Renderer {
   private terrainMode: LandColoring | null = null;
   private vectors: VectorLayers | null = null;
   private kingdoms: KingdomShape[] = [];
-  private fiefGeom: FiefGeometry = { lines: new Path2D(), shapes: [] };
+  private fiefGeom: FiefGeometry = { lines: new Path2D(), shapes: [], fills: [] };
+  /** What the political wash colours; the realms' borders, names and the fiefs' lines are separate layers. */
+  politicalMode: PoliticalMode = 'realms';
+  /** The fief under the pointer (house id, -1 none), washed lighter on the overlay. */
+  hoverFief = -1;
+  private flash: { id: number; t0: number } | null = null;
+  private flashFrame = 0;
   /** Where the fiefs' names were drawn last frame, in CSS pixels (for hit-testing). */
   placedFiefs: PlacedFief[] = [];
   private symbols: Symbols | null = null;
@@ -518,6 +528,97 @@ export class Renderer {
     return this.kingdoms;
   }
 
+  /** The colour a house's fief is washed with (its shade of the realm's colour), as #rrggbb; null if it has no fief. */
+  fiefHex(id: number): string | null {
+    const f = this.fiefGeom.fills.find((x) => x.id === id);
+    const k = f && this.world?.political.kingdoms[f.kingdom];
+    if (!f || !k) return null;
+    const pal = this.style.political.palette;
+    return rgbToHex(fiefShade(hexToRgb(pal[k.color % pal.length]), f.slot));
+  }
+
+  fiefFills(): readonly FiefFill[] {
+    return this.fiefGeom.fills;
+  }
+
+  /** Pointer is over a fief (or left it): a soft light wash on the overlay, no redraw of the map. */
+  setHoverFief(id: number): void {
+    if (this.hoverFief === id) return;
+    this.hoverFief = id;
+    this.requestOverlay();
+  }
+
+  /** The fief's outline, lit for a moment (after a click or a search), then fading away. */
+  flashFiefOutline(id: number): void {
+    this.flash = { id, t0: performance.now() };
+    cancelAnimationFrame(this.flashFrame);
+    const tick = () => {
+      if (!this.flash) return;
+      if (performance.now() - this.flash.t0 > Renderer.FLASH_MS) this.flash = null;
+      this.requestOverlay();
+      if (this.flash) this.flashFrame = requestAnimationFrame(tick);
+    };
+    this.flashFrame = requestAnimationFrame(tick);
+  }
+  static readonly FLASH_MS = 2800;
+
+  /** Glide to a fief so that it fills the free part of the screen, then light its outline. */
+  flyToFief(id: number, ms = 700, reserveRight = 0, reserveBottom = 0): boolean {
+    const f = this.fiefGeom.fills.find((x) => x.id === id);
+    if (!f) return false;
+    const w = f.x1 - f.x0 + 3;
+    const h = f.y1 - f.y0 + 3;
+    const ins = this.fitInsets;
+    const freeW = this.cssW - (ins.left ?? 0) - reserveRight;
+    const freeH = this.cssH - ins.top - ins.bottom - reserveBottom;
+    const zoom = Math.min((Math.max(80, freeW) * 0.82) / w, (Math.max(80, freeH) * 0.82) / h);
+    this.flyTo((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2, zoom, ms, reserveRight, reserveBottom);
+    this.flashFiefOutline(id);
+    return true;
+  }
+
+  private drawFiefHighlight(ctx: CanvasRenderingContext2D): void {
+    const fills = this.fiefGeom.fills;
+    if (this.hoverFief < 0 && !this.flash) return;
+    const { x, y, zoom } = this.camera;
+    const vintage = this.style.id === 'vintage';
+    const ink = vintage ? '138, 46, 28' : '214, 64, 40';
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(zoom, zoom);
+    const land = this.vectors?.coast;
+    if (land) ctx.clip(land, 'evenodd');
+    if (this.hoverFief >= 0) {
+      const f = fills.find((q) => q.id === this.hoverFief);
+      if (f) {
+        ctx.fillStyle = vintage ? 'rgba(255, 250, 232, 0.34)' : 'rgba(255, 255, 255, 0.3)';
+        ctx.fill(f.path, 'evenodd');
+        ctx.strokeStyle = `rgba(${ink}, 0.75)`;
+        ctx.lineWidth = 2 / zoom;
+        ctx.stroke(f.path);
+      }
+    }
+    if (this.flash) {
+      const f = fills.find((q) => q.id === this.flash!.id);
+      const t = performance.now() - this.flash.t0;
+      const fade = t > Renderer.FLASH_MS - 900 ? Math.max(0, (Renderer.FLASH_MS - t) / 900) : 1;
+      if (f && fade > 0) {
+        ctx.fillStyle = `rgba(255, 250, 235, ${0.2 * fade})`;
+        ctx.fill(f.path, 'evenodd');
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = `rgba(255, 248, 230, ${0.9 * fade})`;
+        ctx.lineWidth = 6 / zoom;
+        ctx.stroke(f.path);
+        ctx.strokeStyle = `rgba(${ink}, ${0.95 * fade})`;
+        ctx.lineWidth = 2.6 / zoom;
+        ctx.setLineDash([9 / zoom, 5 / zoom]);
+        ctx.lineDashOffset = -t / 40 / zoom;
+        ctx.stroke(f.path);
+      }
+    }
+    ctx.restore();
+  }
+
   /** Fief label anchors (for search). */
   fiefShapes(): readonly FiefShape[] {
     return this.fiefGeom.shapes;
@@ -534,13 +635,13 @@ export class Renderer {
 
   /**
    * Glide the camera so that cell (x, y) sits in the middle of the free part of
-   * the screen at `zoom`. Frames on the way are gesture frames (composited
+   * the screen at `zoom` (`reserveRight`: CSS px on the right kept clear, for a card). Frames on the way are gesture frames (composited
    * snapshots), so the flight costs no drawing; one sharp frame at the end.
    */
-  flyTo(x: number, y: number, zoom: number, ms = 600): void {
+  flyTo(x: number, y: number, zoom: number, ms = 600, reserveRight = 0, reserveBottom = 0): void {
     const ins = this.fitInsets;
-    const cx = (ins.left ?? 0) + (this.cssW - (ins.left ?? 0)) / 2;
-    const cy = ins.top + (this.cssH - ins.top - ins.bottom) / 2;
+    const cx = (ins.left ?? 0) + (this.cssW - (ins.left ?? 0) - reserveRight) / 2;
+    const cy = ins.top + (this.cssH - ins.top - ins.bottom - reserveBottom) / 2;
     const fit = this.fitZoom();
     const z1 = Math.min(fit * 60, Math.max(fit, zoom));
     const a = { ...this.camera };
@@ -839,10 +940,11 @@ export class Renderer {
   }
 
   private drawToolOverlay(): void {
-    if (!this.toolOverlay && !this.marker) return;
+    if (!this.toolOverlay && !this.marker && this.hoverFief < 0 && !this.flash) return;
     const dpr = this.canvas.width / this.cssW;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.toolOverlay?.(this.ctx, dpr);
+    this.drawFiefHighlight(this.ctx);
     this.drawMarker(this.ctx);
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -951,13 +1053,24 @@ export class Renderer {
       ctx.save();
       ctx.clip(vec.coast, 'evenodd'); // land only
       const pol = style.political;
+      const fiefWash = L.political && this.politicalMode === 'fiefs' && this.fiefGeom.fills.length > 0;
+      if (fiefWash) {
+        for (const f of this.fiefGeom.fills) {
+          const k = world.political.kingdoms[f.kingdom];
+          if (!k) continue;
+          ctx.fillStyle = rgbToCss(fiefShade(hexToRgb(pol.palette[k.color % pol.palette.length]), f.slot), pol.fiefAlpha);
+          ctx.fill(f.path, 'evenodd');
+        }
+      }
       for (const sh of this.kingdoms) {
         const k = world.political.kingdoms[sh.id];
         if (!k) continue;
         const color = hexToRgb(pol.palette[k.color % pol.palette.length]);
-        if (L.political) {
-          ctx.fillStyle = rgbToCss(color, pol.fillAlpha);
-          ctx.fill(sh.path, 'evenodd');
+        if (L.political && this.politicalMode !== 'off') {
+          if (!fiefWash) {
+            ctx.fillStyle = rgbToCss(color, pol.fillAlpha);
+            ctx.fill(sh.path, 'evenodd');
+          }
           // Inner colour band hugging the border.
           ctx.save();
           ctx.clip(sh.path, 'evenodd');

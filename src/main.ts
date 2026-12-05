@@ -8,7 +8,7 @@ import '@fontsource/alegreya-sans/700.css';
 import './styles.css';
 import { randomSeed } from './core/random';
 import { MapDoc, type ChangeKind } from './edit/history';
-import { hasPaintedBorders, rerollRealms } from './edit/political-edit';
+import { findHouse, hasPaintedBorders, rerollRealms } from './edit/political-edit';
 import { BIOMES } from './gen/biomes';
 import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
@@ -22,7 +22,7 @@ import { buildToAdopt } from './render/build-cache';
 import { sketchChanged, type Sketch } from './gen/sketch';
 import { hasPaintedWork, type RerollOptions } from './gen/reroll';
 import { runPreviewJob, runRoadsJob, runWorldJob, type PreviewJob } from './worker/client';
-import { MAX_EXPORT_PIXELS, Renderer, type LayerVisibility } from './render/renderer';
+import { MAX_EXPORT_PIXELS, POLITICAL_MODES, Renderer, type LayerVisibility, type PoliticalMode } from './render/renderer';
 import { STYLES, styleById, type MapStyle } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
@@ -169,6 +169,7 @@ const tools = new Tools(
     inspectSettlement: (id, x, y) => inspector.settlement(id, x, y),
     inspectKingdom: (id, x, y) => inspector.kingdom(id, x, y),
     inspectHouse: (id, x, y) => inspector.house(id, x, y),
+    focusFief: (id) => focusFief(id),
     inspectTitle: (x, y) => inspector.title(x, y),
     inspectFeature: (id, x, y) => inspector.feature(id, x, y),
     inspectPin: (id, x, y) => inspector.pin(id, x, y),
@@ -186,8 +187,18 @@ const tools = new Tools(
 // ---------- find a place ----------
 const toolOptions = $('tool-options');
 let optionsWereShown = false;
+inspector.focusFief = (id) => focusFief(id);
+/** Fly to a fief so it fills the screen, light its outline and open its house's card. */
+function focusFief(id: number): void {
+  if (!findHouse(doc.world, id)) return;
+  const r = canvas.getBoundingClientRect();
+  // The house card takes the right side of a wide screen and the lower part of a phone's: the fief is framed in what is left.
+  renderer.flyToFief(id, 700, r.width > 900 ? 320 : 0, r.width > 900 ? 0 : r.height * 0.55);
+  inspector.house(id, r.width / 2, r.height / 2);
+}
 const search = new PlaceSearch($('search'), {
   renderer,
+  focusFief,
   world: () => doc.world,
   onOpenChange: (open) => {
     // The search card takes the options card's place beside the rail while it is open.
@@ -620,6 +631,35 @@ const savedLayers = (() => {
     return {};
   }
 })();
+// What the political colour shows: realms, fiefs or nothing (F cycles).
+const MODE_LABEL: Record<PoliticalMode, [string, string]> = {
+  realms: ['Realms', 'Colour the map by realm'],
+  fiefs: ['Fiefs', 'Colour the map by fief: each fief a different shade of its realm’s colour. Hover a fief for its name, house and size; click it to fly there'],
+  off: ['Off', 'No colour wash (borders, names and lines stay)'],
+};
+const modeBox = $('political-mode');
+const modeBtns = new Map<PoliticalMode, HTMLButtonElement>();
+function setPoliticalMode(m: PoliticalMode, save = true): void {
+  renderer.politicalMode = m;
+  renderer.hoverFief = -1;
+  for (const [id, b] of modeBtns) b.setAttribute('aria-checked', String(id === m));
+  if (save) store.set('fmg.polmode', m);
+  renderer.layersChanged();
+}
+for (const m of POLITICAL_MODES) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.setAttribute('role', 'radio');
+  b.textContent = MODE_LABEL[m][0];
+  b.title = MODE_LABEL[m][1];
+  b.addEventListener('click', () => setPoliticalMode(m));
+  modeBtns.set(m, b);
+  modeBox.append(b);
+}
+{
+  const saved = store.get('fmg.polmode');
+  setPoliticalMode(POLITICAL_MODES.includes(saved as PoliticalMode) ? (saved as PoliticalMode) : 'realms', false);
+}
 const layerChecks = $('layer-checks');
 for (const key of Object.keys(LAYER_LABELS) as (keyof LayerVisibility)[]) {
   if (typeof savedLayers[key] === 'boolean') renderer.layers[key] = savedLayers[key]!;
@@ -1144,6 +1184,7 @@ window.addEventListener('keydown', (e) => {
   if (typing || mod) return;
   if (e.key === 'g' || e.key === 'G') $('btn-generate').click();
   if (e.key === 'o' || e.key === 'O') openLibrary();
+  if ((e.key === 'f' || e.key === 'F') && !e.shiftKey) setPoliticalMode(POLITICAL_MODES[(POLITICAL_MODES.indexOf(renderer.politicalMode) + 1) % POLITICAL_MODES.length]);
   if (e.key === '?') openHelp();
   if ((e.key === 'Delete' || e.key === 'Backspace') && inspector.open) {
     if (inspector.deleteSelected()) e.preventDefault();

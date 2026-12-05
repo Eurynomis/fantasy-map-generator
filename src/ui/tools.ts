@@ -1,7 +1,7 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findHouse, findSettlement, hasPaintedBorders, hasPaintedFiefs, moveSettlement, paintClaims, paintFiefClaims, realmHouses, refreshTerritory, resetClaims, resetFiefClaims } from '../edit/political-edit';
-import { houseColor } from '../gen/houses';
+import { domainName, fiefAreas, houseColor, rankTitle } from '../gen/houses';
 import { hasLocks, paintLocks } from '../edit/lock-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
@@ -31,6 +31,8 @@ export interface ToolHost {
   inspectKingdom(id: number, sx: number, sy: number): void;
   /** A noble house (click on its fief's name). */
   inspectHouse?(id: number, sx: number, sy: number): void;
+  /** Fly to a fief, light its outline and open its house's card. */
+  focusFief?(id: number): void;
   inspectTitle(sx: number, sy: number): void;
   inspectFeature(id: number, sx: number, sy: number): void;
   inspectPin(id: number, sx: number, sy: number): void;
@@ -380,6 +382,7 @@ export class Tools {
 
   setTool(id: ToolId): void {
     this.tool = id;
+    this.showFiefTip(-1, 0, 0);
     this.closeTray();
     this.refreshChips();
     for (const [tid, b] of this.buttons) b.setAttribute('aria-pressed', String(tid === id));
@@ -633,9 +636,11 @@ export class Tools {
         const { x, y, zoom } = r.camera;
         this.mouse = { x: wx * zoom + x, y: wy * zoom + y };
         if (this.tool !== 'select') r.requestOverlay();
+        this.hoverFief(wx, wy);
       },
       onLeave: () => {
         this.mouse = null;
+        this.showFiefTip(-1, 0, 0);
         this.host.renderer.requestOverlay();
       },
       onPointerDown: (wx, wy, e) => this.down(wx, wy, e),
@@ -644,6 +649,83 @@ export class Tools {
       onPointerCancel: (e) => this.up(e, true),
       onClick: (wx, wy, e) => this.click(wx, wy, e),
     };
+  }
+
+  // ------------------------------------------------------------------ fief hover
+
+  private fiefTip: HTMLElement | null = null;
+  private areaCache: { src: Int16Array; areas: Map<number, number> } | null = null;
+
+  /** The house whose fief lies under a world point, when the map is showing fiefs and the Select tool is up. */
+  fiefUnder(wx: number, wy: number): number {
+    const r = this.host.renderer;
+    if (this.tool !== 'select' || r.politicalMode !== 'fiefs' || !r.layers.political) return -1;
+    const w = this.host.doc.world;
+    const fief = w.political.fiefTerritory;
+    if (!fief) return -1;
+    const { width: W, height: H } = w.params;
+    const x = Math.round(wx);
+    const y = Math.round(wy);
+    if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+    return w.hydro.water[y * W + x] === 0 ? fief[y * W + x] : -1;
+  }
+
+  private hoverFief(wx: number, wy: number): void {
+    const r = this.host.renderer;
+    let id = this.fiefUnder(wx, wy);
+    const { x, y, zoom } = r.camera;
+    const sx = wx * zoom + x;
+    const sy = wy * zoom + y;
+    // Towns, pins and names keep their own meaning: no fief tip over them.
+    if (id >= 0 && (this.hitSettlement(sx, sy) >= 0 || this.hitNote(sx, sy, 'pin') >= 0 || this.hitNote(sx, sy, 'text') >= 0)) id = -1;
+    this.showFiefTip(id, sx, sy);
+  }
+
+  private showFiefTip(id: number, sx: number, sy: number): void {
+    const r = this.host.renderer;
+    r.setHoverFief?.(id);
+    if (id < 0) {
+      if (this.fiefTip) this.fiefTip.hidden = true;
+      return;
+    }
+    const w = this.host.doc.world;
+    const h = w.political.houses?.find((q) => q.id === id);
+    const k = h && w.political.kingdoms[h.kingdom];
+    const parent = r.canvas.parentElement;
+    if (!h || !k || !parent) return;
+    let tip = this.fiefTip;
+    if (!tip) {
+      tip = this.fiefTip = document.createElement('div');
+      tip.className = 'fief-tip';
+      tip.setAttribute('role', 'tooltip');
+      parent.append(tip);
+    }
+    if (tip.dataset.id !== String(id)) {
+      tip.dataset.id = String(id);
+      if (!this.areaCache || this.areaCache.src !== w.political.fiefTerritory) this.areaCache = { src: w.political.fiefTerritory!, areas: fiefAreas(w) };
+      const seat = w.political.settlements.find((s) => s.id === h.seat);
+      const km2 = Math.round(this.areaCache.areas.get(id) ?? 0);
+      const dot = document.createElement('i');
+      dot.style.background = r.fiefHex(id) ?? '#999';
+      const name = document.createElement('strong');
+      name.textContent = domainName(k, h, seat);
+      const l2 = document.createElement('span');
+      l2.textContent = `House ${h.name} · ${rankTitle(k, h)} ${h.leader}`;
+      const l3 = document.createElement('span');
+      l3.textContent = `${k.name} · ${km2.toLocaleString('en-US')} km²`;
+      const head = document.createElement('div');
+      head.className = 'fief-tip-head';
+      head.append(dot, name);
+      tip.replaceChildren(head, l2, l3);
+    }
+    tip.hidden = false;
+    // Beside the pointer, kept inside the map.
+    const pw = parent.clientWidth || 800;
+    const ph = parent.clientHeight || 600;
+    const tw = tip.offsetWidth || 220;
+    const th = tip.offsetHeight || 64;
+    tip.style.left = `${Math.max(4, Math.min(pw - tw - 4, sx + 16))}px`;
+    tip.style.top = `${Math.max(4, Math.min(ph - th - 4, sy + 18))}px`;
   }
 
   private local(e: PointerEvent): { x: number; y: number } {
@@ -1054,9 +1136,17 @@ export class Tools {
     // A fief's name opens its house.
     for (const f of renderer.placedFiefs) {
       if (p.x >= f.box.x0 - 2 && p.x <= f.box.x1 + 2 && p.y >= f.box.y0 - 2 && p.y <= f.box.y1 + 2 && this.host.inspectHouse) {
-        this.host.inspectHouse(f.id, p.x, p.y);
+        if (this.host.focusFief) this.host.focusFief(f.id);
+        else this.host.inspectHouse(f.id, p.x, p.y);
         return;
       }
+    }
+    // With the map washed by fief, the ground itself is the fief: fly to it and open its house.
+    const fiefId = this.fiefUnder(wx, wy);
+    if (fiefId >= 0 && this.host.focusFief) {
+      this.showFiefTip(-1, 0, 0);
+      this.host.focusFief(fiefId);
+      return;
     }
     const { width: W, height: H } = doc.world.params;
     const x = Math.round(wx);

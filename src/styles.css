@@ -1936,3 +1936,63 @@ input[type='checkbox'] {
     min-height: 44px;
   }
 }
+
+/* Fief hover tip and the fief size/shade in the realm card */
+.fief-tip {
+  position: absolute;
+  z-index: 6;
+  max-width: 260px;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.35;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.fief-tip[hidden] {
+  display: none;
+}
+
+.fief-tip span {
+  display: block;
+  color: var(--muted);
+}
+
+.fief-tip-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.fief-tip-head strong {
+  font-size: 14px;
+}
+
+.fief-tip i,
+.inspector .fief-dot {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+}
+
+.inspector .house-size {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.inspector .house-text {
+  flex: 1 1 auto;
+}

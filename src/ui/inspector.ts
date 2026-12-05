@@ -30,7 +30,7 @@ import { KM_PER_CELL } from '../gen/params';
 import { armsOf, cadetArms, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
 import { defaultRole, roleLabel, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
 import { armsCanvas, tinctureColor } from '../render/heraldry';
-import { courtOf, domainName, fiefStats, houseArms, houseColor, leaderLine, MAX_HOUSES_PER_REALM, rankTitle, type House } from '../gen/houses';
+import { courtOf, domainName, fiefAreas, fiefStats, houseArms, houseColor, leaderLine, MAX_HOUSES_PER_REALM, rankTitle, type House } from '../gen/houses';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
@@ -477,13 +477,17 @@ export class Inspector {
   }
 
   /** The realm's noble houses: a row each (arms, name, who leads, what the fief is called) that opens the house's card. */
+  /** Set by the page: fly to a fief, light it and open its house. */
+  focusFief?: (id: number) => void;
+
   private housesList(kingdomId: number): HTMLElement {
     const w = this.doc.world;
     const k = w.political.kingdoms[kingdomId];
     const box = document.createElement('div');
     box.className = 'houses-list';
     const muted = this.renderer.style.id === 'vintage';
-    const list = realmHouses(w, kingdomId);
+    const areas = fiefAreas(w);
+    const list = [...realmHouses(w, kingdomId)].sort((a, b) => (areas.get(b.id) ?? 0) - (areas.get(a.id) ?? 0) || Number(!!b.royal) - Number(!!a.royal) || a.id - b.id);
     const head = document.createElement('div');
     head.className = 'row houses-head';
     const title = document.createElement('span');
@@ -515,7 +519,21 @@ export class Inspector {
       sub.textContent = `${leaderLine(k, h)} · ${domainName(k, h, seat)}`;
       text.append(name, sub);
       row.append(text);
-      row.addEventListener('click', () => this.house(h.id, this.at.x, this.at.y));
+      // The fief's shade on the map and its size: the list is ordered by the latter.
+      const km2 = areas.get(h.id);
+      if (km2 !== undefined) {
+        const size = document.createElement('span');
+        size.className = 'house-size';
+        const dot = document.createElement('i');
+        dot.className = 'fief-dot';
+        dot.style.background = this.renderer.fiefHex?.(h.id) ?? '';
+        dot.title = 'This fief’s shade on the map';
+        const num = document.createElement('span');
+        num.textContent = `${Math.round(km2).toLocaleString('en-US')} km²`;
+        size.append(dot, num);
+        row.append(size);
+      }
+      row.addEventListener('click', () => (this.focusFief ? this.focusFief(h.id) : this.house(h.id, this.at.x, this.at.y)));
       box.append(row);
     }
     return box;

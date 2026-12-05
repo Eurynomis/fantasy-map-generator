@@ -374,6 +374,17 @@ export interface FiefStats {
   villages: number;
 }
 
+/** Land area of every fief in one pass: house id → km². */
+export function fiefAreas(world: World): Map<number, number> {
+  const fief = world.political.fiefTerritory;
+  const out = new Map<number, number>();
+  if (!fief) return out;
+  const cells = new Map<number, number>();
+  for (let c = 0; c < fief.length; c++) if (fief[c] >= 0) cells.set(fief[c], (cells.get(fief[c]) ?? 0) + 1);
+  for (const [id, n] of cells) out.set(id, n * KM_PER_CELL * KM_PER_CELL);
+  return out;
+}
+
 /** How big a fief is and what stands in it. */
 export function fiefStats(world: World, houseId: number): FiefStats {
   const fief = world.political.fiefTerritory;

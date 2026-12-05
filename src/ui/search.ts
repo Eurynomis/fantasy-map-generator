@@ -9,6 +9,8 @@ import type { Renderer } from '../render/renderer';
  */
 
 export interface SearchHost {
+  /** Fly to a fief, light it and open its house (a house or fief found by name). */
+  focusFief?(id: number): void;
   renderer: Renderer;
   world(): World | null;
   /** Hide the tool options card while searching (and bring it back after). */
@@ -197,6 +199,11 @@ export class PlaceSearch {
   /** Fly to a place and ring it. */
   go(p: Place): void {
     const r = this.host.renderer;
+    if ((p.kind === 'house' || p.kind === 'fief') && this.host.focusFief) {
+      this.close();
+      this.host.focusFief(p.ref);
+      return;
+    }
     // The place fills about half the free screen; a town is shown with its surroundings.
     r.flyTo(p.x, p.y, r.zoomForSpan(p.span));
     const point = p.kind === 'capital' || p.kind === 'town' || p.kind === 'village' || p.kind === 'fort' || p.kind === 'pin';

@@ -1,7 +1,10 @@
 import { DX4, DY4 } from '../core/grid';
 import { domainName, houseColor, type House } from '../gen/houses';
 import type { World } from '../gen/world';
-import { chaikin, polylineToPath, type Point } from './contours';
+import { LAND } from '../gen/hydrology';
+import type { RGB } from './color';
+import { chaikin, marchingSquares, polylineToPath, type Point } from './contours';
+import { blur3 } from './terrain';
 import type { Box, ScreenView } from './labels';
 import { overlaps } from './labels';
 import type { MapStyle } from './style';
@@ -25,9 +28,110 @@ export interface FiefShape {
   area: number;
 }
 
+/** One fief's coloured ground: a smooth outline (slightly offshore, clip with the coast) and the shade slot it takes. */
+export interface FiefFill {
+  /** House id. */
+  id: number;
+  kingdom: number;
+  path: Path2D;
+  /** Which of the realm's shades (see `fiefShade`). */
+  slot: number;
+  /** Bounding box in cells (inclusive). */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 export interface FiefGeometry {
   lines: Path2D;
   shapes: FiefShape[];
+  fills: FiefFill[];
+}
+
+/**
+ * How each shade slot differs from the realm's colour: hue (degrees), saturation and lightness (added, 0–1). The slots
+ * are far enough apart to stay apart under the map's pale wash, yet all read as the realm's own colour.
+ */
+export const SHADE_SLOTS: readonly { dh: number; ds: number; dl: number }[] = [
+  { dh: 0, ds: 0, dl: 0 },
+  { dh: 10, ds: -0.08, dl: 0.2 },
+  { dh: -10, ds: 0.12, dl: -0.18 },
+  { dh: 16, ds: 0.22, dl: 0.04 },
+  { dh: -16, ds: -0.22, dl: -0.04 },
+  { dh: 0, ds: -0.15, dl: 0.3 },
+];
+
+function rgbToHsl([r, g, b]: RGB): [number, number, number] {
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): RGB {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  const [r, g, b] = hp < 1 ? [c, x, 0] : hp < 2 ? [x, c, 0] : hp < 3 ? [0, c, x] : hp < 4 ? [0, x, c] : hp < 5 ? [x, 0, c] : [c, 0, x];
+  const m = l - c / 2;
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+const DL_MIN = Math.min(...SHADE_SLOTS.map((d) => d.dl));
+const DL_MAX = Math.max(...SHADE_SLOTS.map((d) => d.dl));
+
+/**
+ * The realm's colour in one of its fief shades. A colour already near white or black cannot get lighter or darker, so
+ * the whole set of shades slides together until it fits (the shades stay apart; shade 0 then sits a little off the
+ * realm's colour instead of two shades piling up at the limit).
+ */
+export function fiefShade(realm: RGB, slot: number): RGB {
+  const d = SHADE_SLOTS[slot % SHADE_SLOTS.length];
+  const [h, s, l] = rgbToHsl(realm);
+  const top = 0.9;
+  const bottom = 0.26;
+  const shift = l + DL_MAX > top ? top - (l + DL_MAX) : l + DL_MIN < bottom ? bottom - (l + DL_MIN) : 0;
+  return hslToRgb(h + d.dh, Math.max(0.12, Math.min(1, s + d.ds)), l + d.dl + shift);
+}
+
+export function rgbToHex([r, g, b]: RGB): string {
+  const hex = (v: number) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0');
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+/**
+ * Give every fief of a realm a shade slot so that fiefs that touch never share one: biggest first, each takes the
+ * slot no neighbour has, preferring the one the realm uses least. (Realms have at most 12 fiefs; with six slots a
+ * fief with six distinct neighbours would be a map of its own, but the fallback still picks the least-used slot.)
+ */
+export function assignShades(order: readonly { id: number; kingdom: number }[], neighbours: ReadonlyMap<number, ReadonlySet<number>>): Map<number, number> {
+  const slot = new Map<number, number>();
+  const used = new Map<number, number[]>();
+  for (const h of order) {
+    const counts = used.get(h.kingdom) ?? (used.set(h.kingdom, new Array(SHADE_SLOTS.length).fill(0)), used.get(h.kingdom)!);
+    const blocked = new Set<number>();
+    for (const n of neighbours.get(h.id) ?? []) if (slot.has(n)) blocked.add(slot.get(n)!);
+    let best = -1;
+    for (let s = 0; s < SHADE_SLOTS.length; s++) {
+      if (blocked.has(s)) continue;
+      if (best < 0 || counts[s] < counts[best]) best = s;
+    }
+    if (best < 0) {
+      best = 0;
+      for (let s = 1; s < SHADE_SLOTS.length; s++) if (counts[s] < counts[best]) best = s;
+    }
+    slot.set(h.id, best);
+    counts[best]++;
+  }
+  return slot;
 }
 
 /** Open chains and closed loops of the borders between fiefs of the same realm, in cell coordinates (corners at half cells). */
@@ -116,7 +220,7 @@ function soften(points: Point[], closed: boolean): Point[] {
 export function buildFiefs(world: World): FiefGeometry {
   const fief = world.political.fiefTerritory;
   const houses = world.political.houses;
-  if (!fief || !houses?.length) return { lines: new Path2D(), shapes: [] };
+  if (!fief || !houses?.length) return { lines: new Path2D(), shapes: [], fills: [] };
   const { width: W, height: H } = world.params;
   const lines = new Path2D();
   for (const ch of fiefBorderChains(world)) {
@@ -169,7 +273,88 @@ export function buildFiefs(world: World): FiefGeometry {
       s.labelY = Math.floor(c / W);
     }
   }
-  return { lines, shapes: [...best.values()] };
+  const shapes = [...best.values()];
+  const fills = buildFills(world, shapes);
+  return { lines, shapes, fills };
+}
+
+/** Each fief's smooth outline (blurred 0/1 indicator, contour at one half, like the realms') and its shade slot. */
+function buildFills(world: World, shapes: readonly FiefShape[]): FiefFill[] {
+  const fief = world.political.fiefTerritory!;
+  const houses = world.political.houses!;
+  const water = world.hydro.water;
+  const { width: W, height: H } = world.params;
+  const N = W * H;
+  const box = new Map<number, [number, number, number, number]>();
+  const neighbours = new Map<number, Set<number>>();
+  const touch = (a: number, b: number) => {
+    let s = neighbours.get(a);
+    if (!s) neighbours.set(a, (s = new Set()));
+    s.add(b);
+  };
+  for (let c = 0; c < N; c++) {
+    const f = fief[c];
+    if (f < 0) continue;
+    const x = c % W;
+    const y = (c - x) / W;
+    const b = box.get(f);
+    if (!b) box.set(f, [x, y, x, y]);
+    else {
+      if (x < b[0]) b[0] = x;
+      if (y < b[1]) b[1] = y;
+      if (x > b[2]) b[2] = x;
+      if (y > b[3]) b[3] = y;
+    }
+    if (x + 1 < W && fief[c + 1] >= 0 && fief[c + 1] !== f) {
+      touch(f, fief[c + 1]);
+      touch(fief[c + 1], f);
+    }
+    if (y + 1 < H && fief[c + W] >= 0 && fief[c + W] !== f) {
+      touch(f, fief[c + W]);
+      touch(fief[c + W], f);
+    }
+  }
+  const byId = new Map(houses.map((h) => [h.id, h]));
+  const order = [...shapes]
+    .map((s) => ({ id: s.id, kingdom: byId.get(s.id)?.kingdom ?? -1, royal: !!byId.get(s.id)?.royal, area: s.area }))
+    .sort((a, b) => Number(b.royal) - Number(a.royal) || b.area - a.area || a.id - b.id);
+  const slots = assignShades(order, neighbours);
+  const fills: FiefFill[] = [];
+  for (const [id, [x0, y0, x1, y1]] of box) {
+    const h = byId.get(id);
+    if (!h) continue;
+    const pad = 2;
+    const bx = Math.max(0, x0 - pad);
+    const by = Math.max(0, y0 - pad);
+    const bw = Math.min(W - 1, x1 + pad) - bx + 1;
+    const bh = Math.min(H - 1, y1 + pad) - by + 1;
+    const ind = new Float32Array(bw * bh);
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const c = (y + by) * W + x + bx;
+        let on = fief[c] === id;
+        // Water next to the fief counts too: the outline runs a little offshore and the coast clips it, so no gap shows.
+        if (!on && water[c] !== LAND) {
+          const gx = x + bx;
+          const gy = y + by;
+          on = (gx > 0 && fief[c - 1] === id) || (gx < W - 1 && fief[c + 1] === id) || (gy > 0 && fief[c - W] === id) || (gy < H - 1 && fief[c + W] === id);
+        }
+        ind[y * bw + x] = on ? 1 : 0;
+      }
+    }
+    const soft = blur3(ind, bw, bh);
+    const path = new Path2D();
+    for (const line of marchingSquares(soft, bw, bh, 0.5, 0)) {
+      if (line.points.length < 3) continue;
+      polylineToPath(
+        chaikin(line.points.map(([px, py]) => [px + bx, py + by] as [number, number]), line.closed, 2),
+        line.closed,
+        path,
+      );
+    }
+    fills.push({ id, kingdom: h.kingdom, path, slot: slots.get(id) ?? 0, x0, y0, x1, y1 });
+  }
+  return fills;
 }
 
 /** Where a fief's name was drawn on screen, for clicking it. */

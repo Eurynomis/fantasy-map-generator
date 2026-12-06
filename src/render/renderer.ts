@@ -4,8 +4,8 @@ import { buildRoads, type Roads } from '../gen/roads';
 import type { World } from '../gen/world';
 import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
-import { drawFeatureLabels, type PlacedFeature } from './feature-labels';
-import { drawKingdomLabels, drawSettlements, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
+import { drawFeatureLabelsSteps, type PlacedFeature } from './feature-labels';
+import { drawKingdomLabels, drawSettlementsSteps, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
 import { buildKingdomShapes, type KingdomShape } from './political';
 import { buildFiefs, drawFiefLabels, fiefShade, rgbToHex, type FiefFill, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
 import { volcanicSymbols, type LandColoring, type MapStyle, type SymbolStyle } from './style';
@@ -25,6 +25,7 @@ import { chaikin, marchingSquares, polylineToPath } from './contours';
 import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
 import { buildVectors, vectorPaths, type VectorLayers } from './vectors';
 import type { RenderBuild } from './build';
+import { drain, SliceRunner, type Steps } from './slices';
 
 /** screen = world * zoom + (x, y), in CSS pixels. */
 export interface Camera {
@@ -83,6 +84,24 @@ export const DEFAULT_LAYERS: LayerVisibility = {
 /** Keeps exports inside what browsers can allocate (and well under desktop limits). */
 export const MAX_EXPORT_PIXELS = 64_000_000;
 
+/** The clearing left round towns and their names, in cells: for glyphs and for landmarks. */
+export interface Keep {
+  sym: CellRect[];
+  landmark: CellRect[];
+}
+
+/**
+ * What a frame drawn in steps needs besides the world: the clearing to keep
+ * (otherwise the last one laid out), and a way to make the canvas finish what it
+ * was asked to draw. Browsers put drawing off until it is needed, which would
+ * make the cost of a step show up later, in a task of its own.
+ */
+export interface FrameEnv {
+  keep?: Keep;
+  /** `force`: always; otherwise only when a little time has passed since the last. */
+  flush?: (force: boolean) => void;
+}
+
 export interface CellRect {
   x0: number;
   y0: number;
@@ -101,6 +120,12 @@ const SETTLE_MS = 140;
 /** Largest side of the low-resolution whole-map cache, in pixels. */
 const WORLD_CACHE_MAX = 2048;
 const MAX_DPR = 2;
+/**
+ * A sharp frame (and the whole-map image) is drawn in slices of about this many
+ * milliseconds, so no single task blocks input for long. Smaller slices keep
+ * the page more responsive and finish a frame a little later.
+ */
+const SLICE_MS = 5;
 
 export interface DecorHit {
   kind: DecorKind;
@@ -196,6 +221,13 @@ export class Renderer {
   private pendingRegion: CellRect | null = null;
   private cssW = 1;
   private cssH = 1;
+  /** Spreads the sharp frame and the whole-map image over many short tasks. Turn off to draw each in one go. */
+  slicedFrames = true;
+  private readonly slicer = new SliceRunner({ budget: SLICE_MS });
+  /** The sharp frame being drawn in slices, and the camera it is for. */
+  private frameJob: { cam: Camera } | null = null;
+  /** The whole-map image is being drawn in slices. */
+  private cacheBusy = false;
 
   constructor(readonly canvas: HTMLCanvasElement, style: MapStyle) {
     this.ctx = canvas.getContext('2d')!;
@@ -396,6 +428,7 @@ export class Renderer {
     const changed = updateTerrainFields(this.fields, w, this.style, mode, rect);
     paintTerrain(this.terrain, w, this.style, this.fields, this.terrainScale, changed);
     this.worldCache = null;
+    this.abortSlices();
     const p = this.pendingRegion;
     this.pendingRegion = p
       ? { x0: Math.min(p.x0, changed.x0), y0: Math.min(p.y0, changed.y0), x1: Math.max(p.x1, changed.x1), y1: Math.max(p.y1, changed.y1) }
@@ -746,9 +779,16 @@ export class Renderer {
   private quickFrame = false;
 
   requestDraw(): void {
+    this.abortSlices();
     this.dirty = true;
     this.worldCache = null;
     this.schedule();
+  }
+
+  /** Drop a frame or whole-map image that is half drawn: what it was drawing from has changed. */
+  private abortSlices(): void {
+    this.slicer.abort();
+    this.frameJob = null;
   }
 
   /**
@@ -757,6 +797,8 @@ export class Renderer {
    */
   requestView(): void {
     this.interacting = true;
+    // A sharp frame for the old view is no use now (the whole-map image just waits, see its `ready`).
+    if (this.frameJob) this.abortSlices();
     clearTimeout(this.settleTimer);
     this.settleTimer = window.setTimeout(() => {
       this.interacting = false;
@@ -787,6 +829,12 @@ export class Renderer {
     const s = this.snapCam;
     const moved = !s || s.x !== c.x || s.y !== c.y || s.zoom !== c.zoom;
     const snap = this.snap;
+    if (this.frameJob) {
+      // A sharp frame for this view is being drawn in slices; its last slice shows it.
+      const j = this.frameJob.cam;
+      if (j.x === c.x && j.y === c.y && j.zoom === c.zoom && !this.dirty) return;
+      this.abortSlices();
+    }
     if (snap && !this.dirty && !moved && this.pendingRegion) {
       this.redrawRegion(snap, this.pendingRegion);
       this.pendingRegion = null;
@@ -796,6 +844,8 @@ export class Renderer {
       this.blit(() => this.ctx.drawImage(snap, 0, 0));
     } else if (snap && !this.dirty && this.interacting && s && this.layersEl) {
       this.gestureFrame(s);
+    } else if (this.canSlice(snap, s)) {
+      this.startFrameJob(s!);
     } else {
       this.pendingRegion = null;
       this.drawFull();
@@ -874,13 +924,53 @@ export class Renderer {
     if (this.worldCacheJob) return;
     const run = () => {
       this.worldCacheJob = 0;
-      if (!this.world || this.worldCache || this.dirty) return;
-      // Never during a gesture: that is exactly when a long task would show.
-      if (this.interacting) {
+      if (!this.world || this.worldCache || this.dirty || this.cacheBusy) return;
+      // Never during a gesture, or while a sharp frame is being drawn: that is exactly when a long task would show.
+      if (this.interacting || this.frameJob) {
         this.scheduleWorldCache();
         return;
       }
-      const { width: W, height: H } = this.world.params;
+      if (!this.slicedFrames) {
+        drain(this.worldCacheSteps());
+        return;
+      }
+      this.slicer.start({ steps: this.worldCacheSteps(), done: () => undefined, ready: () => !this.interacting });
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    this.worldCacheJob = ric ? ric(run, { timeout: 1500 }) : window.setTimeout(run, 300);
+  }
+
+  private flushPad: CanvasRenderingContext2D | null = null;
+
+  /**
+   * A function that makes `canvas` finish its pending drawing now. Reading one
+   * pixel through a tiny canvas does it without keeping `canvas` itself in a
+   * readback mode. Without `force` it does nothing if it ran a moment ago.
+   */
+  private flusher(canvas: HTMLCanvasElement): (force: boolean) => void {
+    let last = performance.now();
+    return (force) => {
+      const now = performance.now();
+      if (!force && now - last < 2) return;
+      let pad = this.flushPad;
+      if (!pad) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 1;
+        pad = this.flushPad = c.getContext('2d', { willReadFrequently: true });
+        if (!pad) return;
+      }
+      pad.drawImage(canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+      pad.getImageData(0, 0, 1, 1);
+      last = performance.now();
+    };
+  }
+
+  /** The whole-map image, drawn into the layer under the map canvas. */
+  private *worldCacheSteps(): Steps {
+    const world = this.world!;
+    this.cacheBusy = true;
+    try {
+      const { width: W, height: H } = world.params;
       const margin = 4;
       const scale = Math.max(1, Math.min(4, Math.floor(Math.min(WORLD_CACHE_MAX / (W + 2 * margin), WORLD_CACHE_MAX / (H + 2 * margin)))));
       const canvas = this.layersEl?.under ?? document.createElement('canvas');
@@ -892,13 +982,14 @@ export class Renderer {
       cx.fillStyle = this.style.background;
       cx.fillRect(0, 0, canvas.width, canvas.height);
       cx.setTransform(scale, 0, 0, scale, (margin + 0.5) * scale, (margin + 0.5) * scale);
-      const keep = this.symbolKeepOut;
-      this.drawMap(cx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 });
-      this.symbolKeepOut = keep;
+      yield;
+      const env: FrameEnv = { keep: { sym: this.symbolKeepOut, landmark: this.landmarkKeepOut }, flush: this.flusher(canvas) };
+      yield* this.drawMapSteps(cx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 }, undefined, env);
+      if (this.world !== world || this.dirty) return;
       this.worldCache = { canvas, margin, scale };
-    };
-    const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-    this.worldCacheJob = ric ? ric(run, { timeout: 1500 }) : window.setTimeout(run, 300);
+    } finally {
+      this.cacheBusy = false;
+    }
   }
 
   /**
@@ -995,23 +1086,116 @@ export class Renderer {
         window.setTimeout(() => this.requestDraw(), 30);
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const placed = this.drawOverlay(ctx, screen);
-      this.placedFeatures = this.overlayFeatures.map((f) => ({
-        id: f.id,
-        boxes: f.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })),
-      }));
-      this.placedFiefs = this.placedFiefs.map((f) => ({ id: f.id, box: { x0: f.box.x0 / dpr, y0: f.box.y0 / dpr, x1: f.box.x1 / dpr, y1: f.box.y1 / dpr } }));
-      this.placedNotes = this.overlayNotes.map((n) => ({ ...n, boxes: n.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })) }));
-      // Store hit-test data in CSS pixels.
-      this.placed = placed.map((p) => ({
-        ...p,
-        sx: p.sx / dpr,
-        sy: p.sy / dpr,
-        r: p.r / dpr,
-        label: p.label && { x0: p.label.x0 / dpr, y0: p.label.y0 / dpr, x1: p.label.x1 / dpr, y1: p.label.y1 / dpr },
-      }));
+      this.publishFrame(this.drawOverlay(ctx, screen), dpr);
     }
     this.blit(() => this.ctx.drawImage(layer, 0, 0));
+  }
+
+  /** Where this frame's towns and names stand, in CSS pixels, for hit tests (the overlay fields are already set). */
+  private publishFrame(placed: PlacedSettlement[], dpr: number): void {
+    this.placedFeatures = this.overlayFeatures.map((f) => ({
+      id: f.id,
+      boxes: f.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })),
+    }));
+    this.placedFiefs = this.placedFiefs.map((f) => ({ id: f.id, box: { x0: f.box.x0 / dpr, y0: f.box.y0 / dpr, x1: f.box.x1 / dpr, y1: f.box.y1 / dpr } }));
+    this.placedNotes = this.overlayNotes.map((n) => ({ ...n, boxes: n.boxes.map((b) => ({ x0: b.x0 / dpr, y0: b.y0 / dpr, x1: b.x1 / dpr, y1: b.y1 / dpr })) }));
+    // Store hit-test data in CSS pixels.
+    this.placed = placed.map((p) => ({
+      ...p,
+      sx: p.sx / dpr,
+      sy: p.sy / dpr,
+      r: p.r / dpr,
+      label: p.label && { x0: p.label.x0 / dpr, y0: p.label.y0 / dpr, x1: p.label.x1 / dpr, y1: p.label.y1 / dpr },
+    }));
+  }
+
+  /** Is this the moment to draw the sharp frame in slices: a view that has settled, with the last frame still up to be shown meanwhile? */
+  private canSlice(snap: HTMLCanvasElement | null, s: Camera | null): boolean {
+    return (
+      this.slicedFrames &&
+      !!snap &&
+      !!s &&
+      !!this.layersEl &&
+      !this.dirty &&
+      !this.interacting &&
+      !this.firstPaint &&
+      snap.width === this.canvas.width &&
+      snap.height === this.canvas.height
+    );
+  }
+
+  /**
+   * Draw the sharp frame for the current view in slices. Until it is ready the
+   * last frame goes on showing (as the gesture's composited layers), so the page
+   * never stalls; a new gesture or an edit drops the half-drawn frame.
+   */
+  private startFrameJob(s: Camera): void {
+    const cam = { ...this.camera };
+    this.pendingRegion = null;
+    this.gestureFrame(s);
+    this.frameJob = { cam };
+    this.slicer.start({
+      steps: this.frameSteps(cam),
+      done: () => {
+        this.frameJob = null;
+        if (!this.worldCache) this.scheduleWorldCache();
+      },
+    });
+  }
+
+  /** `drawFull` for a settled view, as steps. Everything the page can see changes in one go, at the end. */
+  private *frameSteps(cam: Camera): Steps {
+    if (this.canvas.parentElement) this.canvas.parentElement.style.background = this.style.background;
+    let layer = this.back;
+    if (!layer || layer.width !== this.canvas.width || layer.height !== this.canvas.height) {
+      layer = this.back = document.createElement('canvas');
+      layer.width = this.canvas.width;
+      layer.height = this.canvas.height;
+    }
+    const ctx = layer.getContext('2d')!;
+    const dpr = this.canvas.width / this.cssW;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = this.style.background;
+    ctx.fillRect(0, 0, layer.width, layer.height);
+    yield;
+    const { x, y, zoom } = cam;
+    ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * x, dpr * y);
+    const screen: ScreenView = {
+      scale: zoom * dpr,
+      ox: x * dpr,
+      oy: y * dpr,
+      width: layer.width,
+      height: layer.height,
+      ui: dpr,
+      zoomRatio: zoom / this.fitZoom(),
+      bounds: this.mapBounds(zoom * dpr, x * dpr, y * dpr),
+    };
+    const env: FrameEnv = { flush: this.flusher(layer) };
+    let laid: { sym: CellRect[]; landmark: CellRect[] | null } | null = null;
+    if (this.layers.symbols) {
+      laid = this.layOutKeepOut(screen);
+      env.keep = { sym: laid.sym, landmark: laid.landmark ?? this.landmarkKeepOut };
+      yield;
+    }
+    const view = { x0: -x / zoom, y0: -y / zoom, x1: (this.cssW - x) / zoom, y1: (this.cssH - y) / zoom };
+    yield* this.drawMapSteps(ctx, zoom * dpr, view, undefined, env);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const overlay = yield* this.overlaySteps(ctx, screen, env);
+    env.flush!(true);
+    yield;
+    const c = this.camera;
+    if (c.x !== cam.x || c.y !== cam.y || c.zoom !== cam.zoom || this.dirty) {
+      this.schedule();
+      return;
+    }
+    if (laid) {
+      this.symbolKeepOut = laid.sym;
+      if (laid.landmark) this.landmarkKeepOut = laid.landmark;
+    }
+    this.publishOverlay(overlay);
+    this.publishFrame(overlay.placed, dpr);
+    this.blit(() => this.ctx.drawImage(layer!, 0, 0));
+    this.saveSnapshot();
   }
 
   /**
@@ -1020,7 +1204,17 @@ export class Renderer {
    * visible); `view` is the visible world rectangle, used to cull symbols.
    */
   drawMap(ctx: CanvasRenderingContext2D, pxPerUnit: number, view: CellRect, terrain?: HTMLCanvasElement | null): void {
+    drain(this.drawMapSteps(ctx, pxPerUnit, view, terrain));
+  }
+
+  /**
+   * `drawMap` as steps: the same operations in the same order, with a `yield`
+   * between them (and every few dozen sprites), so a caller can spread a frame
+   * over many short tasks. See `FrameEnv`.
+   */
+  *drawMapSteps(ctx: CanvasRenderingContext2D, pxPerUnit: number, view: CellRect, terrain?: HTMLCanvasElement | null, env?: FrameEnv): Steps {
     const world = this.world!;
+    const settle = () => env?.flush?.(true);
     const { width: W, height: H } = world.params;
     const vec = this.vectors!;
     const style = this.style;
@@ -1035,70 +1229,99 @@ export class Renderer {
     // `terrain === null` means the caller already painted the ground (high-res export).
     const ground = terrain === undefined ? this.terrain : terrain;
     if (ground) ctx.drawImage(ground, -0.5, -0.5, W, H);
+    settle();
+    yield;
 
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
     if (L.coastline && vec.ripples.length) {
       ctx.strokeStyle = style.ripples.color;
-      vec.ripples.forEach((p, i) => {
-        ctx.globalAlpha = [1, 0.7, 0.45, 0.25][i] ?? 0.2;
-        ctx.lineWidth = clampedWidth(style.ripples.width, pxPerUnit, RIPPLE_PX.min * dpr, RIPPLE_PX.max * dpr);
-        ctx.stroke(p);
-      });
-      ctx.globalAlpha = 1;
+      try {
+        for (let i = 0; i < vec.ripples.length; i++) {
+          ctx.globalAlpha = [1, 0.7, 0.45, 0.25][i] ?? 0.2;
+          ctx.lineWidth = clampedWidth(style.ripples.width, pxPerUnit, RIPPLE_PX.min * dpr, RIPPLE_PX.max * dpr);
+          ctx.stroke(vec.ripples[i]);
+          settle();
+    yield;
+        }
+      } finally {
+        ctx.globalAlpha = 1;
+      }
     }
 
     if ((L.political || L.borders) && !stale) {
       ctx.save();
-      ctx.clip(vec.coast, 'evenodd'); // land only
-      const pol = style.political;
-      const fiefWash = L.political && this.politicalMode === 'fiefs' && this.fiefGeom.fills.length > 0;
-      if (fiefWash) {
-        for (const f of this.fiefGeom.fills) {
-          const k = world.political.kingdoms[f.kingdom];
+      try {
+        ctx.clip(vec.coast, 'evenodd'); // land only
+        const pol = style.political;
+        const fiefWash = L.political && this.politicalMode === 'fiefs' && this.fiefGeom.fills.length > 0;
+        if (fiefWash) {
+          for (const f of this.fiefGeom.fills) {
+            const k = world.political.kingdoms[f.kingdom];
+            if (!k) continue;
+            ctx.fillStyle = rgbToCss(fiefShade(hexToRgb(pol.palette[k.color % pol.palette.length]), f.slot), Math.min(1, pol.fiefAlpha * (pol.gain?.[k.color % pol.palette.length] ?? 1)));
+            ctx.fill(f.path, 'evenodd');
+            settle();
+    yield;
+          }
+        }
+        for (const sh of this.kingdoms) {
+          const k = world.political.kingdoms[sh.id];
           if (!k) continue;
-          ctx.fillStyle = rgbToCss(fiefShade(hexToRgb(pol.palette[k.color % pol.palette.length]), f.slot), Math.min(1, pol.fiefAlpha * (pol.gain?.[k.color % pol.palette.length] ?? 1)));
-          ctx.fill(f.path, 'evenodd');
-        }
-      }
-      for (const sh of this.kingdoms) {
-        const k = world.political.kingdoms[sh.id];
-        if (!k) continue;
-        const color = hexToRgb(pol.palette[k.color % pol.palette.length]);
-        const gain = pol.gain?.[k.color % pol.palette.length] ?? 1;
-        if (L.political && this.politicalMode !== 'off') {
-          if (!fiefWash) {
-            ctx.fillStyle = rgbToCss(color, Math.min(1, pol.fillAlpha * gain));
-            ctx.fill(sh.path, 'evenodd');
+          const color = hexToRgb(pol.palette[k.color % pol.palette.length]);
+          const gain = pol.gain?.[k.color % pol.palette.length] ?? 1;
+          if (L.political && this.politicalMode !== 'off') {
+            if (!fiefWash) {
+              ctx.fillStyle = rgbToCss(color, Math.min(1, pol.fillAlpha * gain));
+              ctx.fill(sh.path, 'evenodd');
+              settle();
+    yield;
+            }
+            // Inner colour band hugging the border.
+            ctx.save();
+            try {
+              ctx.clip(sh.path, 'evenodd');
+              ctx.strokeStyle = rgbToCss(color, Math.min(1, pol.bandAlpha * gain));
+              // Stacked strokes, each narrower than the last: densest on the border, fading inwards.
+              const layers = pol.bandLayers ?? 1;
+              for (let n = 0; n < layers; n++) {
+                ctx.lineWidth = pol.bandWidth * (1 - n / layers);
+                ctx.stroke(sh.path);
+                settle();
+    yield;
+              }
+            } finally {
+              ctx.restore();
+            }
           }
-          // Inner colour band hugging the border.
-          ctx.save();
-          ctx.clip(sh.path, 'evenodd');
-          ctx.strokeStyle = rgbToCss(color, Math.min(1, pol.bandAlpha * gain));
-          // Stacked strokes, each narrower than the last: densest on the border, fading inwards.
-          const layers = pol.bandLayers ?? 1;
-          for (let n = 0; n < layers; n++) {
-            ctx.lineWidth = pol.bandWidth * (1 - n / layers);
-            ctx.stroke(sh.path);
-          }
-          ctx.restore();
         }
+      } finally {
+        ctx.restore();
       }
-      ctx.restore();
     }
 
     if (L.rivers && !stale) {
       // Rivers are cut to the shoreline in the geometry; clipping to land also
       // guarantees that stroke width and round caps never spill into the sea.
       ctx.save();
-      ctx.clip(vec.coast, 'evenodd');
-      ctx.strokeStyle = style.river.color;
-      for (const s of vec.rivers) {
-        ctx.lineWidth = Math.max(s.width, minLine * 0.8);
-        ctx.stroke(s.path);
+      try {
+        ctx.clip(vec.coast, 'evenodd');
+        ctx.strokeStyle = style.river.color;
+        let n = 0;
+        for (const s of vec.rivers) {
+          ctx.lineWidth = Math.max(s.width, minLine * 0.8);
+          ctx.stroke(s.path);
+          if ((++n & 31) === 0) {
+            settle();
+            yield;
+          }
+        }
+      } finally {
+        ctx.restore();
       }
-      ctx.restore();
+      settle();
+    yield;
     }
 
     if (L.coastline) {
@@ -1106,42 +1329,56 @@ export class Renderer {
       // Heavy ink, but a firm stroke rather than a black band when zoomed right in.
       ctx.lineWidth = clampedWidth(style.coast.width, pxPerUnit, COAST_PX.min * dpr, COAST_PX.max * dpr);
       ctx.stroke(vec.coast);
+      settle();
+    yield;
     }
 
     const sparse = this.quickFrame; // first frame of the session: glyphs follow in the next one
-    if (L.seaDecor && this.features && style.symbols && !stale && !sparse) this.drawSeaDecor(ctx, view, pxPerUnit);
+    if (L.seaDecor && this.features && style.symbols && !stale && !sparse) yield* this.drawSeaDecor(ctx, view, pxPerUnit, env);
 
     // Each wood is one mass of canopy under its trees, with a soft shadow on its south-east edge.
-    if (L.symbols && this.symbols && style.symbols && !stale) this.drawCanopy(ctx, vec.coast, minLine);
+    if (L.symbols && this.symbols && style.symbols && !stale) yield* this.drawCanopy(ctx, vec.coast, minLine, env);
 
     // Hand-drawn relief and woods sit on top of rivers and coast (nearer peaks hide
     // what is behind them), under borders and labels.
-    if (L.symbols && this.symbols && !stale && !sparse) this.drawSymbols(ctx, view, pxPerUnit);
+    if (L.symbols && this.symbols && !stale && !sparse) yield* this.drawSymbols(ctx, view, pxPerUnit, env?.keep?.sym ?? this.symbolKeepOut, env);
 
-    if (L.symbols && this.roads && style.symbols && !stale && !sparse && pxPerUnit >= LOD_PX[0]) this.drawLandmarks(ctx, view, pxPerUnit);
+    if (L.symbols && this.roads && style.symbols && !stale && !sparse && pxPerUnit >= LOD_PX[0]) yield* this.drawLandmarks(ctx, view, pxPerUnit, env?.keep?.landmark ?? this.landmarkKeepOut, env);
 
-    if (L.roads && this.roads && !stale) this.drawRoads(ctx, pxPerUnit);
+    if (L.roads && this.roads && !stale) yield* this.drawRoads(ctx, pxPerUnit, env);
 
     if (L.fiefs && !stale) {
       // The fiefs of a realm: a thin dashed line, under the realm's own border.
       ctx.save();
-      ctx.strokeStyle = style.political.fief.color;
-      ctx.lineWidth = Math.max(style.political.fief.width, minLine);
-      ctx.setLineDash(style.political.fief.dash);
-      ctx.stroke(this.fiefGeom.lines);
-      ctx.setLineDash([]);
-      ctx.restore();
+      try {
+        ctx.strokeStyle = style.political.fief.color;
+        ctx.lineWidth = Math.max(style.political.fief.width, minLine);
+        ctx.setLineDash(style.political.fief.dash);
+        ctx.stroke(this.fiefGeom.lines);
+        ctx.setLineDash([]);
+      } finally {
+        ctx.restore();
+      }
+      settle();
+    yield;
     }
 
     if (L.borders && !stale) {
       ctx.save();
-      ctx.clip(vec.coast, 'evenodd');
-      ctx.strokeStyle = style.political.border.color;
-      ctx.lineWidth = Math.max(style.political.border.width, minLine);
-      ctx.setLineDash(style.political.border.dash);
-      for (const sh of this.kingdoms) ctx.stroke(sh.path);
-      ctx.setLineDash([]);
-      ctx.restore();
+      try {
+        ctx.clip(vec.coast, 'evenodd');
+        ctx.strokeStyle = style.political.border.color;
+        ctx.lineWidth = Math.max(style.political.border.width, minLine);
+        ctx.setLineDash(style.political.border.dash);
+        for (const sh of this.kingdoms) {
+          ctx.stroke(sh.path);
+          settle();
+    yield;
+        }
+        ctx.setLineDash([]);
+      } finally {
+        ctx.restore();
+      }
     }
 
     if (L.notes && !stale) drawGrid(ctx, world.notes, style, pxPerUnit, view, W, H);
@@ -1162,128 +1399,142 @@ export class Renderer {
    * and plank bridges where they cross rivers. Widths and dashes are set in
    * screen pixels, growing gently with the zoom.
    */
-  private drawRoads(ctx: CanvasRenderingContext2D, pxPerUnit: number): void {
+  private *drawRoads(ctx: CanvasRenderingContext2D, pxPerUnit: number, env?: FrameEnv): Steps {
     const r = this.roads!;
     const rs = this.style.roads;
     const grow = Math.sqrt(Math.max(1, pxPerUnit / 3));
     const px = 1 / pxPerUnit;
     const major = 1.6 * grow * px;
     ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const showMinor = pxPerUnit >= 2.6;
-    if (showMinor) {
-      const w = major * 0.75;
-      ctx.strokeStyle = rs.minor;
-      ctx.lineWidth = w;
-      ctx.setLineDash([0.001, w * 2.6]);
-      ctx.stroke(r.minor);
-    }
-    ctx.strokeStyle = rs.color;
-    ctx.lineWidth = major;
-    ctx.setLineDash([major * rs.dash[0], major * rs.dash[1]]);
-    ctx.stroke(r.major);
-    ctx.setLineDash([]);
-    // Ferries: a dotted crossing over the strait with a little boat half way.
-    if (r.data.ferries.length) {
-      const w = major * 0.85;
+    try {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const showMinor = pxPerUnit >= 2.6;
+      if (showMinor) {
+        const w = major * 0.75;
+        ctx.strokeStyle = rs.minor;
+        ctx.lineWidth = w;
+        ctx.setLineDash([0.001, w * 2.6]);
+        ctx.stroke(r.minor);
+        env?.flush?.(true);
+      yield;
+      }
       ctx.strokeStyle = rs.color;
-      ctx.lineWidth = w;
-      ctx.setLineDash([0.001, w * 2.4]);
-      ctx.beginPath();
-      for (const f of r.data.ferries) {
-        ctx.moveTo(f.x0, f.y0);
-        ctx.lineTo(f.x1, f.y1);
-      }
-      ctx.stroke();
+      ctx.lineWidth = major;
+      ctx.setLineDash([major * rs.dash[0], major * rs.dash[1]]);
+      ctx.stroke(r.major);
       ctx.setLineDash([]);
-      const sea = this.style.symbols?.sea;
-      const ink = this.style.symbols?.town.ink ?? rs.color;
-      const k = Math.max(0.9, 7 * grow * px);
-      for (const f of r.data.ferries) {
-        ctx.save();
-        ctx.translate((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2);
-        const boat = new Path2D();
-        boat.moveTo(-k * 0.6, -k * 0.12);
-        boat.lineTo(k * 0.6, -k * 0.12);
-        boat.quadraticCurveTo(k * 0.45, k * 0.22, 0, k * 0.22);
-        boat.quadraticCurveTo(-k * 0.45, k * 0.22, -k * 0.6, -k * 0.12);
-        ctx.fillStyle = sea?.hull ?? rs.bridge;
-        ctx.fill(boat);
-        ctx.strokeStyle = ink;
-        ctx.lineWidth = Math.max(px, k * 0.07);
-        ctx.stroke(boat);
+      env?.flush?.(true);
+      yield;
+      // Ferries: a dotted crossing over the strait with a little boat half way.
+      if (r.data.ferries.length) {
+        const w = major * 0.85;
+        ctx.strokeStyle = rs.color;
+        ctx.lineWidth = w;
+        ctx.setLineDash([0.001, w * 2.4]);
         ctx.beginPath();
-        ctx.moveTo(0, -k * 0.12);
-        ctx.lineTo(0, -k * 0.75);
-        ctx.stroke();
-        ctx.fillStyle = sea?.sail ?? rs.bridge;
-        ctx.beginPath();
-        ctx.moveTo(k * 0.04, -k * 0.72);
-        ctx.lineTo(k * 0.42, -k * 0.2);
-        ctx.lineTo(k * 0.04, -k * 0.2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-    // Bridges across the road's line: stone arches over big rivers, planks and rails over small ones.
-    if (pxPerUnit >= 2.2 && this.layers.rivers) {
-      const len = Math.max(1.6, 12 * grow * px);
-      const wid = Math.max(0.8, 5 * grow * px);
-      const ink = this.style.symbols?.town.ink ?? rs.color;
-      const stoneFill = this.style.symbols?.town.wall ?? rs.bridge;
-      for (const b of r.data.bridges) {
-        if (!b.major && !showMinor) continue;
-        ctx.save();
-        ctx.translate(b.x, b.y);
-        ctx.rotate(b.angle);
-        if (b.stone) {
-          const L = len * 1.35;
-          const Wd = wid * 1.1;
-          ctx.fillStyle = stoneFill;
-          ctx.fillRect(-L / 2, -Wd / 2, L, Wd);
-          ctx.strokeStyle = ink;
-          ctx.lineWidth = Math.max(px * 1.2, Wd * 0.16);
-          ctx.strokeRect(-L / 2, -Wd / 2, L, Wd);
-          // Arches seen on the downstream face.
-          ctx.lineWidth = Math.max(px, Wd * 0.12);
-          ctx.beginPath();
-          const n = 3;
-          for (let i = 0; i < n; i++) {
-            const cx = -L / 2 + (L * (i + 0.5)) / n;
-            ctx.moveTo(cx - L / (n * 2.6), Wd / 2);
-            ctx.arc(cx, Wd / 2, L / (n * 2.6), Math.PI, 0);
-          }
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = rs.bridge;
-          ctx.fillRect(-len / 2, -wid / 2, len, wid);
-          ctx.strokeStyle = rs.color;
-          ctx.lineWidth = Math.max(px * 1.2, wid * 0.22);
-          ctx.beginPath();
-          ctx.moveTo(-len / 2, -wid / 2);
-          ctx.lineTo(len / 2, -wid / 2);
-          ctx.moveTo(-len / 2, wid / 2);
-          ctx.lineTo(len / 2, wid / 2);
-          ctx.stroke();
-          // Planks.
-          ctx.lineWidth = Math.max(px * 0.6, wid * 0.08);
-          ctx.beginPath();
-          for (let x = -len / 2 + len / 6; x < len / 2; x += len / 6) {
-            ctx.moveTo(x, -wid / 2);
-            ctx.lineTo(x, wid / 2);
-          }
-          ctx.stroke();
+        for (const f of r.data.ferries) {
+          ctx.moveTo(f.x0, f.y0);
+          ctx.lineTo(f.x1, f.y1);
         }
-        ctx.restore();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        env?.flush?.(true);
+      yield;
+        const sea = this.style.symbols?.sea;
+        const ink = this.style.symbols?.town.ink ?? rs.color;
+        const k = Math.max(0.9, 7 * grow * px);
+        for (const f of r.data.ferries) {
+          ctx.save();
+          ctx.translate((f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2);
+          const boat = new Path2D();
+          boat.moveTo(-k * 0.6, -k * 0.12);
+          boat.lineTo(k * 0.6, -k * 0.12);
+          boat.quadraticCurveTo(k * 0.45, k * 0.22, 0, k * 0.22);
+          boat.quadraticCurveTo(-k * 0.45, k * 0.22, -k * 0.6, -k * 0.12);
+          ctx.fillStyle = sea?.hull ?? rs.bridge;
+          ctx.fill(boat);
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = Math.max(px, k * 0.07);
+          ctx.stroke(boat);
+          ctx.beginPath();
+          ctx.moveTo(0, -k * 0.12);
+          ctx.lineTo(0, -k * 0.75);
+          ctx.stroke();
+          ctx.fillStyle = sea?.sail ?? rs.bridge;
+          ctx.beginPath();
+          ctx.moveTo(k * 0.04, -k * 0.72);
+          ctx.lineTo(k * 0.42, -k * 0.2);
+          ctx.lineTo(k * 0.04, -k * 0.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
       }
+      // Bridges across the road's line: stone arches over big rivers, planks and rails over small ones.
+      if (pxPerUnit >= 2.2 && this.layers.rivers) {
+        const len = Math.max(1.6, 12 * grow * px);
+        const wid = Math.max(0.8, 5 * grow * px);
+        const ink = this.style.symbols?.town.ink ?? rs.color;
+        const stoneFill = this.style.symbols?.town.wall ?? rs.bridge;
+        let nb = 0;
+        for (const b of r.data.bridges) {
+          if (!b.major && !showMinor) continue;
+          if ((++nb & 31) === 0) {
+            env?.flush?.(false);
+            yield;
+          }
+          ctx.save();
+          ctx.translate(b.x, b.y);
+          ctx.rotate(b.angle);
+          if (b.stone) {
+            const L = len * 1.35;
+            const Wd = wid * 1.1;
+            ctx.fillStyle = stoneFill;
+            ctx.fillRect(-L / 2, -Wd / 2, L, Wd);
+            ctx.strokeStyle = ink;
+            ctx.lineWidth = Math.max(px * 1.2, Wd * 0.16);
+            ctx.strokeRect(-L / 2, -Wd / 2, L, Wd);
+            // Arches seen on the downstream face.
+            ctx.lineWidth = Math.max(px, Wd * 0.12);
+            ctx.beginPath();
+            const n = 3;
+            for (let i = 0; i < n; i++) {
+              const cx = -L / 2 + (L * (i + 0.5)) / n;
+              ctx.moveTo(cx - L / (n * 2.6), Wd / 2);
+              ctx.arc(cx, Wd / 2, L / (n * 2.6), Math.PI, 0);
+            }
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = rs.bridge;
+            ctx.fillRect(-len / 2, -wid / 2, len, wid);
+            ctx.strokeStyle = rs.color;
+            ctx.lineWidth = Math.max(px * 1.2, wid * 0.22);
+            ctx.beginPath();
+            ctx.moveTo(-len / 2, -wid / 2);
+            ctx.lineTo(len / 2, -wid / 2);
+            ctx.moveTo(-len / 2, wid / 2);
+            ctx.lineTo(len / 2, wid / 2);
+            ctx.stroke();
+            // Planks.
+            ctx.lineWidth = Math.max(px * 0.6, wid * 0.08);
+            ctx.beginPath();
+            for (let x = -len / 2 + len / 6; x < len / 2; x += len / 6) {
+              ctx.moveTo(x, -wid / 2);
+              ctx.lineTo(x, wid / 2);
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
   }
 
-  private drawCanopy(ctx: CanvasRenderingContext2D, coast: Path2D, minLine: number): void {
+  private *drawCanopy(ctx: CanvasRenderingContext2D, coast: Path2D, minLine: number, env?: FrameEnv): Steps {
     const sym = this.symbols!;
     if (this.forestPath?.of !== sym) {
       const path = new Path2D();
@@ -1296,21 +1547,59 @@ export class Renderer {
     }
     const { path } = this.forestPath;
     const c = this.style.symbols!.canopy;
-    ctx.save();
-    ctx.clip(coast, 'evenodd');
-    ctx.save();
-    ctx.translate(0.3, 0.4);
-    ctx.fillStyle = c.shade;
-    ctx.fill(path, 'evenodd');
-    ctx.restore();
-    ctx.fillStyle = c.fill;
-    ctx.globalAlpha = 0.9;
-    ctx.fill(path, 'evenodd');
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = c.shade;
-    ctx.lineWidth = Math.max(0.12, minLine);
-    ctx.stroke(path);
-    ctx.restore();
+    // Three passes over every wood: the shadow, the canopy, its outline.
+    yield* this.banded(ctx, env, 3, () => {
+      ctx.save();
+      try {
+        ctx.clip(coast, 'evenodd');
+        ctx.save();
+        ctx.translate(0.3, 0.4);
+        ctx.fillStyle = c.shade;
+        ctx.fill(path, 'evenodd');
+        ctx.restore();
+        ctx.fillStyle = c.fill;
+        ctx.globalAlpha = 0.9;
+        ctx.fill(path, 'evenodd');
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = c.shade;
+        ctx.lineWidth = Math.max(0.12, minLine);
+        ctx.stroke(path);
+      } finally {
+        ctx.restore();
+      }
+    });
+  }
+
+  /**
+   * Run `draw` once, or (when drawing in slices) once for each of `n` bands of
+   * the canvas, with the drawing clipped to the band. A pixel lies in one band
+   * only and gets the same operations in the same order, so the result is the
+   * same; the point is that one big shape no longer takes one long step.
+   */
+  private *banded(ctx: CanvasRenderingContext2D, env: FrameEnv | undefined, n: number, draw: () => void): Steps {
+    if (!env?.flush) {
+      draw();
+      return;
+    }
+    const { width: W, height: H } = ctx.canvas;
+    const m = ctx.getTransform();
+    for (let i = 0; i < n; i++) {
+      ctx.save();
+      try {
+        // The clip is set in device pixels, on whole pixels: no soft edge between bands.
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath();
+        const y0 = Math.round((H * i) / n);
+        ctx.rect(0, y0, W, Math.round((H * (i + 1)) / n) - y0);
+        ctx.clip();
+        ctx.setTransform(m);
+        draw();
+      } finally {
+        ctx.restore();
+      }
+      env.flush(true);
+      yield;
+    }
   }
 
   private decorMemo: { edits: unknown; marks: unknown; sea: unknown; landmarks: PlacedDecor<Landmark>[]; seaList: PlacedDecor<SeaDecor>[] } | null = null;
@@ -1417,61 +1706,80 @@ export class Renderer {
   }
 
   /** Windmills, churches, towers and ruins (once zoomed in a little), kept off every name. */
-  private drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
+  private *drawLandmarks(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number, keep: CellRect[], env?: FrameEnv): Steps {
     const sym = this.style.symbols!;
-    const keep = this.landmarkKeepOut;
     const S = LANDMARK_SCALE;
     ctx.save();
-    ctx.imageSmoothingQuality = 'low';
-    const a = getAtlas(this.style.id, sym, TIERS[tierIndex(pxPerUnit * S)], 'town');
-    const list = this.placedLandmarks();
-    for (const m of list) {
-      const ids = GLYPH_IDS[m.kind];
-      const g = GLYPHS[ids[m.variant % ids.length]];
-      const x0 = m.x - g.ax * S;
-      const y0 = m.y - g.ay * S;
-      const w = g.w * S;
-      const h = g.h * S;
-      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
-      if (keep.some((k) => k.x0 < x0 + w && k.x1 > x0 && k.y0 < y0 + h && k.y1 > y0)) continue;
-      a.ensure(g.id);
-      const r = g.id * 4;
-      ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+    try {
+      ctx.imageSmoothingQuality = 'low';
+      const a = getAtlas(this.style.id, sym, TIERS[tierIndex(pxPerUnit * S)], 'town');
+      const list = this.placedLandmarks();
+      let n = 0;
+      for (const m of list) {
+        if ((++n & 31) === 0) {
+          env?.flush?.(false);
+          yield;
+        }
+        const ids = GLYPH_IDS[m.kind];
+        const g = GLYPHS[ids[m.variant % ids.length]];
+        const x0 = m.x - g.ax * S;
+        const y0 = m.y - g.ay * S;
+        const w = g.w * S;
+        const h = g.h * S;
+        if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
+        if (keep.some((k) => k.x0 < x0 + w && k.x1 > x0 && k.y0 < y0 + h && k.y1 > y0)) continue;
+        a.ensure(g.id);
+        const r = g.id * 4;
+        ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+      }
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
+    env?.flush?.(true);
+    yield;
   }
 
   /** Ships and sea serpents, from the big sprite atlas, kept off the title and compass. */
-  private drawSeaDecor(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
+  private *drawSeaDecor(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number, env?: FrameEnv): Steps {
     const style = this.style.symbols!;
     const d = this.decor;
     ctx.save();
-    ctx.imageSmoothingQuality = 'low';
-    for (const s of this.placedSea()) {
-      const g = GLYPHS[GLYPH_IDS[s.kind][s.variant % GLYPH_IDS[s.kind].length]];
-      const k = s.size / g.w;
-      const x0 = s.x - g.ax * k;
-      const y0 = s.y - g.ay * k;
-      const w = g.w * k;
-      const h = g.h * k;
-      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
-      if (d) {
-        const hit = (x: number, y: number, bw: number, bh: number) => x < x0 + w && x + bw > x0 && y < y0 + h && y + bh > y0;
-        if (this.layers.title && hit(d.title.x, d.title.y, d.title.w, d.title.h)) continue;
-        if (this.layers.decorations && hit(d.compass.x - d.compass.r * 1.3, d.compass.y - d.compass.r * 1.3, d.compass.r * 2.6, d.compass.r * 2.6)) continue;
-        if (this.layers.decorations && hit(d.scale.x, d.scale.y, d.scale.len, d.scale.h)) continue;
+    try {
+      ctx.imageSmoothingQuality = 'low';
+      let n = 0;
+      for (const s of this.placedSea()) {
+        if ((++n & 31) === 0) {
+          env?.flush?.(false);
+          yield;
+        }
+        const g = GLYPHS[GLYPH_IDS[s.kind][s.variant % GLYPH_IDS[s.kind].length]];
+        const k = s.size / g.w;
+        const x0 = s.x - g.ax * k;
+        const y0 = s.y - g.ay * k;
+        const w = g.w * k;
+        const h = g.h * k;
+        if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1 || y0 + h < view.y0) continue;
+        if (d) {
+          const hit = (x: number, y: number, bw: number, bh: number) => x < x0 + w && x + bw > x0 && y < y0 + h && y + bh > y0;
+          if (this.layers.title && hit(d.title.x, d.title.y, d.title.w, d.title.h)) continue;
+          if (this.layers.decorations && hit(d.compass.x - d.compass.r * 1.3, d.compass.y - d.compass.r * 1.3, d.compass.r * 2.6, d.compass.r * 2.6)) continue;
+          if (this.layers.decorations && hit(d.scale.x, d.scale.y, d.scale.len, d.scale.h)) continue;
+        }
+        const a = getAtlas(this.style.id, style, TIERS[tierIndex(pxPerUnit * k)], 'big');
+        const r = g.id * 4;
+        if (s.flip) {
+          ctx.save();
+          ctx.translate(s.x, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], -g.ax * k, y0, w, h);
+          ctx.restore();
+        } else ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
       }
-      const a = getAtlas(this.style.id, style, TIERS[tierIndex(pxPerUnit * k)], 'big');
-      const r = g.id * 4;
-      if (s.flip) {
-        ctx.save();
-        ctx.translate(s.x, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], -g.ax * k, y0, w, h);
-        ctx.restore();
-      } else ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
+    env?.flush?.(true);
+    yield;
   }
 
   /**
@@ -1479,7 +1787,7 @@ export class Renderer {
    * resolution follow the zoom; glyphs that would cover a settlement or its
    * label (`symbolKeepOut`, in cells) are skipped.
    */
-  private drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number): void {
+  private *drawSymbols(ctx: CanvasRenderingContext2D, view: CellRect, pxPerUnit: number, keep: CellRect[], env?: FrameEnv): Steps {
     const sym = this.symbols!;
     const volcanic = !!this.world?.params.tuning?.volcanic;
     const style = volcanic ? (this.volcanicSyms.get(this.style.id) ?? this.volcanicSyms.set(this.style.id, volcanicSymbols(this.style.symbols!)).get(this.style.id)!) : this.style.symbols!;
@@ -1496,57 +1804,65 @@ export class Renderer {
       return (atlases[k] ??= getAtlas(atlasId, style, TIERS[ti], big ? 'big' : 'small'));
     };
     ctx.save();
-    ctx.imageSmoothingQuality = 'low';
-    const keep = this.symbolKeepOut;
-    // Base y range that can reach the view (glyphs rise above their base).
-    const yMin = view.y0 - 0.5;
-    const yMax = view.y1 + MAX_RISE * list.maxScale;
-    let lo = 0;
-    let hi = list.n;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (list.y[mid] < yMin) lo = mid + 1;
-      else hi = mid;
-    }
-    let drawn = 0;
-    // Does a glyph's drawn body (not its padded box: a mountain's sides slope
-    // away, so only its middle counts) cover a settlement or a label?
-    const covers = (d: GlyphDef, x0: number, y0: number, w: number, h: number, base: number) => {
-      const m = d.big ? 0.22 : 0.13;
-      const cx0 = x0 + w * m;
-      const cx1 = x0 + w * (1 - m);
-      const cy0 = y0 + h * (d.big ? 0.3 : 0.12);
-      for (const k of keep) if (k.x0 < cx1 && k.x1 > cx0 && k.y0 < base && k.y1 > cy0) return true;
-      return false;
-    };
-    for (let i = lo; i < list.n; i++) {
-      const y = list.y[i];
-      if (y > yMax) break;
-      const d = GLYPHS[list.g[i]];
-      let s = list.s[i];
-      let x0 = list.x[i] - d.ax * s;
-      let y0 = y - d.ay * s;
-      let w = d.w * s;
-      let h = d.h * s;
-      if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1) continue;
-      if (keep.length && covers(d, x0, y0, w, h, y)) {
-        // A big mountain next to a town shrinks to a small peak rather than
-        // leaving a hole in the range; anything else is left out.
-        if (!d.big) continue;
-        s *= 0.45;
-        x0 = list.x[i] - d.ax * s;
-        y0 = y - d.ay * s;
-        w = d.w * s;
-        h = d.h * s;
-        if (covers(d, x0, y0, w, h, y)) continue;
+    try {
+      ctx.imageSmoothingQuality = 'low';
+      // Base y range that can reach the view (glyphs rise above their base).
+      const yMin = view.y0 - 0.5;
+      const yMax = view.y1 + MAX_RISE * list.maxScale;
+      let lo = 0;
+      let hi = list.n;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (list.y[mid] < yMin) lo = mid + 1;
+        else hi = mid;
       }
-      const a = atlasFor(d.big, pxPerUnit * s);
-      const r = d.id * 4;
-      ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
-      drawn++;
+      let drawn = 0;
+      // Does a glyph's drawn body (not its padded box: a mountain's sides slope
+      // away, so only its middle counts) cover a settlement or a label?
+      const covers = (d: GlyphDef, x0: number, y0: number, w: number, h: number, base: number) => {
+        const m = d.big ? 0.22 : 0.13;
+        const cx0 = x0 + w * m;
+        const cx1 = x0 + w * (1 - m);
+        const cy0 = y0 + h * (d.big ? 0.3 : 0.12);
+        for (const k of keep) if (k.x0 < cx1 && k.x1 > cx0 && k.y0 < base && k.y1 > cy0) return true;
+        return false;
+      };
+      for (let i = lo; i < list.n; i++) {
+        if ((i & 127) === 127) {
+          env?.flush?.(false);
+          yield;
+        }
+        const y = list.y[i];
+        if (y > yMax) break;
+        const d = GLYPHS[list.g[i]];
+        let s = list.s[i];
+        let x0 = list.x[i] - d.ax * s;
+        let y0 = y - d.ay * s;
+        let w = d.w * s;
+        let h = d.h * s;
+        if (x0 > view.x1 || x0 + w < view.x0 || y0 > view.y1) continue;
+        if (keep.length && covers(d, x0, y0, w, h, y)) {
+          // A big mountain next to a town shrinks to a small peak rather than
+          // leaving a hole in the range; anything else is left out.
+          if (!d.big) continue;
+          s *= 0.45;
+          x0 = list.x[i] - d.ax * s;
+          y0 = y - d.ay * s;
+          w = d.w * s;
+          h = d.h * s;
+          if (covers(d, x0, y0, w, h, y)) continue;
+        }
+        const a = atlasFor(d.big, pxPerUnit * s);
+        const r = d.id * 4;
+        ctx.drawImage(a.canvas, a.rects[r], a.rects[r + 1], a.rects[r + 2], a.rects[r + 3], x0, y0, w, h);
+        drawn++;
+      }
+      this.lastSymbolCount = drawn;
+    } finally {
+      ctx.restore();
     }
-    ctx.restore();
-    this.lastSymbolCount = drawn;
+    env?.flush?.(true);
+    yield;
   }
 
   /**
@@ -1554,11 +1870,34 @@ export class Renderer {
    * symbols drawn underneath can keep clear of every settlement and its name.
    */
   private computeKeepOut(view: ScreenView): void {
-    this.symbolKeepOut = [];
-    if (!this.world || !(this.layers.settlements || this.layers.labels)) return;
+    const k = this.layOutKeepOut(view);
+    this.symbolKeepOut = k.sym;
+    if (k.landmark) this.landmarkKeepOut = k.landmark;
+  }
+
+  /**
+   * Where the names and towns of `view` fall, as clearings in cells. Touches no
+   * state a hit test or a drop check reads: the overlay fields are put back, so
+   * a frame drawn in slices can lay this out first and publish it with the rest.
+   * `landmark` is null when there was nothing to lay out.
+   */
+  private layOutKeepOut(view: ScreenView): { sym: CellRect[]; landmark: CellRect[] | null } {
+    if (!this.world || !(this.layers.settlements || this.layers.labels)) return { sym: [], landmark: null };
     const scratch = (this.scratch ??= document.createElement('canvas'));
     scratch.width = scratch.height = 1;
-    const placed = this.drawOverlay(scratch.getContext('2d')!, view);
+    const saved = { notes: this.overlayNotes, names: this.overlayNameBoxes, features: this.overlayFeatures, fiefs: this.placedFiefs };
+    let placed: PlacedSettlement[];
+    let nameBoxes: Box[];
+    try {
+      placed = this.drawOverlay(scratch.getContext('2d')!, view);
+      nameBoxes = this.overlayNameBoxes;
+    } finally {
+      this.overlayNotes = saved.notes;
+      this.overlayNameBoxes = saved.names;
+      this.overlayFeatures = saved.features;
+      this.placedFiefs = saved.fiefs;
+    }
+    const sym: CellRect[] = [];
     const pad = 3 * view.ui; // px around each box
     const toCells = (x0: number, y0: number, x1: number, y1: number) => ({
       x0: (x0 - pad - view.ox) / view.scale,
@@ -1569,10 +1908,10 @@ export class Renderer {
     for (const p of placed) {
       // Woods and mountains keep a clearing a little wider than the picture itself.
       const r = p.r * 1.25;
-      this.symbolKeepOut.push(toCells(p.sx - r, p.sy - r, p.sx + r, p.sy + r));
-      if (p.label) this.symbolKeepOut.push(toCells(p.label.x0, p.label.y0, p.label.x1, p.label.y1));
+      sym.push(toCells(p.sx - r, p.sy - r, p.sx + r, p.sy + r));
+      if (p.label) sym.push(toCells(p.label.x0, p.label.y0, p.label.x1, p.label.y1));
     }
-    this.landmarkKeepOut = [...this.symbolKeepOut, ...this.overlayNameBoxes.map((b) => toCells(b.x0, b.y0, b.x1, b.y1))];
+    return { sym, landmark: [...sym, ...nameBoxes.map((b) => toCells(b.x0, b.y0, b.x1, b.y1))] };
   }
 
   /**
@@ -1645,6 +1984,24 @@ export class Renderer {
 
   /** Screen-space overlay: kingdom names, settlement icons and labels. */
   drawOverlay(ctx: CanvasRenderingContext2D, view: ScreenView): PlacedSettlement[] {
+    const r = drain(this.overlaySteps(ctx, view));
+    this.publishOverlay(r);
+    return r.placed;
+  }
+
+  /** What an overlay pass found, where hit tests will look for it. Fields left out are left as they were. */
+  private publishOverlay(r: OverlayResult): void {
+    if (r.notes) this.overlayNotes = r.notes;
+    if (r.names) this.overlayNameBoxes = r.names;
+    if (r.features) this.overlayFeatures = r.features;
+    if (r.fiefs) this.placedFiefs = r.fiefs;
+  }
+
+  /**
+   * The overlay as steps. It lays everything out into its result and touches no
+   * renderer state, so a frame spread over many tasks publishes it all at once.
+   */
+  private *overlaySteps(ctx: CanvasRenderingContext2D, view: ScreenView, env?: FrameEnv): Steps<OverlayResult> {
     const world = this.world!;
     const L = this.layers;
     const avoid = [];
@@ -1673,10 +2030,10 @@ export class Renderer {
       drawLegend(ctx, this.style, legend, view.scale);
       ctx.restore();
     };
-    this.overlayNotes = [];
+    const res: OverlayResult = { placed: [], notes: [] };
     if (this.previewing) {
       drawLegendOnTop();
-      return [];
+      return res;
     }
     // The worldbuilder's own names and pins come first; everything else makes way for them.
     if (L.notes && world.notes) {
@@ -1685,27 +2042,43 @@ export class Renderer {
       for (const t of texts) avoid.push(...t.boxes);
       const pins = drawPins(ctx, world.notes, this.style, view, avoid, hl?.kind === 'pin' ? hl.id : -1);
       for (const p of pins) avoid.push(...p.boxes);
-      this.overlayNotes = [...texts, ...pins];
+      res.notes = [...texts, ...pins];
     }
+    env?.flush?.(true);
+    yield;
     const pictures = L.settlements ? pictureBoxes(world, view) : [];
     // Realm names keep clear of the pictures and of the title, compass and scale bar too.
     const realmBoxes = L.labels && L.political ? drawKingdomLabels(ctx, world, this.kingdoms, this.style, view, [...pictures, ...avoid], { arms: L.arms }) : [];
     avoid.push(...realmBoxes);
-    this.overlayNameBoxes = [...realmBoxes];
-    this.overlayFeatures = [];
+    const names: Box[] = [...realmBoxes];
+    res.names = names;
+    res.features = [];
     if (!L.settlements && !L.labels && !L.places) {
       drawLegendOnTop();
-      return [];
+      return res;
     }
+    env?.flush?.(true);
+    yield;
+    const pace = () => env?.flush?.(false);
     const placed =
       L.settlements || L.labels
-        ? drawSettlements(ctx, world, this.style, view, {
-            icons: L.settlements,
-            labels: L.labels,
-            avoid,
-            highlight: this.highlight,
-          })
+        ? yield* drawSettlementsSteps(
+            ctx,
+            world,
+            this.style,
+            view,
+            {
+              icons: L.settlements,
+              labels: L.labels,
+              avoid,
+              highlight: this.highlight,
+            },
+            pace,
+          )
         : [];
+    res.placed = placed;
+    env?.flush?.(true);
+    yield;
     // Region names go last and keep clear of every town, its picture and its name.
     if (L.places && this.features) {
       const taken = [...avoid];
@@ -1713,22 +2086,33 @@ export class Renderer {
         taken.push({ x0: p.sx - p.r, y0: p.sy - p.r, x1: p.sx + p.r, y1: p.sy + p.r });
         if (p.label) taken.push(p.label);
       }
-      this.overlayFeatures = drawFeatureLabels(ctx, world, this.features, this.style, view, taken);
-      for (const f of this.overlayFeatures) this.overlayNameBoxes.push(...f.boxes);
+      res.features = yield* drawFeatureLabelsSteps(ctx, world, this.features, this.style, view, taken, pace);
+      for (const f of res.features) names.push(...f.boxes);
     }
+    env?.flush?.(true);
+    yield;
     // Fief names are the quietest names: they take what room is left.
-    this.placedFiefs = [];
+    res.fiefs = [];
     if (L.fiefs && L.political && this.fiefGeom.shapes.length) {
-      const taken = [...avoid, ...this.overlayNameBoxes];
+      const taken = [...avoid, ...names];
       for (const p of placed) {
         taken.push({ x0: p.sx - p.r, y0: p.sy - p.r, x1: p.sx + p.r, y1: p.sy + p.r });
         if (p.label) taken.push(p.label);
       }
-      this.placedFiefs = drawFiefLabels(ctx, world, this.fiefGeom.shapes, this.style, view, taken);
+      res.fiefs = drawFiefLabels(ctx, world, this.fiefGeom.shapes, this.style, view, taken);
     }
     drawLegendOnTop();
-    return placed;
+    return res;
   }
+}
+
+/** What one overlay pass placed. A field that is absent was not worked out (the pass ended early). */
+interface OverlayResult {
+  placed: PlacedSettlement[];
+  notes?: PlacedNote[];
+  names?: Box[];
+  features?: PlacedFeature[];
+  fiefs?: PlacedFief[];
 }
 
 /** Everything about the settlements that the road network depends on. */

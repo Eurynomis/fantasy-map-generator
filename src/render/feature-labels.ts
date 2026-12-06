@@ -3,6 +3,7 @@ import type { World } from '../gen/world';
 import { overlaps, type Box, type ScreenView } from './labels';
 import type { MapStyle } from './style';
 import { fontFor, graphemes, hasThai, spacingFor } from './text';
+import { drain, type Steps } from './slices';
 
 /**
  * Names of mountain ranges, woods, deserts, lakes and seas, set along a curve
@@ -37,91 +38,109 @@ export function drawFeatureLabels(
   view: ScreenView,
   avoid: Box[],
 ): PlacedFeature[] {
+  return drain(drawFeatureLabelsSteps(ctx, world, data, style, view, avoid));
+}
+
+/** `drawFeatureLabels` as steps (a `yield` after each name), for a frame drawn in slices. `pace` is called before each yield. */
+export function* drawFeatureLabelsSteps(
+  ctx: CanvasRenderingContext2D,
+  world: World,
+  data: FeatureData,
+  style: MapStyle,
+  view: ScreenView,
+  avoid: Box[],
+  pace?: () => void,
+): Steps<PlacedFeature[]> {
   const placed: PlacedFeature[] = [];
   const taken: Box[] = [];
   const { width: W, height: H } = world.params;
   const list = [...data.features].sort((a, b) => KIND[a.kind].order - KIND[b.kind].order || b.area - a.area);
   ctx.save();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  for (const f of list) {
-    const text = featureShown(world, data, f);
-    // Thai letters stand smaller than Latin ones at the same size: the range is a little larger.
-    const grow = hasThai(text) ? 1.18 : 1;
-    const spec = KIND[f.kind];
-    const lo = spec.min * grow;
-    const hi = spec.max * grow;
-    const want = f.size * spec.k * view.scale;
-    // Too small to read at this zoom: it appears when zoomed in.
-    if (want < lo * 0.6 * view.ui) continue;
-    let px = Math.min(hi * view.ui, Math.max(lo * view.ui, want));
-    const pts = toScreen(f.spine, view, px * 4);
-    if (!pts) continue;
-    const water = f.kind === 'ocean' || f.kind === 'sea' || f.kind === 'bay' || f.kind === 'lake';
-    const font = (size: number) => fontFor(`${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`, text);
-    const spacing = spacingFor(text, water ? 0.12 : 0.1);
-    // Letter widths, measured once at 100 px and scaled.
-    const unit = letterWidths(ctx, font(100), text);
-    const chars = graphemes(text);
-    const measure = (size: number) => unit.map((w) => (w * size) / 100);
-    let widths = measure(px);
-    let total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);
-    const len = pts.len[pts.len.length - 1];
-    // Fit the name in the region's length, shrinking it if need be.
-    if (total > len * 1.1) {
-      const scale = (len * 1.1) / total;
-      if (px * scale < lo * view.ui * 0.85) continue;
-      px *= scale;
-      widths = measure(px);
-      total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);
-    }
-    const line = soften(pts, px);
-    // Try the middle of the baseline, then a little above or below it, then
-    // further along it (a corner of the sea may hold the compass or title).
-    let done: PlacedFeature | null = null;
-    const slack = len - total;
-    const tries: [number, number][] = [];
-    for (const at of slack > px * 2 ? [0.5, 0.3, 0.7, 0.12, 0.88] : [0.5])
-      for (const shift of [0, -1.1, 1.1, -2.2, 2.2, -3.6, 3.6]) tries.push([at, shift]);
-    for (const [at, shift] of tries) {
-      const glyphs = layout(line, widths, spacing * px, shift * px, Math.max(0, slack) * at - Math.max(0, -slack) / 2);
-      if (!smooth(glyphs, widths)) continue;
-      // Sea names stay on the water, land names mostly on land.
-      const wet = glyphs.filter((g) => {
-        const cx = Math.round((g.x - view.ox) / view.scale);
-        const cy = Math.round((g.y - view.oy) / view.scale);
-        return cx < 0 || cy < 0 || cx >= W || cy >= H || world.hydro.water[cy * W + cx] !== 0;
-      }).length;
-      // (A lake name may touch the shore with an end letter.)
-      if (water ? wet < glyphs.length - (f.kind === 'lake' ? 1 : 0) : wet > glyphs.length * 0.25) continue;
-      const boxes = glyphs.map((g) => ({ x0: g.x - px * 0.45, y0: g.y - px * 0.5, x1: g.x + px * 0.45, y1: g.y + px * 0.5 }));
-      const inView = boxes.some((b) => b.x1 > 0 && b.y1 > 0 && b.x0 < view.width && b.y0 < view.height);
-      if (!inView) continue;
-      const outside = view.bounds && boxes.some((b) => b.x0 < view.bounds!.x0 || b.x1 > view.bounds!.x1 || b.y0 < view.bounds!.y0 || b.y1 > view.bounds!.y1);
-      if (outside || boxes.some((b) => avoid.some((a) => overlaps(a, b)) || taken.some((a) => overlaps(a, b)))) continue;
-      // Draw: halo, then the letters.
-      ctx.font = font(px);
-      ctx.strokeStyle = water ? style.labels.waterHalo : style.labels.halo;
-      ctx.lineWidth = Math.max(1.5 * view.ui, px * 0.16);
-      for (const pass of [0, 1]) {
-        if (pass === 1) ctx.fillStyle = water ? style.labels.water : style.labels.land;
-        glyphs.forEach((g, i) => {
-          ctx.save();
-          ctx.translate(g.x, g.y);
-          ctx.rotate(g.angle);
-          if (pass === 0) ctx.strokeText(chars[i], 0, 0);
-          else ctx.fillText(chars[i], 0, 0);
-          ctx.restore();
-        });
+  try {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const f of list) {
+      pace?.();
+      yield;
+      const text = featureShown(world, data, f);
+      // Thai letters stand smaller than Latin ones at the same size: the range is a little larger.
+      const grow = hasThai(text) ? 1.18 : 1;
+      const spec = KIND[f.kind];
+      const lo = spec.min * grow;
+      const hi = spec.max * grow;
+      const want = f.size * spec.k * view.scale;
+      // Too small to read at this zoom: it appears when zoomed in.
+      if (want < lo * 0.6 * view.ui) continue;
+      let px = Math.min(hi * view.ui, Math.max(lo * view.ui, want));
+      const pts = toScreen(f.spine, view, px * 4);
+      if (!pts) continue;
+      const water = f.kind === 'ocean' || f.kind === 'sea' || f.kind === 'bay' || f.kind === 'lake';
+      const font = (size: number) => fontFor(`${water ? 'italic 500' : '600'} ${size}px ${style.labels.font}`, text);
+      const spacing = spacingFor(text, water ? 0.12 : 0.1);
+      // Letter widths, measured once at 100 px and scaled.
+      const unit = letterWidths(ctx, font(100), text);
+      const chars = graphemes(text);
+      const measure = (size: number) => unit.map((w) => (w * size) / 100);
+      let widths = measure(px);
+      let total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);
+      const len = pts.len[pts.len.length - 1];
+      // Fit the name in the region's length, shrinking it if need be.
+      if (total > len * 1.1) {
+        const scale = (len * 1.1) / total;
+        if (px * scale < lo * view.ui * 0.85) continue;
+        px *= scale;
+        widths = measure(px);
+        total = widths.reduce((a, b) => a + b, 0) + spacing * px * (chars.length - 1);
       }
-      taken.push(...boxes);
-      done = { id: f.id, boxes };
-      break;
+      const line = soften(pts, px);
+      // Try the middle of the baseline, then a little above or below it, then
+      // further along it (a corner of the sea may hold the compass or title).
+      let done: PlacedFeature | null = null;
+      const slack = len - total;
+      const tries: [number, number][] = [];
+      for (const at of slack > px * 2 ? [0.5, 0.3, 0.7, 0.12, 0.88] : [0.5])
+        for (const shift of [0, -1.1, 1.1, -2.2, 2.2, -3.6, 3.6]) tries.push([at, shift]);
+      for (const [at, shift] of tries) {
+        const glyphs = layout(line, widths, spacing * px, shift * px, Math.max(0, slack) * at - Math.max(0, -slack) / 2);
+        if (!smooth(glyphs, widths)) continue;
+        // Sea names stay on the water, land names mostly on land.
+        const wet = glyphs.filter((g) => {
+          const cx = Math.round((g.x - view.ox) / view.scale);
+          const cy = Math.round((g.y - view.oy) / view.scale);
+          return cx < 0 || cy < 0 || cx >= W || cy >= H || world.hydro.water[cy * W + cx] !== 0;
+        }).length;
+        // (A lake name may touch the shore with an end letter.)
+        if (water ? wet < glyphs.length - (f.kind === 'lake' ? 1 : 0) : wet > glyphs.length * 0.25) continue;
+        const boxes = glyphs.map((g) => ({ x0: g.x - px * 0.45, y0: g.y - px * 0.5, x1: g.x + px * 0.45, y1: g.y + px * 0.5 }));
+        const inView = boxes.some((b) => b.x1 > 0 && b.y1 > 0 && b.x0 < view.width && b.y0 < view.height);
+        if (!inView) continue;
+        const outside = view.bounds && boxes.some((b) => b.x0 < view.bounds!.x0 || b.x1 > view.bounds!.x1 || b.y0 < view.bounds!.y0 || b.y1 > view.bounds!.y1);
+        if (outside || boxes.some((b) => avoid.some((a) => overlaps(a, b)) || taken.some((a) => overlaps(a, b)))) continue;
+        // Draw: halo, then the letters.
+        ctx.font = font(px);
+        ctx.strokeStyle = water ? style.labels.waterHalo : style.labels.halo;
+        ctx.lineWidth = Math.max(1.5 * view.ui, px * 0.16);
+        for (const pass of [0, 1]) {
+          if (pass === 1) ctx.fillStyle = water ? style.labels.water : style.labels.land;
+          glyphs.forEach((g, i) => {
+            ctx.save();
+            ctx.translate(g.x, g.y);
+            ctx.rotate(g.angle);
+            if (pass === 0) ctx.strokeText(chars[i], 0, 0);
+            else ctx.fillText(chars[i], 0, 0);
+            ctx.restore();
+          });
+        }
+        taken.push(...boxes);
+        done = { id: f.id, boxes };
+        break;
+      }
+      if (done) placed.push(done);
     }
-    if (done) placed.push(done);
+  } finally {
+    ctx.restore();
   }
-  ctx.restore();
   return placed;
 }
 

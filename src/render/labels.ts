@@ -11,6 +11,7 @@ import type { MapStyle } from './style';
 import { armsOf } from '../gen/heraldry';
 import { ARMS_ASPECT, armsBitmap } from './heraldry';
 import { fontFor, graphemes, spacingFor } from './text';
+import { drain, type Steps } from './slices';
 
 /** Maps world coordinates to the target context's pixel space. */
 export interface ScreenView {
@@ -325,6 +326,21 @@ export function drawSettlements(
   view: ScreenView,
   opts: { icons: boolean; labels: boolean; avoid: Box[]; highlight?: number },
 ): PlacedSettlement[] {
+  return drain(drawSettlementsSteps(ctx, world, style, view, opts));
+}
+
+/**
+ * `drawSettlements` as steps (a `yield` every few towns), for a frame drawn in
+ * slices. `pace` is called before each yield.
+ */
+export function* drawSettlementsSteps(
+  ctx: CanvasRenderingContext2D,
+  world: World,
+  style: MapStyle,
+  view: ScreenView,
+  opts: { icons: boolean; labels: boolean; avoid: Box[]; highlight?: number },
+  pace?: () => void,
+): Steps<PlacedSettlement[]> {
   const placed: PlacedSettlement[] = [];
   // iconBox: everything drawn (picture, jetty, anchor); picBox: the picture alone, which the name sits beside.
   const items: { s: Settlement; sx: number; sy: number; r: number; iconBox: Box; picBox: Box; draw: () => void }[] = [];
@@ -337,139 +353,162 @@ export function drawSettlements(
   const seed = world.params.seed;
 
   ctx.save();
-  ctx.lineJoin = 'round';
-  const sym = style.symbols;
-  for (const s of list) {
-    if (s.kind === 'village' && !showVillages) continue;
-    if ((s.kind === 'town' || s.kind === 'fort') && !showTowns) continue;
-    const sx = s.x * view.scale + view.ox;
-    const sy = s.y * view.scale + view.oy;
-    if (sx < -150 || sy < -100 || sx > view.width + 150 || sy > view.height + 100) continue;
-    let r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
-    let iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
-    let picBox = iconBox;
-    let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
-    if (sym) {
-      // A picture from the sprite atlas: castle, walled town or a few houses (plus a jetty and anchor for ports).
-      const g = GLYPHS[settlementGlyph(world, s)];
-      const unit = settlementUnit(s.kind, view.scale);
-      const x0 = sx - g.ax * unit;
-      const y0 = sy - g.ay * unit;
-      const w = g.w * unit;
-      const h = g.h * unit;
-      iconBox = { x0: x0 + w * 0.04, y0: y0 + h * 0.04, x1: x0 + w * 0.96, y1: y0 + h * 0.97 };
-      picBox = iconBox;
-      r = Math.max(w, h) * 0.42;
-      const anc = GLYPHS[GLYPH_IDS.anchor[0]];
-      const au = unit * (s.kind === 'village' ? 0.75 : s.kind === 'town' ? 0.62 : 0.5);
-      const side = s.port ? portSide(world, s) : null;
-      const pierG = GLYPHS[GLYPH_IDS.pier[pickVariant(seed, s.id + 7919, GLYPH_IDS.pier.length)]];
-      const pu = unit * (s.kind === 'village' ? 0.9 : 0.75);
-      // The jetty starts at the edge of the picture on the water side.
-      const ex = side === null ? 0 : Math.cos(side);
-      const ey = side === null ? 0 : Math.sin(side);
-      const px0 = sx + ex * (w * 0.42);
-      const py0 = sy + ey * (h * 0.3) + h * 0.12;
-      const plen = pierG.w * pu;
-      const ax = px0 + ex * plen * 0.75 - anc.w * au * 0.5;
-      const ay = py0 + ey * plen * 0.75 - anc.h * au * 1.15;
-      if (s.port) {
-        iconBox = {
-          x0: Math.min(iconBox.x0, px0 + Math.min(0, ex * plen), ax),
-          y0: Math.min(iconBox.y0, py0 + Math.min(0, ey * plen) - 0.3 * pu, ay),
-          x1: Math.max(iconBox.x1, px0 + Math.max(0, ex * plen), ax + anc.w * au),
-          y1: Math.max(iconBox.y1, py0 + Math.max(0, ey * plen) + 0.3 * pu, ay + anc.h * au),
+  try {
+    ctx.lineJoin = 'round';
+    const sym = style.symbols;
+    let step = 0;
+    for (const s of list) {
+      if ((++step & 15) === 0) {
+        pace?.();
+        yield;
+      }
+      if (s.kind === 'village' && !showVillages) continue;
+      if ((s.kind === 'town' || s.kind === 'fort') && !showTowns) continue;
+      const sx = s.x * view.scale + view.ox;
+      const sy = s.y * view.scale + view.oy;
+      if (sx < -150 || sy < -100 || sx > view.width + 150 || sy > view.height + 100) continue;
+      let r = (s.kind === 'capital' ? 5 : s.kind === 'town' ? 3.4 : 2.2) * u;
+      let iconBox = { x0: sx - r, y0: sy - r, x1: sx + r, y1: sy + r };
+      let picBox = iconBox;
+      let draw = () => drawIcon(ctx, s, sx, sy, r, style, s.id === opts.highlight);
+      if (sym) {
+        // A picture from the sprite atlas: castle, walled town or a few houses (plus a jetty and anchor for ports).
+        const g = GLYPHS[settlementGlyph(world, s)];
+        const unit = settlementUnit(s.kind, view.scale);
+        const x0 = sx - g.ax * unit;
+        const y0 = sy - g.ay * unit;
+        const w = g.w * unit;
+        const h = g.h * unit;
+        iconBox = { x0: x0 + w * 0.04, y0: y0 + h * 0.04, x1: x0 + w * 0.96, y1: y0 + h * 0.97 };
+        picBox = iconBox;
+        r = Math.max(w, h) * 0.42;
+        const anc = GLYPHS[GLYPH_IDS.anchor[0]];
+        const au = unit * (s.kind === 'village' ? 0.75 : s.kind === 'town' ? 0.62 : 0.5);
+        const side = s.port ? portSide(world, s) : null;
+        const pierG = GLYPHS[GLYPH_IDS.pier[pickVariant(seed, s.id + 7919, GLYPH_IDS.pier.length)]];
+        const pu = unit * (s.kind === 'village' ? 0.9 : 0.75);
+        // The jetty starts at the edge of the picture on the water side.
+        const ex = side === null ? 0 : Math.cos(side);
+        const ey = side === null ? 0 : Math.sin(side);
+        const px0 = sx + ex * (w * 0.42);
+        const py0 = sy + ey * (h * 0.3) + h * 0.12;
+        const plen = pierG.w * pu;
+        const ax = px0 + ex * plen * 0.75 - anc.w * au * 0.5;
+        const ay = py0 + ey * plen * 0.75 - anc.h * au * 1.15;
+        if (s.port) {
+          iconBox = {
+            x0: Math.min(iconBox.x0, px0 + Math.min(0, ex * plen), ax),
+            y0: Math.min(iconBox.y0, py0 + Math.min(0, ey * plen) - 0.3 * pu, ay),
+            x1: Math.max(iconBox.x1, px0 + Math.max(0, ex * plen), ax + anc.w * au),
+            y1: Math.max(iconBox.y1, py0 + Math.max(0, ey * plen) + 0.3 * pu, ay + anc.h * au),
+          };
+        }
+        const highlight = s.id === opts.highlight;
+        draw = () => {
+          if (highlight) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, r * 1.25, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 210, 90, 0.45)';
+            ctx.fill();
+          }
+          if (s.port && side !== null) {
+            const a = getAtlas(style.id, sym, TIERS[tierIndex(pu)], 'town');
+            a.ensure(pierG.id);
+            const j = pierG.id * 4;
+            ctx.save();
+            ctx.translate(px0, py0);
+            // Rotate towards the water, keeping the jetty's top side up.
+            if (ex < 0) ctx.scale(-1, 1);
+            ctx.rotate(ex < 0 ? Math.atan2(ey, -ex) : side);
+            ctx.drawImage(a.canvas, a.rects[j], a.rects[j + 1], a.rects[j + 2], a.rects[j + 3], 0, -pierG.ay * pu, plen, pierG.h * pu);
+            ctx.restore();
+          }
+          if (unit > TIERS[TIERS.length - 1] * 1.15) drawGlyphDirect(ctx, sym, g, x0, y0, unit);
+          else {
+            const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
+            a.ensure(g.id);
+            const k = g.id * 4;
+            ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
+          }
+          if (s.port) {
+            const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
+            b.ensure(anc.id);
+            const j = anc.id * 4;
+            const bx = side === null ? iconBox.x1 - anc.w * au * 0.6 : ax;
+            const byy = side === null ? iconBox.y1 - anc.h * au * 0.8 : ay;
+            ctx.drawImage(b.canvas, b.rects[j], b.rects[j + 1], b.rects[j + 2], b.rects[j + 3], bx, byy, anc.w * au, anc.h * au);
+          }
         };
       }
-      const highlight = s.id === opts.highlight;
-      draw = () => {
-        if (highlight) {
-          ctx.beginPath();
-          ctx.arc(sx, sy, r * 1.25, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(255, 210, 90, 0.45)';
-          ctx.fill();
-        }
-        if (s.port && side !== null) {
-          const a = getAtlas(style.id, sym, TIERS[tierIndex(pu)], 'town');
-          a.ensure(pierG.id);
-          const j = pierG.id * 4;
-          ctx.save();
-          ctx.translate(px0, py0);
-          // Rotate towards the water, keeping the jetty's top side up.
-          if (ex < 0) ctx.scale(-1, 1);
-          ctx.rotate(ex < 0 ? Math.atan2(ey, -ex) : side);
-          ctx.drawImage(a.canvas, a.rects[j], a.rects[j + 1], a.rects[j + 2], a.rects[j + 3], 0, -pierG.ay * pu, plen, pierG.h * pu);
-          ctx.restore();
-        }
-        if (unit > TIERS[TIERS.length - 1] * 1.15) drawGlyphDirect(ctx, sym, g, x0, y0, unit);
-        else {
-          const a = getAtlas(style.id, sym, TIERS[tierIndex(unit)], 'town');
-          a.ensure(g.id);
-          const k = g.id * 4;
-          ctx.drawImage(a.canvas, a.rects[k], a.rects[k + 1], a.rects[k + 2], a.rects[k + 3], x0, y0, w, h);
-        }
-        if (s.port) {
-          const b = getAtlas(style.id, sym, TIERS[tierIndex(au)], 'town');
-          b.ensure(anc.id);
-          const j = anc.id * 4;
-          const bx = side === null ? iconBox.x1 - anc.w * au * 0.6 : ax;
-          const byy = side === null ? iconBox.y1 - anc.h * au * 0.8 : ay;
-          ctx.drawImage(b.canvas, b.rects[j], b.rects[j + 1], b.rects[j + 2], b.rects[j + 3], bx, byy, anc.w * au, anc.h * au);
-        }
-      };
+      // A village never stands on another place's picture (or the title, compass and scale).
+      if (s.kind === 'village' && [...opts.avoid, ...items.map((i) => i.iconBox)].some((b) => overlaps(b, iconBox))) continue;
+      items.push({ s, sx, sy, r, iconBox, picBox, draw });
     }
-    // A village never stands on another place's picture (or the title, compass and scale).
-    if (s.kind === 'village' && [...opts.avoid, ...items.map((i) => i.iconBox)].some((b) => overlaps(b, iconBox))) continue;
-    items.push({ s, sx, sy, r, iconBox, picBox, draw });
-  }
 
-  // Names go beside the pictures, clear of every picture and every name placed before.
-  const boxes: Box[] = [...opts.avoid, ...(opts.icons ? items.map((i) => i.iconBox) : [])];
-  const labels = new Map<number, { box: Box; font: string }>();
-  const hidden = new Set<number>();
-  if (opts.labels) {
-    for (const it of items) {
-      const s = it.s;
-      const size = labelSize(s.kind, view.zoomRatio, view.scale / u / Math.max(1e-6, view.zoomRatio)) * u;
-      const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
-      const font = fontFor(`${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`, placeName(s));
-      ctx.font = font;
-      const tw = ctx.measureText(placeName(s)).width;
-      // Beside the picture itself (not beyond its jetty), still clear of the jetty and anchor.
-      const box = labelSpot(it.picBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
-      if (box) {
-        labels.set(s.id, { box, font });
-        boxes.push(box);
-      } else if (s.kind === 'village' && view.zoomRatio < 3) {
-        // Zoomed out, a village with no room for its name is left out altogether.
-        hidden.add(s.id);
+    // Names go beside the pictures, clear of every picture and every name placed before.
+    const boxes: Box[] = [...opts.avoid, ...(opts.icons ? items.map((i) => i.iconBox) : [])];
+    const labels = new Map<number, { box: Box; font: string }>();
+    const hidden = new Set<number>();
+    if (opts.labels) {
+      for (const it of items) {
+        if ((++step & 15) === 0) {
+          pace?.();
+          yield;
+        }
+        const s = it.s;
+        const size = labelSize(s.kind, view.zoomRatio, view.scale / u / Math.max(1e-6, view.zoomRatio)) * u;
+        const weight = s.kind === 'capital' ? '700' : s.kind === 'town' ? '600' : '400';
+        const font = fontFor(`${s.kind === 'village' ? 'italic ' : ''}${weight} ${size}px ${style.labels.font}`, placeName(s));
+        ctx.font = font;
+        const tw = ctx.measureText(placeName(s)).width;
+        // Beside the picture itself (not beyond its jetty), still clear of the jetty and anchor.
+        const box = labelSpot(it.picBox, { w: tw + 4 * u, h: size * 1.2 }, boxes, view.bounds, 3 * u);
+        if (box) {
+          labels.set(s.id, { box, font });
+          boxes.push(box);
+        } else if (s.kind === 'village' && view.zoomRatio < 3) {
+          // Zoomed out, a village with no room for its name is left out altogether.
+          hidden.add(s.id);
+        }
       }
     }
+    // Pictures are painted from the top of the screen down, so a nearer town overlaps one behind it.
+    if (opts.icons) {
+      for (const it of [...items].sort((a, b) => a.sy - b.sy)) {
+        if (hidden.has(it.s.id)) continue;
+        it.draw();
+        pace?.();
+        yield;
+      }
+    }
+    for (const it of items) {
+      if (hidden.has(it.s.id)) continue;
+      const ps: PlacedSettlement = { id: it.s.id, sx: it.sx, sy: it.sy, r: it.r };
+      const l = labels.get(it.s.id);
+      if (l) ps.label = l.box;
+      placed.push(ps);
+    }
+    for (const it of items) {
+      const l = labels.get(it.s.id);
+      if (!l || hidden.has(it.s.id)) continue;
+      if ((++step & 15) === 0) {
+        pace?.();
+        yield;
+      }
+      ctx.font = l.font;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const ly = (l.box.y0 + l.box.y1) / 2;
+      ctx.strokeStyle = style.labels.halo;
+      // Thin italic village names get a slightly wider halo so they read over busy ground.
+      ctx.lineWidth = (it.s.kind === 'village' ? 3.6 : 3) * u;
+      ctx.strokeText(placeName(it.s), l.box.x0 + 2 * u, ly);
+      ctx.fillStyle = style.labels.color;
+      ctx.fillText(placeName(it.s), l.box.x0 + 2 * u, ly);
+    }
+  } finally {
+    ctx.restore();
   }
-  // Pictures are painted from the top of the screen down, so a nearer town overlaps one behind it.
-  if (opts.icons) for (const it of [...items].sort((a, b) => a.sy - b.sy)) if (!hidden.has(it.s.id)) it.draw();
-  for (const it of items) {
-    if (hidden.has(it.s.id)) continue;
-    const ps: PlacedSettlement = { id: it.s.id, sx: it.sx, sy: it.sy, r: it.r };
-    const l = labels.get(it.s.id);
-    if (l) ps.label = l.box;
-    placed.push(ps);
-  }
-  for (const it of items) {
-    const l = labels.get(it.s.id);
-    if (!l || hidden.has(it.s.id)) continue;
-    ctx.font = l.font;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const ly = (l.box.y0 + l.box.y1) / 2;
-    ctx.strokeStyle = style.labels.halo;
-    // Thin italic village names get a slightly wider halo so they read over busy ground.
-    ctx.lineWidth = (it.s.kind === 'village' ? 3.6 : 3) * u;
-    ctx.strokeText(placeName(it.s), l.box.x0 + 2 * u, ly);
-    ctx.fillStyle = style.labels.color;
-    ctx.fillText(placeName(it.s), l.box.x0 + 2 * u, ly);
-  }
-  ctx.restore();
   return placed;
 }
 

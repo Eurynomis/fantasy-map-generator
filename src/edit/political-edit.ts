@@ -413,12 +413,12 @@ export function planAddHouse(world: World, kingdomId: number): HousePlan {
   const houses = world.political.houses ?? [];
   const mine = houses.filter((h) => h.kingdom === kingdomId);
   if (!mine.length) return { ok: false, reason: 'This realm has no land to divide' };
-  const cap = realmHouseCapacity(world, kingdomId);
-  if (mine.length >= cap) return { ok: false, reason: `A realm of this size has room for at most ${cap} houses` };
   const { width: W, height: H } = world.params;
   const taken = new Set(houses.map((h) => h.seat));
   const free = world.political.settlements.filter((s) => s.kingdom === kingdomId && s.kind === 'town' && !taken.has(s.id));
   if (!free.length) return { ok: false, reason: 'No town of this realm is free to seat a new house: every town already holds a fief' };
+  const cap = realmHouseCapacity(world, kingdomId);
+  if (mine.length >= cap) return { ok: false, reason: `A realm of this size has room for at most ${cap} houses` };
   const metrics = fiefMetrics({ width: W, height: H, territory: world.political.territory, fief, settlements: world.political.settlements, houses: mine }, true);
   const byDonor = new Map<number, Settlement[]>();
   for (const s of free) {
@@ -450,6 +450,20 @@ export function addHouse(world: World, kingdomId: number): House | null {
   const h: House = { id: houses.reduce((m, o) => Math.max(m, o.id), -1) + 1, kingdom: kingdomId, seat: plan.seat.id, name: book.name(culture), leader: book.name(culture) };
   houses.push(h);
   refreshTerritory(world);
+  // The new fief is walked out from its seat, so it can take in a bigger free town of a neighbouring fief: the seat
+  // is the biggest town of its own fief, so move it there (a few tries; each move only ever picks a bigger town).
+  const { width: W } = world.params;
+  for (let i = 0; i < 3; i++) {
+    const fief = world.political.fiefTerritory!;
+    const taken = new Set(houses.map((o) => o.seat));
+    const own = world.political.settlements.find((s) => s.id === h.seat)!;
+    const bigger = world.political.settlements
+      .filter((s) => s.kingdom === kingdomId && s.kind === 'town' && !taken.has(s.id) && fief[s.y * W + s.x] === h.id && s.population > own.population)
+      .sort((a, b) => b.population - a.population || a.id - b.id)[0];
+    if (!bigger) break;
+    h.seat = bigger.id;
+    refreshTerritory(world);
+  }
   return h;
 }
 

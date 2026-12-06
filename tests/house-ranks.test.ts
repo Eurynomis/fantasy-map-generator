@@ -10,6 +10,7 @@ import { deserializeProject, serializeProject } from '../src/io/project';
 const params = { ...DEFAULT_PARAMS, seed: 'winter-crown-1228', width: 288, height: 192 };
 const base = generateWorld(params);
 const fresh = (): World => structuredClone(base);
+const other = generateWorld({ ...DEFAULT_PARAMS, seed: 'ember-vale-5894', width: 288, height: 192 });
 const input = (w: World) => ({ width: w.params.width, height: w.params.height, territory: w.political.territory, fief: w.political.fiefTerritory!, settlements: w.political.settlements, houses: w.political.houses! });
 const vassals = (w: World, k: number) => w.political.houses!.filter((h) => h.kingdom === k && !h.royal);
 const realmsWithVassals = (w: World) => w.political.kingdoms.filter((k) => vassals(w, k.id).length >= 3);
@@ -88,10 +89,11 @@ describe('rank follows weight', () => {
 });
 
 describe('Add house', () => {
-  it('gives the new fief at least one town, seated at the biggest town there, with a rank by its weight', () => {
+  for (const [label, src] of [['winter-crown', base], ['ember-vale', other]] as const)
+  it(`gives the new fief at least one town, seated at the biggest town there, with a rank by its weight (${label})`, () => {
     let added = 0;
-    for (const k of base.political.kingdoms) {
-      const w = fresh();
+    for (const k of src.political.kingdoms) {
+      const w = structuredClone(src);
       const plan = planAddHouse(w, k.id);
       if (!plan.ok) continue;
       const h = addHouse(w, k.id)!;

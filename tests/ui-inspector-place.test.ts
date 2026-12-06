@@ -22,7 +22,7 @@ function setup(curve: [number, number][], w = world) {
   parent.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
   const el = document.createElement('div');
   Object.defineProperty(el, 'offsetWidth', { value: 300 });
-  Object.defineProperty(el, 'offsetHeight', { value: 200 });
+  Object.defineProperty(el, 'offsetHeight', { value: 200, configurable: true });
   parent.append(el);
   document.body.append(parent);
   const doc = new MapDoc(structuredClone(w));
@@ -106,5 +106,14 @@ describe('card and the panel toggle (phones)', () => {
     el.parentElement!.getBoundingClientRect = () => rect(0, 0, 320, 700);
     inspector.kingdom(bigWorld.political.kingdoms[0].id, 5, 20);
     expect(overlapsToggle(el)).toBe(false);
+  });
+
+  it('a tall card on a very narrow screen goes below the toggle and is shortened to fit', () => {
+    const { el, inspector } = phone();
+    el.parentElement!.getBoundingClientRect = () => rect(0, 0, 320, 700);
+    Object.defineProperty(el, 'offsetHeight', { value: 684 });
+    inspector.kingdom(bigWorld.political.kingdoms[0].id, 5, 20);
+    expect(parseFloat(el.style.top)).toBeGreaterThanOrEqual(58);
+    expect(parseFloat(el.style.top) + parseFloat(el.style.maxHeight)).toBeLessThanOrEqual(700 - 8);
   });
 });

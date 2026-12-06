@@ -1091,9 +1091,14 @@ export class Inspector {
       const hits = left < t.r + 6 && left + w > t.l - 6 && top < t.b + 6 && top + h > t.t - 6;
       if (hits) {
         if (t.r + 8 + w <= parent.width - 8) left = t.r + 8;
-        else top = Math.min(t.b + 8, Math.max(8, parent.height - h - 8));
+        else {
+          // Too narrow to go beside it: go below it, and shorten a tall card so it still fits (it scrolls).
+          top = t.b + 8;
+          this.el.style.maxHeight = `${Math.max(120, parent.height - top - 8)}px`;
+        }
       }
     }
+    if (top === Math.max(8, y)) this.el.style.maxHeight = '';
     this.el.style.left = `${left}px`;
     this.el.style.top = `${top}px`;
   }

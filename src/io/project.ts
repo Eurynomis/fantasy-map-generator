@@ -248,13 +248,11 @@ export async function deserializeProject(input: unknown): Promise<OpenedProject>
   const natural = deriveNatural(params, heights, override, springs, lakeSeeds, locks);
   // Houses missing from the file (an older one) are made now, from the realms, and the file itself is left as it was.
   const houses = readHouses(o.houses, kingdoms, fix);
-  const filed = kingdoms.map((k) => k.capital);
   const political = retarget(natural, { settlements, kingdoms, houses }, claims, fiefClaims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
   fix.add('Settlements that stood on water or an impossible spot were removed.', settlements.length - political.settlements.length > 0 ? 1 : 0);
-  for (const k of political.kingdoms) {
-    if (filed[k.id] >= 0 && k.capital !== filed[k.id]) fix.add(k.capital >= 0 ? `The capital of “${k.name}” was lost; another town took its place.` : `“${k.name}” lost its capital and is kept without a seat.`);
-  }
+  // Not reported: a capital the sea took (older versions saved maps in that state) passes to the realm's biggest town, or the realm
+  // is kept without a seat. That is how the map has always opened, and nothing is lost by it.
   repairCapitals(political.settlements, political.kingdoms, fix);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
@@ -646,20 +644,16 @@ function repairCapitals(settlements: Settlement[], kingdoms: Kingdom[], fix?: Re
   const byId = new Map(settlements.map((s) => [s.id, s]));
   const seen = new Set<number>();
   for (const k of kingdoms) {
-    if (k.capital >= 0 && (!byId.has(k.capital) || seen.has(k.capital))) {
-      fix?.add(`“${k.name}” had no usable capital town and is kept without a seat.`);
+    // A capital that is not there (older versions left it so when the sea took it) is the quiet, legal "no seat" state.
+    if (k.capital >= 0 && !byId.has(k.capital)) k.capital = -1;
+    // Two realms claiming one town is damage.
+    if (k.capital >= 0 && seen.has(k.capital)) {
+      fix?.add(`“${k.name}” claimed a capital that belongs to another realm and is kept without a seat.`);
       k.capital = -1;
     }
     if (k.capital >= 0) seen.add(k.capital);
   }
-  let demoted = 0;
-  for (const s of settlements) {
-    if (s.kind === 'capital' && !seen.has(s.id)) {
-      s.kind = 'town';
-      demoted++;
-    }
-  }
-  fix?.add('Capitals of no realm became ordinary towns.', demoted);
+  for (const s of settlements) if (s.kind === 'capital' && !seen.has(s.id)) s.kind = 'town';
   for (const k of kingdoms) if (k.capital >= 0) byId.get(k.capital)!.kind = 'capital';
 }
 

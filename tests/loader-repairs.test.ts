@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { encodeFloat32 } from '../src/io/codec';
-import type { MapParams } from '../src/gen/params';
+import { DEFAULT_PARAMS, NEW_MAP_PARAMS, SIZE_PRESETS, type MapParams } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { deserializeProject, serializeProject } from '../src/io/project';
 
@@ -80,7 +80,7 @@ describe('opening a map repairs small faults and says so', () => {
     });
     expect(r.world.political.kingdoms[0].capital).toBeGreaterThanOrEqual(0);
     expect(r.world.political.kingdoms[1].capital).toBe(-1);
-    expect(r.repairs.join(' ')).toMatch(/no usable capital/);
+    expect(r.repairs.join(' ')).toMatch(/belongs to another realm/);
     const caps = r.world.political.settlements.filter((s) => s.kind === 'capital').map((s) => s.id);
     expect(new Set(caps).size).toBe(caps.length);
   });
@@ -159,4 +159,29 @@ describe('opening a map repairs small faults and says so', () => {
     expect(t.pts).toEqual([[10, 10], [params.width, 12], [0, params.height]]);
     expect(r.repairs).toEqual([]);
   });
+
+  it('maps from older versions open without a word: a capital the sea took, no houses, three-rank houses, no optional parts', async () => {
+    const f = await fresh();
+    f.kingdoms[0].capital = 987654; // the sea took it, and an older version left the number behind
+    f.settlements.find((s) => s.kind === 'capital' && s.id !== f.kingdoms[1].capital)!.kind = 'town';
+    delete f.houses;
+    for (const k of ['notes', 'featureNames', 'lakeSeeds', 'style', 'sculpt', 'claims', 'locks', 'fiefClaims']) delete f[k];
+    const r = await deserializeProject(f);
+    expect(r.repairs).toEqual([]);
+    expect(r.world.political.kingdoms[0].capital).toBe(-1);
+    const g = await fresh();
+    g.houses = g.houses!.map(({ tier, tierSet, ...h }, i) => ({ ...h, rank: i % 3 }));
+    expect((await deserializeProject(g)).repairs).toEqual([]);
+  });
+
+  it('maps generated at the real sizes with the seeds the project tests with open with nothing repaired', async () => {
+    for (const [seed, size] of [['winter-crown-1228', 'medium'], ['ember-vale-5894', 'medium']] as const) {
+      const p = SIZE_PRESETS.find((s) => s.id === size)!;
+      for (const extra of [{}, NEW_MAP_PARAMS]) {
+        const w = generateWorld({ ...DEFAULT_PARAMS, seed, width: p.width, height: p.height, ...extra });
+        const r = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(w, 'vintage'))));
+        expect(r.repairs, `${seed} ${JSON.stringify(extra)}`).toEqual([]);
+      }
+    }
+  }, 120_000);
 });

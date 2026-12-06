@@ -115,8 +115,20 @@ own change with the suite as the check. `vite` 6 → 8 and TypeScript 5.9 → 7 
 11. A failed worker left the map with new ground and old rivers (commit, undo, redo now fall back to the page).
 12. Silent `catch`es around background drawing now log.
 
-Checked and fine: a save is one IndexedDB transaction over the list entry and the data, so closing the tab mid-save leaves
-the old copy or the new one, never half; a full store raises `QuotaExceededError`, is reported and keeps the edits pending
-(and `beforeunload` warns); every consumer of a realm's `capital` handles `-1`; undo/redo of every edit in the fuzz set
-(settlements, realms, houses, painted borders and fiefs, brushes, rivers, lakes, biome paint, locks, sketch and cut sea,
-re-roll, pins, names) returns exactly the map from before / after that step.
+## What was checked, and how well
+
+- **Tested, and the test fails when the fix is taken out:** every item in the list above except 12; undo/redo of every edit
+  in the fuzz set (settlements, realms, houses, painted borders and fiefs, brushes, rivers, lakes, biome paint, locks, sketch
+  and cut sea, re-roll, pins, names) returns exactly the map from before / after that step (hundreds of random edits,
+  150 seeds once, 3 in CI); the loader repairs; the two-tab conflict check; maps from the Medium test seeds (both with and
+  without the newer defaults) and the Huge seed `northern-shore-7583` open with nothing repaired (the Huge check was a one-off
+  run, not part of CI).
+- **Seen working in a real browser only (no automated test):** the "changed in another tab" copy, a damaged stored map opening
+  with the repair note and a "(before repair)" copy, autosave after an edit.
+- **Argued from the code, never exercised:** closing the tab in the middle of a save (a save is one IndexedDB transaction, so it
+  should leave the old copy or the new one); the `QuotaExceededError` path (reported, edits kept pending, `beforeunload`
+  warns); the "storage failed" confirm before Generate / Blank / Open. These are the first things to test once A1 is done.
+- **Decision to review:** the loader says nothing about states older versions of the app produced on purpose (a capital the sea
+  took, no houses, three-rank houses, missing optional parts), so a healthy old map opens without a note. It does speak when
+  it drops or changes data. "(before repair)" copies are made only for maps that had such a repair.
+- Every consumer of a realm's `capital` handles `-1` (read through, not run for each).

@@ -8,6 +8,11 @@ import { serializeProject } from '../src/io/project';
 
 const world = generateWorld({ ...DEFAULT_PARAMS, seed: 'ember-vale-5894', width: 96, height: 64 });
 const fresh = () => new MapLibrary(new IDBFactory());
+/** The map opens and nothing about it needed repairing (a note, and a copy put aside, would be a false alarm). */
+async function opensClean(lib: MapLibrary, id: string): Promise<boolean> {
+  const r = await lib.tryLoad(id);
+  return r.ok && r.repairs.length === 0;
+}
 
 describe('My maps (IndexedDB)', () => {
   it('keeps several maps, each with its own name, picture and dates, newest first', async () => {
@@ -169,7 +174,7 @@ describe('maps kept by every earlier version still open', () => {
     expect((await lib.load(a))?.world.title).toBe('Kept long ago');
     const b = newMapId();
     await lib.save(b, world, 'vivid', null, 1000, false); // as the current version writes it
-    expect((await lib.tryLoad(b)).ok).toBe(true);
+    expect(await opensClean(lib, b)).toBe(true);
     expect((await lib.entry(b))?.edited).toBe(false);
   });
 
@@ -179,7 +184,7 @@ describe('maps kept by every earlier version still open', () => {
     const store = { getItem: () => raw, removeItem: () => undefined };
     const e = await lib.adoptLegacyAutosave(store);
     expect(e?.title).toBe('Old autosave');
-    expect((await lib.tryLoad(e!.id)).ok).toBe(true);
+    expect(await opensClean(lib, e!.id)).toBe(true);
   });
 
   it('opens a project file written without the optional parts (no notes, names, arms, lakeSeeds)', async () => {
@@ -190,7 +195,7 @@ describe('maps kept by every earlier version still open', () => {
     for (const s of file.settlements as Record<string, unknown>[]) for (const f of ['role', 'notes']) delete s[f];
     const id = newMapId();
     await lib.put(id, JSON.stringify(file), info);
-    expect((await lib.tryLoad(id)).ok).toBe(true);
+    expect(await opensClean(lib, id)).toBe(true);
   });
 });
 

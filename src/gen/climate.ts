@@ -1,7 +1,7 @@
 import { clamp, DX4, DY4, smoothstep } from '../core/grid';
 import { createRng } from '../core/random';
 import { fbm, makeNoise } from './noise';
-import type { MapParams } from './params';
+import { KM_PER_CELL, type MapParams } from './params';
 
 export interface Climate {
   /** Latitude (degrees, + = north) of the top and bottom map edges. */
@@ -89,11 +89,16 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
 
   // --- wind-driven rainfall ---
   const precip = new Float32Array(N);
+  const v2 = params.climateModel === 2;
+  // Model 2 states its rates per km, so they do not depend on how big a cell is.
+  const dryPerKm = 0.0008; // share of the air's moisture rained out per km over land
+  const recyclePerKm = 0.0026; // share of the missing moisture plants and soil hand back per km
+  const dryAlpha = 1 - Math.exp(-dryPerKm * KM_PER_CELL);
   for (let y = 0; y < H; y++) {
     const alat = Math.abs(latOf(y));
     const fromWest = alat >= 30 && alat < 60;
     // Dry subtropical belt (~27°) and dry polar caps.
-    const latFactor = (1 - 0.42 * Math.exp(-(((alat - 26) / 8) ** 2))) * (1 - 0.45 * smoothstep(58, 85, alat)) * (alat < 10 ? 1.25 : 1);
+    const latFactor = (1 - (v2 ? 0.22 : 0.42) * Math.exp(-(((alat - 26) / 8) ** 2))) * (1 - 0.45 * smoothstep(58, 85, alat)) * (alat < 10 ? 1.25 : 1);
     let m = 1;
     let prevH = 0;
     for (let i = 0; i < W; i++) {
@@ -110,15 +115,24 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
       prevH = h;
       // Rising air drops more rain; it also drains the air of moisture faster.
       precip[c] = m * Math.min(3, 1 + rise * 90) * latFactor;
-      m *= 1 - Math.min(0.35, 0.009 + rise * 10);
-      // Evapotranspiration returns a little moisture over land.
-      m += (1 - m) * 0.004;
+      if (v2) {
+        m *= 1 - Math.min(0.35, dryAlpha + rise * 10);
+        // Moisture recycling: warm ground that is already damp is green, and green ground sends rain back
+        // into the air, so the further inland a wet region reaches the longer it stays wet. Cold ground
+        // and bare dry ground return little.
+        const green = smoothstep(0.3, 0.75, m) * smoothstep(-2, 8, temperature[c]);
+        m += (1 - m) * (1 - Math.exp(-recyclePerKm * KM_PER_CELL * (0.35 + 2.4 * green)));
+      } else {
+        m *= 1 - Math.min(0.35, 0.009 + rise * 10);
+        // Evapotranspiration returns a little moisture over land.
+        m += (1 - m) * 0.004;
+      }
     }
   }
   // Coastal humidity spreads a bit regardless of wind.
   for (let c = 0; c < N; c++) {
     if (isWater(c)) continue;
-    precip[c] += 0.35 * Math.exp(-coastDist[c] / 6);
+    precip[c] += v2 ? 0.4 * Math.exp(-(coastDist[c] * KM_PER_CELL) / 40) : 0.35 * Math.exp(-coastDist[c] / 6);
     const x = c % W;
     const y = (c - x) / W;
     precip[c] *= 1 + 0.35 * fbm(pNoise, x * s * 4, y * s * 4, 3);
@@ -137,7 +151,7 @@ export function computeClimate(params: MapParams, heights: Float32Array): Climat
   }
 
   const moisture = new Float32Array(N);
-  for (let c = 0; c < N; c++) moisture[c] = clamp(smooth[c] / 0.95, 0, 1);
+  for (let c = 0; c < N; c++) moisture[c] = clamp(smooth[c] / (v2 ? 0.82 : 0.95), 0, 1);
 
   return { latTop, latBottom, temperature, precip: smooth, moisture, coastDist };
 }

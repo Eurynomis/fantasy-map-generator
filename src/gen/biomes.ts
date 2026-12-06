@@ -74,6 +74,7 @@ export function classifyBiomes(
   const s = 1 / H;
   const T = hydro.riverThreshold;
   const forest = params.tuning?.forest ?? 0;
+  const v2 = params.climateModel === 2;
 
   for (let c = 0; c < N; c++) {
     if (hydro.water[c] === OCEAN) {
@@ -98,10 +99,16 @@ export function classifyBiomes(
     else if (t < 5) b = m + jitter < 0.22 ? B.TUNDRA : B.TAIGA;
     else if (t < 19) {
       const mm = m + jitter;
-      b = mm < 0.13 ? B.DESERT : mm < 0.27 ? B.STEPPE : mm < 0.45 - forest * 0.2 ? B.GRASSLAND : mm < 0.78 ? B.TEMPERATE_FOREST : B.TEMPERATE_RAINFOREST;
+      // Model 2: a narrower dry end and a broader band of grassland before the forest begins.
+      b = v2
+        ? mm < 0.1 ? B.DESERT : mm < 0.22 ? B.STEPPE : mm < 0.55 - forest * 0.2 ? B.GRASSLAND : mm < 0.8 ? B.TEMPERATE_FOREST : B.TEMPERATE_RAINFOREST
+        : mm < 0.13 ? B.DESERT : mm < 0.27 ? B.STEPPE : mm < 0.45 - forest * 0.2 ? B.GRASSLAND : mm < 0.78 ? B.TEMPERATE_FOREST : B.TEMPERATE_RAINFOREST;
     } else {
       const mm = m + jitter;
-      b = mm < 0.2 ? B.DESERT : mm < 0.38 - forest * 0.15 ? B.SAVANNA : mm < 0.68 ? B.TROPICAL_FOREST : B.RAINFOREST;
+      // Model 2: a band of tropical grassland between the desert and the savanna.
+      b = v2
+        ? mm < 0.14 ? B.DESERT : mm < 0.26 ? B.GRASSLAND : mm < 0.4 - forest * 0.15 ? B.SAVANNA : mm < 0.68 ? B.TROPICAL_FOREST : B.RAINFOREST
+        : mm < 0.2 ? B.DESERT : mm < 0.38 - forest * 0.15 ? B.SAVANNA : mm < 0.68 ? B.TROPICAL_FOREST : B.RAINFOREST;
     }
 
     // Wetlands: low, flat ground that is wet or soaked by a large river nearby.
@@ -119,7 +126,7 @@ export function classifyBiomes(
         }
       }
       const wet = m + (riverNear > 4 ? 0.25 : riverNear > 1.5 ? 0.12 : 0) + (lakeNear ? 0.2 : 0);
-      if (wet > 0.72 && fbm(noise, x * s * 14 + 40, y * s * 14, 2) > -0.05) b = B.WETLAND;
+      if (wet > (v2 ? 0.8 : 0.72) && fbm(noise, x * s * 14 + 40, y * s * 14, 2) > -0.05) b = B.WETLAND;
     }
     if (locks && locks[c] >= 2 && locks[c] - 2 > B.LAKE) b = (locks[c] - 2) as BiomeId;
     out[c] = override && override[c] !== NO_OVERRIDE ? override[c] : b;

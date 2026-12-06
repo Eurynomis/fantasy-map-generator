@@ -1,6 +1,6 @@
 import { B } from '../gen/biomes';
 import type { World } from '../gen/world';
-import { gradient, hexToRgb, mix, type RGB } from './color';
+import { deltaE, gradient, hexToRgb, mix, type RGB } from './color';
 
 export type LandColoring = 'biome' | 'height';
 
@@ -79,6 +79,8 @@ export interface MapStyle {
   political: {
     palette: string[];
     fillAlpha: number;
+    /** Per palette colour, a factor on every wash strength (realm wash, fief wash, border band): 1 where absent. Evens out colours that show less over the land. */
+    gain?: number[];
     /** Strength of the wash in the Fiefs mode (the shades must stay apart, so a little stronger than the realms'). */
     fiefAlpha: number;
     /** Soft inner band along borders. */
@@ -302,6 +304,25 @@ const P_ROCK = hexToRgb('#cbb999');
 const P_SNOW = hexToRgb('#f4efe2');
 const P_SAND = hexToRgb('#eedfb0');
 
+/** Hues the land never has (no olive, ochre or brown: those are the grass, the desert and the hills), and saturated enough to stay apart from the parchment. */
+const VINTAGE_PALETTE = ['#b83a30', '#3f6db0', '#d6761a', '#7a4a9c', '#37a39b', '#cf4f86', '#9c2f55', '#33489a', '#4f9bbd', '#a35cc0'];
+
+/** The ground of the Vintage map under the realm wash: parchment, grass, steppe, desert, hills and forest. */
+export const VINTAGE_LAND: RGB[] = ['#f2ece0', '#dcd4b6', '#c6c59c', '#e4d5a3', '#dfd6a4', '#cbc89a', '#bcc093', '#efd9a1', '#e6d39d', '#c4c3a2', '#d6c9aa', '#e2d2a6', '#d3c29c'].map(hexToRgb);
+
+/**
+ * Factors that bring every palette colour's wash to the same visibility. A light, low-chroma colour (orange, teal, pale blue)
+ * moves the colour of the ground less than a dark one at the same strength, so it reads paler on the map. Each factor is the
+ * ΔE the best colours reach at `alpha` over `land`, divided by this colour's own, kept between 1 and `max`.
+ */
+export function washGains(palette: string[], alpha: number, land: RGB[], target: number, max: number): number[] {
+  return palette.map((hex) => {
+    const c = hexToRgb(hex);
+    const mean = land.reduce((sum, l) => sum + deltaE(l, mix(l, c, alpha)), 0) / land.length;
+    return Math.round(Math.min(max, Math.max(1, target / mean)) * 100) / 100;
+  });
+}
+
 export const VINTAGE: MapStyle = {
   id: 'vintage',
   name: 'Vintage',
@@ -355,8 +376,9 @@ export const VINTAGE: MapStyle = {
   political: {
     // Hues the land never has (no olive, ochre or brown: those are the grass, the desert and the hills),
     // and saturated enough to stay apart from the parchment under the wash.
-    palette: ['#b83a30', '#3f6db0', '#d6761a', '#7a4a9c', '#37a39b', '#cf4f86', '#9c2f55', '#33489a', '#4f9bbd', '#a35cc0'],
+    palette: VINTAGE_PALETTE,
     fillAlpha: 0.17,
+    gain: washGains(VINTAGE_PALETTE, 0.17, VINTAGE_LAND, 12.5, 1.7),
     fiefAlpha: 0.4,
     bandAlpha: 0.17,
     bandWidth: 8,

@@ -435,6 +435,23 @@ export function planAddHouse(world: World, kingdomId: number): HousePlan {
   return { ok: true, seat, donor };
 }
 
+/** How many vassal houses of the realm have a rank the user set (the ones "all automatic" would change). */
+export function manualRankCount(world: World, kingdomId: number): number {
+  return (world.political.houses ?? []).filter((h) => h.kingdom === kingdomId && !h.royal && h.tierSet).length;
+}
+
+/**
+ * Hand every vassal house of a realm back to automatic rank: the ranks are worked out again from the weight of each fief
+ * (Duke heaviest … Baron lightest) and nothing the user set stays. Returns how many houses were on a manual rank.
+ */
+export function autoRanks(world: World, kingdomId: number): number {
+  const set = (world.political.houses ?? []).filter((h) => h.kingdom === kingdomId && !h.royal && h.tierSet);
+  if (!set.length) return 0;
+  for (const h of set) delete h.tierSet;
+  refreshTerritory(world); // retarget runs assignTiers over every house without a manual rank
+  return set.length;
+}
+
 /**
  * Found a new fief in a realm (see `planAddHouse`): a new house seated at the biggest free town of the realm's biggest
  * divisible fief, with a rank by the weight of the land it gets. Null (nothing changed) when the plan says no.

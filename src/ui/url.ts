@@ -20,6 +20,7 @@ export function writeHash(p: MapParams, style: string): string {
     kingdoms: String(p.kingdoms),
     settlements: String(p.settlementDensity),
     ...(p.autoLakes === false ? { lakes: '0' } : {}),
+    ...(p.climateModel === 2 ? { cm: '2' } : {}),
     style,
   }).toString();
 }
@@ -47,6 +48,8 @@ export function readHash(hash: string): { params: MapParams | null; style: strin
       kingdoms: Math.round(num('kingdoms', DEFAULT_PARAMS.kingdoms, 1, 16)),
       settlementDensity: num('settlements', DEFAULT_PARAMS.settlementDensity, 0.2, 2.5),
       autoLakes: q.get('lakes') !== '0',
+      // A link without it is an older map: it keeps the original climate.
+      ...(q.get('cm') === '2' ? { climateModel: 2 as const } : {}),
     },
     style,
   };

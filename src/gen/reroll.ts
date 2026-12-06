@@ -49,7 +49,11 @@ export function rerollNatural(input: World, o: RerollOptions): { world: World; p
   // Not keeping: the painted biomes and the hand-shaped ground are forgotten before anything is drawn again.
   const world: World = keep ? input : { ...input, biomeOverride: new Uint8Array(input.biomeOverride.length).fill(NO_OVERRIDE), sculpt: undefined };
   const params = { ...world.params };
-  if (o.climate) params.climateRoll = (params.climateRoll ?? 0) + 1;
+  if (o.climate) {
+    params.climateRoll = (params.climateRoll ?? 0) + 1;
+    // A climate re-roll is a new climate, so it moves an older map onto the current model.
+    params.climateModel = 2;
+  }
   if (o.tuning) {
     const t = normalizeTuning(o.tuning);
     if (t) params.tuning = t;

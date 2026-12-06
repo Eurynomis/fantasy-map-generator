@@ -216,6 +216,7 @@ function readParams(v: unknown): MapParams {
     // Stored only when off (the default is on), so older files round-trip unchanged.
     ...(p.autoLakes === false ? { autoLakes: false } : {}),
     ...tuningField(p.tuning),
+    ...(p.climateModel === 2 ? { climateModel: 2 as const } : {}),
     ...(typeof p.climateRoll === 'number' && Number.isInteger(p.climateRoll) && p.climateRoll > 0 && p.climateRoll < 1e6 ? { climateRoll: p.climateRoll } : {}),
   };
 }

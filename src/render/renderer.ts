@@ -1058,7 +1058,7 @@ export class Renderer {
         for (const f of this.fiefGeom.fills) {
           const k = world.political.kingdoms[f.kingdom];
           if (!k) continue;
-          ctx.fillStyle = rgbToCss(fiefShade(hexToRgb(pol.palette[k.color % pol.palette.length]), f.slot), pol.fiefAlpha);
+          ctx.fillStyle = rgbToCss(fiefShade(hexToRgb(pol.palette[k.color % pol.palette.length]), f.slot), Math.min(1, pol.fiefAlpha * (pol.gain?.[k.color % pol.palette.length] ?? 1)));
           ctx.fill(f.path, 'evenodd');
         }
       }
@@ -1066,15 +1066,16 @@ export class Renderer {
         const k = world.political.kingdoms[sh.id];
         if (!k) continue;
         const color = hexToRgb(pol.palette[k.color % pol.palette.length]);
+        const gain = pol.gain?.[k.color % pol.palette.length] ?? 1;
         if (L.political && this.politicalMode !== 'off') {
           if (!fiefWash) {
-            ctx.fillStyle = rgbToCss(color, pol.fillAlpha);
+            ctx.fillStyle = rgbToCss(color, Math.min(1, pol.fillAlpha * gain));
             ctx.fill(sh.path, 'evenodd');
           }
           // Inner colour band hugging the border.
           ctx.save();
           ctx.clip(sh.path, 'evenodd');
-          ctx.strokeStyle = rgbToCss(color, pol.bandAlpha);
+          ctx.strokeStyle = rgbToCss(color, Math.min(1, pol.bandAlpha * gain));
           // Stacked strokes, each narrower than the last: densest on the border, fading inwards.
           const layers = pol.bandLayers ?? 1;
           for (let n = 0; n < layers; n++) {

@@ -9,6 +9,8 @@ import {
   findSettlement,
   foundKingdom,
   planAddHouse,
+  autoRanks,
+  manualRankCount,
   moveTownToFief,
   realmHouses,
   refreshTerritory,
@@ -532,7 +534,11 @@ export class Inspector {
     const plan = planAddHouse(w, kingdomId);
     add.disabled = !plan.ok;
     add.title = plan.ok ? 'Carve a new fief out of the realm’s biggest fief that has a free town, seated at that town' : plan.reason;
-    head.append(title, add);
+    const manual = manualRankCount(w, kingdomId);
+    const auto = button('Set all ranks to automatic', () => this.edit(`Automatic ranks for ${k.name}`, () => autoRanks(this.doc.world, kingdomId)));
+    auto.disabled = manual === 0;
+    auto.title = manual === 0 ? 'Every house already has an automatic rank' : 'Work every house’s rank out again from the weight of its fief, dropping the ranks you set by hand. One undo step';
+    head.append(title, add, auto);
     box.append(head);
     if (!plan.ok) {
       const why = document.createElement('div');
@@ -1072,8 +1078,24 @@ export class Inspector {
   }
 
   private moveTo(x: number, y: number): void {
-    this.el.style.left = `${Math.max(8, x)}px`;
-    this.el.style.top = `${Math.max(8, y)}px`;
+    let left = Math.max(8, x);
+    let top = Math.max(8, y);
+    // The panel toggle floats over the top left of the map (on a phone, where the panel is a drawer, it is always
+    // there): a card's title and close button must not end up under it, so slide the card clear of it.
+    const tog = document.getElementById('btn-panel')?.getBoundingClientRect();
+    const parent = this.el.parentElement?.getBoundingClientRect();
+    if (tog && parent && tog.width > 0) {
+      const w = this.el.offsetWidth;
+      const h = this.el.offsetHeight;
+      const t = { l: tog.left - parent.left, r: tog.right - parent.left, t: tog.top - parent.top, b: tog.bottom - parent.top };
+      const hits = left < t.r + 6 && left + w > t.l - 6 && top < t.b + 6 && top + h > t.t - 6;
+      if (hits) {
+        if (t.r + 8 + w <= parent.width - 8) left = t.r + 8;
+        else top = Math.min(t.b + 8, Math.max(8, parent.height - h - 8));
+      }
+    }
+    this.el.style.left = `${left}px`;
+    this.el.style.top = `${top}px`;
   }
 
   /** Screen box of what the open card edits and must not cover: an area name's whole curve, with room for its grips. */

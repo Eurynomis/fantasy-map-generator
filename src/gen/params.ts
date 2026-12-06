@@ -19,6 +19,13 @@ export interface MapParams {
   autoLakes?: boolean;
   /** How many times the climate was re-rolled on this coastline (0 or absent: the seed's own). */
   climateRoll?: number;
+  /**
+   * Which climate model the map uses. Absent: the original one, kept so that saved maps, share links and
+   * every older seed come out exactly as they always did. 2: moisture fades with distance in km and is
+   * recycled by vegetation, so deserts take a smaller share and grassland a larger one. Only new maps
+   * (Generate, a new link, Re-roll climate) get 2; nothing upgrades a saved map by itself.
+   */
+  climateModel?: 2;
   /** Re-roll sliders (see Tuning). Absent: every slider at its neutral middle, nothing changes. */
   tuning?: Tuning;
 }
@@ -78,6 +85,9 @@ export const SIZE_PRESETS: readonly SizePreset[] = [
   { id: 'wide', label: 'Wide — 896 × 448', width: 896, height: 448 },
   { id: 'huge', label: 'Huge — 1024 × 683', width: 1024, height: 683 },
 ];
+
+/** What every map started from the UI carries on top of DEFAULT_PARAMS (see MapParams.climateModel). */
+export const NEW_MAP_PARAMS = { climateModel: 2 } as const;
 
 export const DEFAULT_PARAMS: Omit<MapParams, 'seed'> = {
   width: 576,

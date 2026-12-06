@@ -18,7 +18,7 @@ import { BIOMES } from './gen/biomes';
 import { BAND_LABEL, bandOf } from './gen/heightmap';
 import { LAKE, LAND, OCEAN } from './gen/hydrology';
 import { cultureById } from './gen/names';
-import { DEFAULT_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, normalizeTuning, type MapParams, type Tuning } from './gen/params';
+import { DEFAULT_PARAMS, NEW_MAP_PARAMS, METERS_PER_UNIT_LAND, METERS_PER_UNIT_SEA, SIZE_PRESETS, normalizeTuning, type MapParams, type Tuning } from './gen/params';
 import { generateTitle, placeholderWorld, type World } from './gen/world';
 import { GRID_KM, notesOf, type GridType, type Notes } from './gen/notes';
 import { buildHelp, runGuide, shouldShowGuide } from './ui/help';
@@ -84,7 +84,7 @@ const store = {
 const fromHash = readHash(location.hash);
 const renderer = new Renderer(canvas, styleById(fromHash.style ?? store.get('fmg.style') ?? 'vintage'));
 renderer.roadsJob = runRoadsJob;
-const initialParams: MapParams = fromHash.params ?? { seed: randomSeed(), ...DEFAULT_PARAMS };
+const initialParams: MapParams = fromHash.params ?? { seed: randomSeed(), ...DEFAULT_PARAMS, ...NEW_MAP_PARAMS };
 // A cheap empty world stands in until the first real one arrives from the worker.
 // A cheap stand-in until the first world arrives from the worker.
 const doc = new MapDoc(placeholderWorld(initialParams));
@@ -315,6 +315,7 @@ function readControls(): MapParams {
     kingdoms: Number(inKingdoms.value),
     settlementDensity: Number(inSettlements.value),
     autoLakes: inAutoLakes.checked,
+    ...NEW_MAP_PARAMS,
   };
 }
 

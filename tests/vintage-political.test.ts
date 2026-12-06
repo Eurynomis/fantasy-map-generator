@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { hexToRgb } from '../src/render/color';
+import { deltaE, hexToRgb, mix } from '../src/render/color';
 
-import { VINTAGE, VIVID } from '../src/render/style';
+import { VINTAGE, VINTAGE_LAND, VIVID, washGains } from '../src/render/style';
 
 /** The land of the Vintage map: its parchment ground, grass, steppe, desert, hills and forest, as laid under the wash. */
 const LAND = ['#f2ece0', '#dcd4b6', '#c6c59c', '#e4d5a3', '#dfd6a4', '#cbc89a', '#bcc093', '#efd9a1', '#e6d39d', '#c4c3a2', '#d6c9aa', '#e2d2a6', '#d3c29c'].map(hexToRgb);
@@ -49,5 +49,29 @@ describe('Vintage realm colours', () => {
 
   it('the realm border is firmer than before', () => {
     expect(VINTAGE.political.border.width).toBeGreaterThanOrEqual(0.5);
+  });
+
+  /** How far each palette colour's wash moves the land's colour, as the eye sees it (mean ΔE over the land, at the strength the map draws it). */
+  const visibility = (gains: number[] | undefined) =>
+    VINTAGE.political.palette.map((hex, i) => {
+      const alpha = VINTAGE.political.fillAlpha * (gains?.[i] ?? 1);
+      return VINTAGE_LAND.reduce((sum, l) => sum + deltaE(l, mix(l, hexToRgb(hex), alpha)), 0) / VINTAGE_LAND.length;
+    });
+
+  it('without the gains the light colours (orange, teal, pale blue) are plainly paler: the Khanate problem', () => {
+    const v = visibility(undefined);
+    expect(Math.max(...v) / Math.min(...v)).toBeGreaterThan(1.4);
+  });
+
+  it('with the gains every colour is about as visible as every other, and none is faint', () => {
+    expect(VINTAGE.political.gain).toHaveLength(VINTAGE.political.palette.length);
+    const v = visibility(VINTAGE.political.gain);
+    expect(Math.min(...v)).toBeGreaterThan(11);
+    expect(Math.max(...v) / Math.min(...v)).toBeLessThan(1.2);
+  });
+
+  it('no colour is washed so hard that it hides the land', () => {
+    for (const g of VINTAGE.political.gain!) expect(VINTAGE.political.fillAlpha * g).toBeLessThan(0.3);
+    expect(washGains(['#000000'], 0.17, VINTAGE_LAND, 12.5, 1.7)[0]).toBe(1); // a colour that is already strong is left alone
   });
 });

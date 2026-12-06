@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MapDoc } from '../src/edit/history';
-import { addHouse, planAddHouse, realmHouseCapacity, refreshTerritory } from '../src/edit/political-edit';
+import { addHouse, autoRanks, manualRankCount, planAddHouse, realmHouseCapacity, refreshTerritory } from '../src/edit/political-edit';
 import { assignTiers, fiefMetrics, houseCapacity, type House } from '../src/gen/houses';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { GOV_TITLES, GOVERNMENT_IDS, governmentOf, legacyTier } from '../src/gen/realm-info';
@@ -224,5 +224,48 @@ describe('older files', () => {
     const back = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(w))));
     const got = back.world.political.houses!.find((o) => o.id === h.id)!;
     expect([got.tier, got.tierSet]).toEqual([1, true]);
+  });
+});
+
+describe('set all ranks to automatic', () => {
+  const realm = (w: World) => realmsWithVassals(w)[0];
+
+  it('drops every hand-set rank in the realm and works them out from the weights again, as one undo step', () => {
+    const doc = new MapDoc(fresh());
+    const k = realm(doc.world);
+    const mine = vassals(doc.world, k.id);
+    const auto = mine.map((h) => h.tier);
+    doc.begin();
+    for (const h of mine) {
+      h.tier = 4 - (h.tier ?? 0);
+      h.tierSet = true;
+    }
+    doc.commit('Set ranks', { kind: 'political' });
+    expect(manualRankCount(doc.world, k.id)).toBe(mine.length);
+    const otherRealm = doc.world.political.kingdoms.find((q) => q.id !== k.id && vassals(doc.world, q.id).length)!;
+    const o = vassals(doc.world, otherRealm.id)[0];
+    doc.begin();
+    o.tier = 0;
+    o.tierSet = true;
+    doc.commit('Set one elsewhere', { kind: 'political' });
+
+    doc.begin();
+    expect(autoRanks(doc.world, k.id)).toBe(mine.length);
+    doc.commit('Automatic ranks', { kind: 'political' });
+    const now = vassals(doc.world, k.id);
+    expect(now.some((h) => h.tierSet)).toBe(false);
+    expect(now.map((h) => h.tier)).toEqual(auto); // back to what the weights give
+    expect(manualRankCount(doc.world, k.id)).toBe(0);
+    // Another realm's hand-set rank is untouched.
+    expect(vassals(doc.world, otherRealm.id).find((h) => h.id === o.id)!.tierSet).toBe(true);
+
+    doc.undo();
+    expect(manualRankCount(doc.world, k.id)).toBe(mine.length); // one step brings all of them back
+  });
+
+  it('does nothing when no rank was set by hand', () => {
+    const w = fresh();
+    const k = realm(w);
+    expect(autoRanks(w, k.id)).toBe(0);
   });
 });

@@ -183,6 +183,11 @@ function* baseTerritorySteps(natural: NaturalWorld, kingdoms: Political['kingdom
   return territory;
 }
 
+/** Are the realms without painted claims for this ground already known (so the next `retarget` skips working them out)? */
+export function territoryReady(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>): boolean {
+  return territoryMemo !== null && territoryMemo.sig === territorySig(natural, political.kingdoms, political.settlements);
+}
+
 /**
  * Work out the realms without painted claims in the background (a few ms at a time), so that `retarget` finds them
  * ready when a painting stroke ends. Dropped when `retarget` runs, whatever state it was in.

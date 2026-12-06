@@ -327,4 +327,60 @@ describe('a political edit', () => {
     r.rebuildPolitical();
     expect(p.polSlicer.active).toBe(false);
   });
+
+  it('tells a caller when the frame with the new outlines goes up, just before it does, and not for an earlier frame', async () => {
+    const { r, p } = shown();
+    p.polSlicer.opts.budget = 0;
+    const seen: { inFrameJob: boolean; rebuilding: boolean }[] = [];
+    // `inFrameJob`: the frame is still being finished, so the old one is still what is on show.
+    r.afterPoliticalFrame(() => seen.push({ inFrameJob: p.frameJob !== null, rebuilding: p.polSlicer.active }));
+    r.rebuildPoliticalSliced();
+    // A frame that goes up now still has the old outlines: not the one waited for.
+    expect((r as unknown as { flushFrameWaiters(): boolean }).flushFrameWaiters()).toBe(false);
+    expect(seen).toHaveLength(0);
+    // A frame for a moved camera while the outlines are still being made is not the one waited for.
+    r.camera = { ...r.camera, x: r.camera.x - 10 };
+    r.draw();
+    await vi.waitFor(() => expect(seen).toHaveLength(1), { timeout: 5000 });
+    expect(seen[0]).toEqual({ inFrameJob: true, rebuilding: false });
+    await settledFrame(p);
+    r.requestDraw(true);
+    r.draw();
+    await settledFrame(p);
+    expect(seen).toHaveLength(1); // once
+  });
+
+  it('keeps the tool overlay (a painted wash, the brush ring) up over the stale frame while the new one is drawn', async () => {
+    const { r, p } = shown();
+    const overlay = vi.fn();
+    r.toolOverlay = overlay;
+    r.requestDraw(true);
+    r.draw();
+    expect(p.frameJob).not.toBeNull();
+    const n = overlay.mock.calls.length;
+    expect(n).toBeGreaterThan(0); // drawn as the job starts
+    r.requestOverlay(); // the pointer moved
+    r.draw();
+    expect(overlay.mock.calls.length).toBeGreaterThan(n);
+    await settledFrame(p);
+  });
+
+  it('runs a waiter for the whole-map image when it is ready, at once if it already is, and not while a change is pending', async () => {
+    const { r, p } = shown();
+    const ready = vi.fn();
+    r.requestDraw(true); // drops the image
+    r.whenWorldCacheReady(ready);
+    expect(ready).not.toHaveBeenCalled();
+    r.draw();
+    await settledFrame(p);
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(1), { timeout: 8000 }); // the idle job built it
+    const again = vi.fn();
+    r.whenWorldCacheReady(again);
+    expect(again).toHaveBeenCalledTimes(1);
+    r.requestDraw();
+    const later = vi.fn();
+    r.whenWorldCacheReady(later);
+    expect(later).not.toHaveBeenCalled();
+  });
 });
+

@@ -229,6 +229,9 @@ export class Renderer {
   /** The content changed, but the last frame can stand in while the new one is drawn in slices. */
   private softDirty = false;
   private cacheWaiters: (() => void)[] = [];
+  /** Counts the rebuilds of realm and fief outlines, so a caller can wait for a frame that shows the new ones. */
+  private politicalGen = 0;
+  private frameWaiters: { minGen: number; f: () => void }[] = [];
   /** The sharp frame being drawn in slices, and the camera it is for. */
   private frameJob: { cam: Camera } | null = null;
   /** The whole-map image is being drawn in slices. */
@@ -403,6 +406,7 @@ export class Renderer {
   }
 
   private afterPolitical(soft = false): void {
+    this.politicalGen++;
     this.refreshRoads();
     // Draw the pictures of this map's settlements while the page is idle, before anyone zooms in.
     const sym = this.style.symbols;
@@ -871,7 +875,10 @@ export class Renderer {
     if (this.frameJob) {
       // A sharp frame for this view is being drawn in slices; its last slice shows it.
       const j = this.frameJob.cam;
-      if (j.x === c.x && j.y === c.y && j.zoom === c.zoom && !this.dirty) return;
+      if (j.x === c.x && j.y === c.y && j.zoom === c.zoom && !this.dirty) {
+        if (!this.interacting) this.overlayOverStale();
+        return;
+      }
       this.abortSlices();
     }
     const stale = this.softDirty;
@@ -891,6 +898,7 @@ export class Renderer {
       this.softDirty = false;
       this.drawFull();
       this.saveSnapshot();
+      if (this.flushFrameWaiters()) this.requestOverlay();
       if (!this.worldCache) this.scheduleWorldCache();
     }
   }
@@ -1033,6 +1041,31 @@ export class Renderer {
     } finally {
       this.cacheBusy = false;
     }
+  }
+
+  /**
+   * Run `f` just before the first frame that shows the next rebuild of realm and fief outlines goes up (or, when a
+   * rebuild is not under way, the next frame). Until then the page shows the last frame, so a caller that painted
+   * something on top of it keeps that on show and takes it away in `f`.
+   */
+  afterPoliticalFrame(f: () => void): void {
+    this.frameWaiters.push({ minGen: this.politicalGen + 1, f });
+  }
+
+  private flushFrameWaiters(): boolean {
+    if (!this.frameWaiters.length) return false;
+    const ready = this.frameWaiters.filter((w) => this.politicalGen >= w.minGen);
+    if (!ready.length) return false;
+    this.frameWaiters = this.frameWaiters.filter((w) => !ready.includes(w));
+    for (const w of ready) w.f();
+    return true;
+  }
+
+  /** The tool overlay (brush ring, a painted wash) over the cleared map canvas, while a frame is being drawn in slices. */
+  private overlayOverStale(): void {
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.drawToolOverlay();
   }
 
   /** Run `f` once the whole-map image is ready (so a picture of the map can be cut from it cheaply). */
@@ -1183,6 +1216,7 @@ export class Renderer {
     this.pendingRegion = null;
     this.softDirty = false;
     this.gestureFrame(s);
+    this.overlayOverStale();
     this.frameJob = { cam };
     this.slicer.start({
       steps: this.frameSteps(cam),
@@ -1244,6 +1278,7 @@ export class Renderer {
     }
     this.publishOverlay(overlay);
     this.publishFrame(overlay.placed, dpr);
+    this.flushFrameWaiters();
     this.blit(() => this.ctx.drawImage(layer!, 0, 0));
     this.saveSnapshot();
   }

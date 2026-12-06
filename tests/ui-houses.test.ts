@@ -211,6 +211,7 @@ describe('the Fiefs layer', () => {
 /** Paint realm in fief mode on a canvas stand-in. */
 function paintSetup() {
   document.body.replaceChildren();
+  const frames: (() => void)[] = [];
   const doc = new MapDoc(structuredClone(world));
   const canvas = document.createElement('canvas');
   document.body.append(canvas);
@@ -235,6 +236,8 @@ function paintSetup() {
     requestOverlay() {},
     requestDraw() {},
     previewTerrain() {},
+    // The page redraws the borders a little at a time: this stand-in lets a test decide when that frame is shown.
+    afterPoliticalFrame: (f: () => void) => void frames.push(f),
   } as unknown as Renderer;
   const toasts: string[] = [];
   const host: ToolHost = {
@@ -260,7 +263,7 @@ function paintSetup() {
   attachCamera(renderer, tools.hooks());
   const fire = (type: string, x: number, y: number) =>
     canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true }));
-  return { doc, tools, bar, toasts, fire };
+  return { doc, tools, bar, toasts, fire, frames };
 }
 
 describe('Paint realm, fief mode', () => {
@@ -340,3 +343,32 @@ describe('Paint realm, fief mode', () => {
     expect(doc.world.fiefClaims?.some((v) => v)).toBe(true);
   });
 });
+
+describe('the painted cells while the borders are rebuilt', () => {
+  const stroke = (setup: ReturnType<typeof paintSetup>) => {
+    const { doc, tools, bar, fire } = setup;
+    tools.setTool('realm');
+    tools.size = 9;
+    const w = doc.world;
+    const k = w.political.kingdoms[0];
+    const cap = w.political.settlements.find((o) => o.id === k.capital)!;
+    const other = w.political.kingdoms[1].id;
+    tools.realmId = other;
+    [...bar.querySelectorAll<HTMLButtonElement>('.realm-chips button')].find((b) => b.getAttribute('aria-pressed') === 'true')?.click();
+    fire('pointerdown', cap.x * 4 + 24, cap.y * 4);
+    fire('pointermove', cap.x * 4 + 60, cap.y * 4 + 8);
+    fire('pointerup', cap.x * 4 + 60, cap.y * 4 + 8);
+    return tools as unknown as { realmWash: Path2D | null };
+  };
+
+  it('stay on show as a wash until the frame with the new borders is up, then go', () => {
+    const setup = paintSetup();
+    const t = stroke(setup);
+    expect(setup.doc.canUndo).toBe(true); // it did paint
+    expect(setup.frames).toHaveLength(1);
+    expect(t.realmWash).not.toBeNull(); // the frame on show is still the old one: its borders would undo the stroke
+    setup.frames[0]();
+    expect(t.realmWash).toBeNull();
+  });
+});
+

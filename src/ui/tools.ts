@@ -805,6 +805,7 @@ export class Tools {
     this.active = true;
     if (this.tool === 'realm') {
       doc.begin();
+      this.realmWash = null;
       // While the stroke goes on, the realms without painted land are worked out beside it (the end of the stroke needs them).
       primeTerritory(doc.world, doc.world.political);
       this.lastDab = null;
@@ -1568,12 +1569,24 @@ export class Tools {
 
   private finishRealm(): void {
     const { doc } = this.host;
-    this.realmWash = null;
+    const wash = this.realmWash;
     // Towns follow the land they stand on, and borders are worked out with the painted ones laid over.
     refreshTerritory(doc.world);
     const erasing = this.realmMode === 'realm' && this.realmTarget() < 0;
     const label = this.realmMode === 'fief' ? 'Paint fief' : erasing ? 'Remove realm land' : 'Paint realm';
-    if (!doc.commit(label, { kind: 'political' })) doc.cancel();
+    // The painted cells stay on show as the wash until a frame with the new borders replaces the old one: the borders are
+    // rebuilt a little at a time, and meanwhile the last frame (from before the stroke) is what the page shows.
+    const clearWash = () => {
+      if (this.realmWash === wash) this.realmWash = null;
+      this.host.renderer.requestOverlay();
+    };
+    if (wash) {
+      this.host.renderer.afterPoliticalFrame(clearWash); // before the commit: it starts the rebuild
+      window.setTimeout(clearWash, 8000); // never leave it up if no frame comes
+    }
+    const changed = doc.commit(label, { kind: 'political' });
+    if (!changed) doc.cancel();
+    if (!changed || !wash) clearWash();
     if (this.realmSkipped) this.host.toast('A capital keeps its own ground. To move a capital, change another town into one.');
     else if (this.fiefOther) this.host.toast('A fief stays inside its own realm. Land of other realms was left alone; switch to Realm borders to move them.');
     else if (this.fiefSeat) this.host.toast('A house keeps the ground its seat stands on.');

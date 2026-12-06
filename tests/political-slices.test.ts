@@ -3,7 +3,7 @@ import { drain } from '../src/core/slices';
 import { paintClaims } from '../src/edit/political-edit';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { computeTerritory } from '../src/gen/political';
-import { generateWorld, primeTerritory, retarget, type World } from '../src/gen/world';
+import { generateWorld, primeTerritory, retarget, territoryReady, type World } from '../src/gen/world';
 import { buildFiefsSteps } from '../src/render/fiefs';
 import { buildKingdomShapesSteps } from '../src/render/political';
 
@@ -77,8 +77,8 @@ describe('the realms without painted land are remembered between retargets', () 
   it('are ready when a stroke ends if they were being worked out beside the stroke', async () => {
     const w = fresh();
     primeTerritory(w, w.political);
-    // Let the background job run to its end (slices of a few ms between tasks).
-    await new Promise((res) => setTimeout(res, 800));
+    expect(territoryReady(w, w.political)).toBe(false); // not at once: it takes slices of a few ms
+    await vi.waitFor(() => expect(territoryReady(w, w.political)).toBe(true), { timeout: 20000 });
     const spy = vi.fn();
     const orig = w.political.kingdoms.map((k) => k.expansion);
     // Anything that reads expansion more than the fingerprint does means the realms were computed again.

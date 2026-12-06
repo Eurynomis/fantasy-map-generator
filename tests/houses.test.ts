@@ -17,7 +17,7 @@ import {
   resetFiefClaims,
   setSettlementKind,
 } from '../src/edit/political-edit';
-import { domainName, fiefCount, houseArms, leaderLine, rankTitle, ranksBySize, type House } from '../src/gen/houses';
+import { domainName, fiefCount, houseArms, leaderLine, rankTitle, type House } from '../src/gen/houses';
 import { armsKey } from '../src/gen/heraldry';
 import { LAND } from '../src/gen/hydrology';
 import { DEFAULT_PARAMS } from '../src/gen/params';
@@ -133,10 +133,10 @@ describe('fiefs and noble houses of a generated map', () => {
 });
 
 describe('titles follow the government', () => {
-  it('Duke / Count / Baron for kings, Emir / Bey for sultans, Daimyo for shoguns, Chieftain for tribes', () => {
-    const t = (g: (typeof GOVERNMENT_IDS)[number], rank: 0 | 1 | 2) => rankTitle({ name: 'X', culture: 'saxon', government: g }, { rank });
-    expect([t('kingdom', 0), t('kingdom', 1), t('kingdom', 2)]).toEqual(['Duke', 'Count', 'Baron']);
-    expect([t('sultanate', 0), t('sultanate', 1)]).toEqual(['Emir', 'Bey']);
+  it('Duke > Marquess > Count > Viscount > Baron for kings, their own five ranks for sultans, shoguns and tribes', () => {
+    const t = (g: (typeof GOVERNMENT_IDS)[number], tier: number) => rankTitle({ name: 'X', culture: 'saxon', government: g }, { tier });
+    expect([0, 1, 2, 3, 4].map((i) => t('kingdom', i))).toEqual(['Duke', 'Marquess', 'Count', 'Viscount', 'Baron']);
+    expect([1, 2, 3].map((i) => t('sultanate', i))).toEqual(['Emir', 'Bey', 'Agha']);
     expect(t('shogunate', 1)).toBe('Daimyo');
     expect(t('clans', 1)).toBe('Chieftain');
     expect(t('tribalConfederation', 1)).toBe('Chieftain');
@@ -144,7 +144,9 @@ describe('titles follow the government', () => {
     expect(rankTitle({ name: 'X', culture: 'saxon', government: 'empire' }, { royal: true })).toBe('Emperor');
     for (const g of GOVERNMENT_IDS) {
       expect(GOV_TITLES[g].ladder.every(Boolean), g).toBe(true);
-      expect(new Set(GOV_TITLES[g].ladder).size, `${g} ladder`).toBeGreaterThanOrEqual(2);
+      expect(GOV_TITLES[g].ladder, g).toHaveLength(5);
+      expect(GOV_TITLES[g].domain, g).toHaveLength(5);
+      expect(new Set(GOV_TITLES[g].ladder).size, `${g} ladder`).toBe(5);
     }
   });
 
@@ -154,11 +156,9 @@ describe('titles follow the government', () => {
     const h = housesOf(w, 0).find((o) => !o.royal)!;
     const seat = w.political.settlements.find((s) => s.id === h.seat)!;
     k.government = 'sultanate';
-    expect(leaderLine(k, h).startsWith(['Emir', 'Bey', 'Agha'][h.rank ?? 2])).toBe(true);
-    expect(domainName(k, h, seat)).toBe(`${GOV_TITLES.sultanate.domain[h.rank ?? 2]} of ${seat.name}`);
+    expect(leaderLine(k, h).startsWith(GOV_TITLES.sultanate.ladder[h.tier!])).toBe(true);
+    expect(domainName(k, h, seat)).toBe(`${GOV_TITLES.sultanate.domain[h.tier!]} of ${seat.name}`);
     expect(domainName(k, { ...h, domain: 'The Marches' }, seat)).toBe('The Marches');
-    expect(ranksBySize(6)).toEqual([0, 0, 1, 1, 2, 2]);
-    expect(ranksBySize(1)).toEqual([0]);
   });
 });
 
@@ -327,7 +327,7 @@ describe('houses in project files', () => {
   it('round-trips edited houses and painted fief borders', async () => {
     const w = fresh();
     const h = housesOf(w, 0).find((o) => !o.royal)!;
-    Object.assign(h, { name: 'Valdren', leader: 'Aldric', rank: 0, domain: 'The Marches', color: 4, notes: 'Loyal to the crown\nuntil winter.', arms: { shape: 'round', division: 'pale', field: ['sable', 'or'], charge: 'axe', chargeTincture: 'argent', count: 1 } });
+    Object.assign(h, { name: 'Valdren', leader: 'Aldric', tier: 0, tierSet: true, domain: 'The Marches', color: 4, notes: 'Loyal to the crown\nuntil winter.', arms: { shape: 'round', division: 'pale', field: ['sable', 'or'], charge: 'axe', chargeTincture: 'argent', count: 1 } });
     paintFiefClaims(w, 100, 90, 6, h.id);
     refreshTerritory(w);
     const back = await deserializeProject(JSON.parse(JSON.stringify(await serializeProject(w))));

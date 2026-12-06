@@ -2,7 +2,7 @@ import { DX4, DY4 } from '../core/grid';
 import { createRng, type Rng } from '../core/random';
 import { LAND } from '../gen/hydrology';
 import { cultureById, NameBook } from '../gen/names';
-import { houseNameBook, MAX_HOUSES_PER_REALM, type House } from '../gen/houses';
+import { fiefMetrics, houseCapacity, houseNameBook, LOWEST_TIER, type House } from '../gen/houses';
 import { cultureFor, generatePolitical, type Kingdom, type Settlement, type SettlementKind } from '../gen/political';
 import { retarget, type World } from '../gen/world';
 
@@ -364,7 +364,7 @@ export function findHouse(world: World, id: number): House | undefined {
 export function realmHouses(world: World, kingdomId: number): House[] {
   return (world.political.houses ?? [])
     .filter((h) => h.kingdom === kingdomId)
-    .sort((a, b) => Number(!!b.royal) - Number(!!a.royal) || (a.rank ?? 2) - (b.rank ?? 2) || a.name.localeCompare(b.name));
+    .sort((a, b) => Number(!!b.royal) - Number(!!a.royal) || (a.tier ?? LOWEST_TIER) - (b.tier ?? LOWEST_TIER) || a.name.localeCompare(b.name));
 }
 
 /** The settlements of a realm that no house holds yet and that can be a seat: towns first, then villages, biggest first. */
@@ -383,20 +383,71 @@ function forgetFiefClaims(world: World, gone: Set<number>): void {
   if (!fc.some((v) => v)) world.fiefClaims = undefined;
 }
 
+/** Land cells and towns of a realm: what its house capacity is worked out from. */
+function realmSize(world: World, kingdomId: number): { land: number; towns: number } {
+  const { territory } = world.political;
+  const water = world.hydro.water;
+  let land = 0;
+  for (let c = 0; c < territory.length; c++) if (territory[c] === kingdomId && water[c] === LAND) land++;
+  const towns = world.political.settlements.filter((s) => s.kingdom === kingdomId && (s.kind === 'town' || s.kind === 'capital')).length;
+  return { land, towns };
+}
+
+/** How many houses the realm can hold now (see `houseCapacity`). */
+export function realmHouseCapacity(world: World, kingdomId: number): number {
+  const { land, towns } = realmSize(world, kingdomId);
+  return houseCapacity(land, towns, world.params);
+}
+
+export type HousePlan = { ok: true; seat: Settlement; donor: House } | { ok: false; reason: string };
+
 /**
- * Found a new fief in a realm: a new house at its biggest town (a village when there is no town) that holds no fief yet.
- * Null when the realm is at the limit or has no place left to sit. Recomputes the fiefs.
+ * Where a new house would go, or why it cannot. The new fief is carved out of the realm's biggest fief (by land,
+ * people and towns) that still has a town holding no fief; its seat is the biggest such town there, so the new fief
+ * always has a town of its own and not just a village or empty ground.
+ */
+export function planAddHouse(world: World, kingdomId: number): HousePlan {
+  const k = world.political.kingdoms[kingdomId];
+  const fief = world.political.fiefTerritory;
+  if (!k || !fief) return { ok: false, reason: 'This realm has no land to divide' };
+  const houses = world.political.houses ?? [];
+  const mine = houses.filter((h) => h.kingdom === kingdomId);
+  if (!mine.length) return { ok: false, reason: 'This realm has no land to divide' };
+  const cap = realmHouseCapacity(world, kingdomId);
+  if (mine.length >= cap) return { ok: false, reason: `A realm of this size has room for at most ${cap} houses` };
+  const { width: W, height: H } = world.params;
+  const taken = new Set(houses.map((h) => h.seat));
+  const free = world.political.settlements.filter((s) => s.kingdom === kingdomId && s.kind === 'town' && !taken.has(s.id));
+  if (!free.length) return { ok: false, reason: 'No town of this realm is free to seat a new house: every town already holds a fief' };
+  const metrics = fiefMetrics({ width: W, height: H, territory: world.political.territory, fief, settlements: world.political.settlements, houses: mine }, true);
+  const byDonor = new Map<number, Settlement[]>();
+  for (const s of free) {
+    const f = fief[s.y * W + s.x];
+    if (f < 0 || !metrics.has(f)) continue;
+    let l = byDonor.get(f);
+    if (!l) byDonor.set(f, (l = []));
+    l.push(s);
+  }
+  const donors = [...byDonor.keys()].sort((a, b) => metrics.get(b)!.weight - metrics.get(a)!.weight || a - b);
+  if (!donors.length) return { ok: false, reason: 'The free towns of this realm lie outside every fief, so there is no fief to divide' };
+  const donor = mine.find((h) => h.id === donors[0])!;
+  const seat = byDonor.get(donor.id)!.sort((a, b) => b.population - a.population || a.id - b.id)[0];
+  return { ok: true, seat, donor };
+}
+
+/**
+ * Found a new fief in a realm (see `planAddHouse`): a new house seated at the biggest free town of the realm's biggest
+ * divisible fief, with a rank by the weight of the land it gets. Null (nothing changed) when the plan says no.
+ * Recomputes the fiefs.
  */
 export function addHouse(world: World, kingdomId: number): House | null {
+  const plan = planAddHouse(world, kingdomId);
+  if (!plan.ok) return null;
   const k = world.political.kingdoms[kingdomId];
-  if (!k) return null;
   const houses = (world.political.houses ??= []);
-  if (houses.filter((h) => h.kingdom === kingdomId).length >= MAX_HOUSES_PER_REALM) return null;
-  const seat = freeSeats(world, kingdomId)[0];
-  if (!seat) return null;
   const book = houseNameBook({ params: world.params, water: world.hydro.water, territory: world.political.territory, settlements: world.political.settlements, kingdoms: world.political.kingdoms }, houses, editRng(world));
   const culture = cultureById(k.culture);
-  const h: House = { id: houses.reduce((m, o) => Math.max(m, o.id), -1) + 1, kingdom: kingdomId, seat: seat.id, name: book.name(culture), leader: book.name(culture), rank: 2 };
+  const h: House = { id: houses.reduce((m, o) => Math.max(m, o.id), -1) + 1, kingdom: kingdomId, seat: plan.seat.id, name: book.name(culture), leader: book.name(culture) };
   houses.push(h);
   refreshTerritory(world);
   return h;

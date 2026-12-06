@@ -103,45 +103,88 @@ export function governmentOf(k: Pick<Kingdom, 'name' | 'culture' | 'government'>
 
 // ------------------------------------------------------------------ courts: who rules, who holds the fiefs
 
-/** A government's court: its ruler's title, three vassal ranks (high to low), what their lands are called. */
+/** How many vassal ranks a court has (high to low). The English ladder: Duke, Marquess, Count, Viscount, Baron. */
+export const TIERS = 5;
+type Five = [string, string, string, string, string];
+
+/** A government's court: its ruler's title, five vassal ranks (high to low, comparable across governments), what their lands are called. */
 export interface Court {
   ruler: string;
-  ladder: [string, string, string];
-  domain: [string, string, string];
+  ladder: Five;
+  domain: Five;
   /** The royal house's own land. */
   crown: string;
 }
 
-const court = (ruler: string, ladder: [string, string, string], domain: [string, string, string], crown = 'Crown Lands'): Court => ({ ruler, ladder, domain, crown });
+const court = (ruler: string, ladder: Five, domain: Five, crown = 'Crown Lands'): Court => ({ ruler, ladder, domain, crown });
+const ENG: Five = ['Duke', 'Marquess', 'Count', 'Viscount', 'Baron'];
+const ENG_LANDS: Five = ['Duchy', 'March', 'County', 'Viscounty', 'Barony'];
 
 export const GOV_TITLES: Record<Government, Court> = {
-  monarchy: court('King', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony']),
-  kingdom: court('King', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony']),
-  queendom: court('Queen', ['Duchess', 'Countess', 'Baroness'], ['Duchy', 'County', 'Barony']),
-  empire: court('Emperor', ['Grand Duke', 'Duke', 'Count'], ['Grand Duchy', 'Duchy', 'County'], 'Imperial Domain'),
-  dynasty: court('Emperor', ['Prince', 'Marquis', 'Lord'], ['Principality', 'March', 'Manor'], 'Imperial Domain'),
-  principality: court('Prince', ['Duke', 'Count', 'Baron'], ['Duchy', 'County', 'Barony'], 'Princely Lands'),
-  duchy: court('Duke', ['Count', 'Viscount', 'Baron'], ['County', 'Viscounty', 'Barony'], 'Ducal Lands'),
-  sultanate: court('Sultan', ['Emir', 'Bey', 'Agha'], ['Emirate', 'Beylik', 'Aghalik'], 'Sultan’s Domain'),
-  shogunate: court('Shogun', ['Great Daimyo', 'Daimyo', 'Hatamoto'], ['Great Domain', 'Domain', 'Estate'], 'Shogun’s Domain'),
-  republic: court('Consul', ['Governor', 'Magistrate', 'Warden'], ['Province', 'District', 'Ward'], 'Capital District'),
-  oligarchy: court('Prime Magnate', ['Magnate', 'Merchant Prince', 'Guildmaster'], ['Syndicate', 'Concession', 'Quarter'], 'Capital District'),
-  council: court('First Elder', ['Elder', 'Warden', 'Steward'], ['Circle', 'Ward', 'Holding'], 'Capital District'),
-  freeCities: court('First Magistrate', ['Mayor', 'Magistrate', 'Syndic'], ['Free City', 'Borough', 'Ward'], 'Capital District'),
-  theocracy: court('High Priest', ['Archbishop', 'Bishop', 'Abbot'], ['Archdiocese', 'Diocese', 'Abbey'], 'Holy See'),
-  clans: court('Warchief', ['Great Chieftain', 'Chieftain', 'Clan Elder'], ['Greater Clanlands', 'Clanlands', 'Glen'], 'Homeland'),
-  jarldom: court('High Jarl', ['Jarl', 'Hersir', 'Thegn'], ['Jarldom', 'Hundred', 'Holding'], 'Homeland'),
-  thanedom: court('High Thane', ['Thane', 'Reeve', 'Steward'], ['Thanedom', 'Shire', 'Holding'], 'Homeland'),
-  khanate: court('Khan', ['Noyan', 'Beg', 'Bahadur'], ['Ulus', 'Tumen', 'Ail'], 'Khan’s Horde'),
-  horde: court('Warlord', ['Warchief', 'Chieftain', 'Captain'], ['Great Warband', 'Warband', 'Camp'], 'Warcamp'),
-  tyranny: court('Tyrant', ['Satrap', 'Governor', 'Overseer'], ['Satrapy', 'Province', 'Holding'], 'Tyrant’s Domain'),
-  tribalConfederation: court('Paramount Chief', ['Great Chieftain', 'Chieftain', 'Elder'], ['Great Tribe', 'Tribe', 'Band'], 'Homeland'),
-  magocracy: court('Archmage', ['Magus', 'Warden-Mage', 'Adept'], ['Arcanate', 'Circle', 'Spire'], 'Arcane Heartland'),
-  elvenCourt: court('High King', ['Prince', 'Lord', 'Warden'], ['Princedom', 'Lordship', 'Wardenship'], 'Court Lands'),
-  dwarvenHolds: court('High King', ['Thane', 'Lord', 'Steward'], ['Great Hold', 'Hold', 'Hall'], 'Throne Hold'),
-  necrocracy: court('Lich King', ['Necromancer', 'Revenant Lord', 'Wight'], ['Necropolis', 'Barrow', 'Crypt'], 'Deathlands'),
-  dragonDominion: court('Great Dragon', ['Drake Lord', 'Wyrm Knight', 'Scale-Warden'], ['Roost', 'Eyrie', 'Lair'], 'Dragon’s Hoard'),
+  monarchy: court('King', ENG, ENG_LANDS),
+  kingdom: court('King', ENG, ENG_LANDS),
+  queendom: court('Queen', ['Duchess', 'Marchioness', 'Countess', 'Viscountess', 'Baroness'], ENG_LANDS),
+  empire: court('Emperor', ['Grand Duke', 'Duke', 'Marquess', 'Count', 'Baron'], ['Grand Duchy', 'Duchy', 'March', 'County', 'Barony'], 'Imperial Domain'),
+  dynasty: court('Emperor', ['Prince', 'Marquis', 'Earl', 'Viscount', 'Lord'], ['Principality', 'March', 'Earldom', 'Viscounty', 'Manor'], 'Imperial Domain'),
+  principality: court('Prince', ENG, ENG_LANDS, 'Princely Lands'),
+  duchy: court('Duke', ['Marquess', 'Count', 'Viscount', 'Baron', 'Baronet'], ['March', 'County', 'Viscounty', 'Barony', 'Baronetcy'], 'Ducal Lands'),
+  sultanate: court('Sultan', ['Grand Emir', 'Emir', 'Bey', 'Agha', 'Sheikh'], ['Grand Emirate', 'Emirate', 'Beylik', 'Aghalik', 'Sheikhdom'], 'Sultan’s Domain'),
+  shogunate: court('Shogun', ['Great Daimyo', 'Daimyo', 'Hatamoto', 'Gokenin', 'Jizamurai'], ['Great Domain', 'Domain', 'Estate', 'Stipend Lands', 'Homestead'], 'Shogun’s Domain'),
+  republic: court('Consul', ['Governor', 'Prefect', 'Magistrate', 'Warden', 'Reeve'], ['Province', 'Prefecture', 'District', 'Ward', 'Parish'], 'Capital District'),
+  oligarchy: court('Prime Magnate', ['Magnate', 'Merchant Prince', 'Guildmaster', 'Factor', 'Broker'], ['Syndicate', 'Concession', 'Quarter', 'Exchange', 'Stall'], 'Capital District'),
+  council: court('First Elder', ['High Elder', 'Elder', 'Warden', 'Steward', 'Keeper'], ['Great Circle', 'Circle', 'Ward', 'Holding', 'Hearth'], 'Capital District'),
+  freeCities: court('First Magistrate', ['Lord Mayor', 'Mayor', 'Magistrate', 'Syndic', 'Alderman'], ['Free City', 'City', 'Borough', 'Ward', 'Precinct'], 'Capital District'),
+  theocracy: court('High Priest', ['Archbishop', 'Bishop', 'Abbot', 'Prior', 'Deacon'], ['Archdiocese', 'Diocese', 'Abbey', 'Priory', 'Parish'], 'Holy See'),
+  clans: court('Warchief', ['Great Chieftain', 'Chieftain', 'Clan Elder', 'Tacksman', 'Kinsman'], ['Greater Clanlands', 'Clanlands', 'Glen', 'Strath', 'Croft'], 'Homeland'),
+  jarldom: court('High Jarl', ['Jarl', 'Hersir', 'Thegn', 'Drengr', 'Karl'], ['Jarldom', 'Hundred', 'Holding', 'Steading', 'Farmstead'], 'Homeland'),
+  thanedom: court('High Thane', ['Ealdorman', 'Thane', 'Reeve', 'Steward', 'Ceorl'], ['Ealdordom', 'Thanedom', 'Shire', 'Holding', 'Hide'], 'Homeland'),
+  khanate: court('Khan', ['Tarkhan', 'Noyan', 'Beg', 'Bahadur', 'Nukur'], ['Great Ulus', 'Ulus', 'Tumen', 'Mingghan', 'Ail'], 'Khan’s Horde'),
+  horde: court('Warlord', ['Warchief', 'Chieftain', 'Captain', 'Sergeant', 'Raider'], ['Great Warband', 'Warband', 'Company', 'Camp', 'Pack'], 'Warcamp'),
+  tyranny: court('Tyrant', ['Grand Satrap', 'Satrap', 'Governor', 'Overseer', 'Taskmaster'], ['Grand Satrapy', 'Satrapy', 'Province', 'Holding', 'Workyard'], 'Tyrant’s Domain'),
+  tribalConfederation: court('Paramount Chief', ['Great Chieftain', 'Chieftain', 'Elder', 'Headman', 'Hunter'], ['Great Tribe', 'Tribe', 'Clan', 'Band', 'Camp'], 'Homeland'),
+  magocracy: court('Archmage', ['Magus', 'Warden-Mage', 'Adept', 'Acolyte', 'Apprentice'], ['Arcanate', 'Circle', 'Spire', 'Sanctum', 'Study'], 'Arcane Heartland'),
+  elvenCourt: court('High King', ['Prince', 'Lord', 'Warden', 'Ranger', 'Steward'], ['Princedom', 'Lordship', 'Wardenship', 'Glade', 'Grove'], 'Court Lands'),
+  dwarvenHolds: court('High King', ['Thane', 'Lord', 'Warden', 'Steward', 'Delver'], ['Great Hold', 'Hold', 'Deep', 'Hall', 'Delve'], 'Throne Hold'),
+  necrocracy: court('Lich King', ['Necromancer', 'Revenant Lord', 'Wight', 'Ghoul', 'Thrall'], ['Necropolis', 'Barrow', 'Crypt', 'Ossuary', 'Grave'], 'Deathlands'),
+  dragonDominion: court('Great Dragon', ['Drake Lord', 'Wyrm Knight', 'Scale-Warden', 'Ember-Keeper', 'Hoard-Thrall'], ['Roost', 'Eyrie', 'Lair', 'Cinder-Den', 'Nest'], 'Dragon’s Hoard'),
 };
+
+/** The three-rank ladders of older files (high, middle, low), to find the same title again in the five-rank ladder. */
+const OLD_LADDERS: Record<Government, [string, string, string]> = {
+  monarchy: ['Duke', 'Count', 'Baron'],
+  kingdom: ['Duke', 'Count', 'Baron'],
+  queendom: ['Duchess', 'Countess', 'Baroness'],
+  empire: ['Grand Duke', 'Duke', 'Count'],
+  dynasty: ['Prince', 'Marquis', 'Lord'],
+  principality: ['Duke', 'Count', 'Baron'],
+  duchy: ['Count', 'Viscount', 'Baron'],
+  sultanate: ['Emir', 'Bey', 'Agha'],
+  shogunate: ['Great Daimyo', 'Daimyo', 'Hatamoto'],
+  republic: ['Governor', 'Magistrate', 'Warden'],
+  oligarchy: ['Magnate', 'Merchant Prince', 'Guildmaster'],
+  council: ['Elder', 'Warden', 'Steward'],
+  freeCities: ['Mayor', 'Magistrate', 'Syndic'],
+  theocracy: ['Archbishop', 'Bishop', 'Abbot'],
+  clans: ['Great Chieftain', 'Chieftain', 'Clan Elder'],
+  jarldom: ['Jarl', 'Hersir', 'Thegn'],
+  thanedom: ['Thane', 'Reeve', 'Steward'],
+  khanate: ['Noyan', 'Beg', 'Bahadur'],
+  horde: ['Warchief', 'Chieftain', 'Captain'],
+  tyranny: ['Satrap', 'Governor', 'Overseer'],
+  tribalConfederation: ['Great Chieftain', 'Chieftain', 'Elder'],
+  magocracy: ['Magus', 'Warden-Mage', 'Adept'],
+  elvenCourt: ['Prince', 'Lord', 'Warden'],
+  dwarvenHolds: ['Thane', 'Lord', 'Steward'],
+  necrocracy: ['Necromancer', 'Revenant Lord', 'Wight'],
+  dragonDominion: ['Drake Lord', 'Wyrm Knight', 'Scale-Warden'],
+};
+
+/** An old three-rank rank (0–2) as the nearest five-rank tier: the same title when the new ladder still has it, else top / middle / bottom. */
+export function legacyTier(gov: Government, oldRank: number): number {
+  const r = Math.max(0, Math.min(2, oldRank));
+  const i = GOV_TITLES[gov].ladder.indexOf(OLD_LADDERS[gov][r]);
+  return i >= 0 ? i : [0, 2, 4][r];
+}
 
 // ------------------------------------------------------------------ names that match the government
 

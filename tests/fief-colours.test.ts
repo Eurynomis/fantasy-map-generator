@@ -316,7 +316,7 @@ describe('pointing at and clicking a fief', () => {
 
 describe('the realm card lists its houses with shade and size, biggest first', () => {
   for (const style of [VINTAGE, VIVID]) {
-    it(`rows are ordered by km², show the fief's dot and size, and a click flies there (${style.id})`, () => {
+    it(`rows are ordered by rank then km², show the fief's dot and size, and a click flies there (${style.id})`, () => {
       const { renderer, doc } = stub(world);
       (renderer as unknown as { style: typeof style }).style = style;
       const el = document.createElement('div');
@@ -329,10 +329,14 @@ describe('the realm card lists its houses with shade and size, biggest first', (
       inspector.kingdom(k.id, 100, 100);
       const rows = [...el.querySelectorAll<HTMLButtonElement>('.houses-list .house-row')];
       const areas = fiefAreas(w);
-      const expected = [...realmHouses(w, k.id)].sort((a, b) => areas.get(b.id)! - areas.get(a.id)!);
+      const expected = [...realmHouses(w, k.id)].sort((a, b) => Number(!!b.royal) - Number(!!a.royal) || (a.tier ?? 4) - (b.tier ?? 4) || areas.get(b.id)! - areas.get(a.id)!);
       expect(rows.length).toBe(expected.length);
       const shown = rows.map((r) => Number(r.querySelector('.house-size span:last-child')!.textContent!.replace(/[^\d]/g, '')));
-      for (let i = 1; i < shown.length; i++) expect(shown[i - 1]).toBeGreaterThanOrEqual(shown[i]);
+      // Rank first (the crown, then Duke … Baron), land within a rank.
+      for (let i = 1; i < shown.length; i++) {
+        const [a, b] = [expected[i - 1], expected[i]];
+        if (!a.royal && (a.tier ?? 4) === (b.tier ?? 4)) expect(shown[i - 1]).toBeGreaterThanOrEqual(shown[i]);
+      }
       expect(shown[0]).toBe(Math.round(areas.get(expected[0].id)!));
       rows.forEach((r, i) => {
         expect(r.textContent).toContain(`House ${expected[i].name}`);

@@ -7,7 +7,7 @@ import { cultureById, NameBook } from './names';
 import { KM_PER_CELL, type MapParams } from './params';
 import type { World } from './world';
 import type { Kingdom, Settlement } from './political';
-import { GOV_TITLES, governmentOf, type Court } from './realm-info';
+import { GOV_TITLES, governmentOf, TIERS, type Court } from './realm-info';
 import { armsOf, cadetArms, type Arms } from './heraldry';
 
 /**
@@ -36,8 +36,13 @@ export interface House {
   leaderTh?: string;
   /** The ruling dynasty: seated in the capital, cannot be deleted. */
   royal?: boolean;
-  /** Vassal rank, 0 (highest) … 2, an index into the government's ladder. Royal houses have none. */
-  rank?: 0 | 1 | 2;
+  /**
+   * Vassal rank, 0 (Duke) … 4 (Baron): an index into the government's five-rank ladder. Royal houses have none.
+   * Worked out from the fief's weight (see `assignTiers`) unless `tierSet`.
+   */
+  tier?: number;
+  /** The user chose the rank: it is never changed automatically. */
+  tierSet?: boolean;
   /** The fief's own name, when the user gave one (otherwise "{Duchy} of {seat}"). */
   domain?: string;
   /** The Thai name of the fief, when the user wrote one. */
@@ -50,7 +55,10 @@ export interface House {
   notes?: string;
 }
 
-export const MAX_HOUSES_PER_REALM = 12;
+/** The hard ceiling on houses in one realm (what a file may hold); the real limit is `houseCapacity`. */
+export const MAX_HOUSES_PER_REALM = 48;
+/** The tier a house has until it is worked out: the lowest. */
+export const LOWEST_TIER = TIERS - 1;
 
 // ------------------------------------------------------------------ ranks and titles
 
@@ -58,9 +66,9 @@ export function courtOf(k: Pick<Kingdom, 'name' | 'culture' | 'government'>): Co
   return GOV_TITLES[governmentOf(k)];
 }
 
-export function rankTitle(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: Pick<House, 'royal' | 'rank'>): string {
+export function rankTitle(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: Pick<House, 'royal' | 'tier'>): string {
   const c = courtOf(k);
-  return h.royal ? c.ruler : c.ladder[h.rank ?? 2];
+  return h.royal ? c.ruler : c.ladder[h.tier ?? LOWEST_TIER];
 }
 
 /** "Duke Aldric", "Queen Maren". */
@@ -76,7 +84,7 @@ export function houseLabel(h: Pick<House, 'name'>): string {
 export function domainName(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: House, seat: Pick<Settlement, 'name'> | undefined): string {
   if (h.domain?.trim()) return h.domain.trim();
   const c = courtOf(k);
-  const word = h.royal ? c.crown : c.domain[h.rank ?? 2];
+  const word = h.royal ? c.crown : c.domain[h.tier ?? LOWEST_TIER];
   return seat ? `${word} of ${seat.name}` : word;
 }
 
@@ -87,7 +95,7 @@ export function domainTh(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h:
   if (h.domainTh?.trim()) return h.domainTh.trim();
   if (h.domain?.trim()) return thaiDomain(h.domain.trim());
   const c = courtOf(k);
-  const word = h.royal ? c.crown : c.domain[h.rank ?? 2];
+  const word = h.royal ? c.crown : c.domain[h.tier ?? LOWEST_TIER];
   return domainThai(word, seat ? placeTh(seat) : '');
 }
 
@@ -102,7 +110,7 @@ export function shownLeaderLine(k: Pick<Kingdom, 'name' | 'culture' | 'governmen
 }
 
 /** The rank alone, in the map language. */
-export function shownRank(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: Pick<House, 'royal' | 'rank'>): string {
+export function shownRank(k: Pick<Kingdom, 'name' | 'culture' | 'government'>, h: Pick<House, 'royal' | 'tier'>): string {
   return isThaiMap() ? thaiRank(rankTitle(k, h)) : rankTitle(k, h);
 }
 
@@ -150,11 +158,6 @@ function makeHouse(k: Kingdom, seat: number, book: NameBook, id: number, extra: 
   return { id, kingdom: k.id, seat, name, leader, ...extra };
 }
 
-/** Rank by the seat's size: the biggest third are the highest rank, the next third the middle, the rest the lowest. */
-export function ranksBySize(n: number): (0 | 1 | 2)[] {
-  return Array.from({ length: n }, (_, i) => (i < Math.ceil(n / 3) ? 0 : i < Math.ceil((2 * n) / 3) ? 1 : 2));
-}
-
 /**
  * The royal house plus the fiefs for one realm that has a capital and no houses yet. The royal house holds the
  * capital; the others hold the biggest towns (villages if the realm has too few), kept apart from each other.
@@ -184,8 +187,8 @@ export function planRealmHouses(ctx: HouseCtx, k: Kingdom, taken: House[], book:
       if ([cap, ...chosen].every((o) => Math.hypot(o.x - s.x, o.y - s.y) >= min)) chosen.push(s);
     }
   }
-  const ranks = ranksBySize(chosen.length);
-  chosen.forEach((s, i) => out.push(makeHouse(k, s.id, book, id++, { rank: ranks[i] })));
+  // Ranks are worked out from the fiefs' land once it is known (`assignTiers`).
+  for (const s of chosen) out.push(makeHouse(k, s.id, book, id++, {}));
   return out;
 }
 
@@ -225,7 +228,6 @@ export function reconcileHouses(ctx: HouseCtx, houses: House[] | undefined): Hou
     // A second royal house of a realm (or one whose realm has no capital) becomes an ordinary house.
     if (h.royal) {
       delete h.royal;
-      h.rank ??= 2;
     }
     const s = byId.get(h.seat);
     const ok = s && s.kingdom >= 0 && (s.kind === 'town' || s.kind === 'village') && !capitals.has(s.id) && !seats.has(s.id);
@@ -432,4 +434,143 @@ export function fiefStats(world: World, houseId: number): FiefStats {
     else if (s.kind !== 'fort') towns++;
   }
   return { area: cells * KM_PER_CELL * KM_PER_CELL, towns, villages };
+}
+
+// ------------------------------------------------------------------ weight, rank and how many houses a realm can hold
+
+/** What a fief holds, and how much it weighs among its realm's fiefs. */
+export interface FiefMetrics {
+  /** Land cells. */
+  cells: number;
+  /** People living in its towns, villages and capital. */
+  pop: number;
+  /** Towns (and the capital) in it. */
+  towns: number;
+  /** Size of its towns: Σ √population over towns, a quarter of that over villages. */
+  townScore: number;
+  /** It touches another realm's land. */
+  border: boolean;
+  /** A fort stands in it. */
+  fort: boolean;
+  /** 0…1: the mean of its share of the realm's land, people and town size (shares over the houses counted). */
+  weight: number;
+}
+
+export interface WeightInput {
+  width: number;
+  height: number;
+  territory: Int16Array;
+  fief: Int16Array;
+  settlements: Settlement[];
+  houses: House[];
+}
+
+/** Weights of land, people and towns in a fief's weight (they sum to 1). */
+const W_AREA = 0.4;
+const W_POP = 0.3;
+const W_TOWNS = 0.3;
+
+/**
+ * The weight of every fief, from its land, its people and the number and size of its towns. Shares are taken over the
+ * realm's houses without the royal one (the crown's land is no vassal's rival) unless `withRoyal`. House id → metrics.
+ */
+export function fiefMetrics(input: WeightInput, withRoyal = false): Map<number, FiefMetrics> {
+  const { width: W, height: H, territory, fief, settlements, houses } = input;
+  const out = new Map<number, FiefMetrics>();
+  for (const h of houses) out.set(h.id, { cells: 0, pop: 0, towns: 0, townScore: 0, border: false, fort: false, weight: 0 });
+  for (let c = 0; c < fief.length; c++) {
+    const f = fief[c];
+    if (f < 0) continue;
+    const m = out.get(f);
+    if (!m) continue;
+    m.cells++;
+    if (m.border) continue;
+    const t = territory[c];
+    const x = c % W;
+    if (x > 0 && territory[c - 1] >= 0 && territory[c - 1] !== t) m.border = true;
+    else if (x < W - 1 && territory[c + 1] >= 0 && territory[c + 1] !== t) m.border = true;
+    else if (c >= W && territory[c - W] >= 0 && territory[c - W] !== t) m.border = true;
+    else if (c < (H - 1) * W && territory[c + W] >= 0 && territory[c + W] !== t) m.border = true;
+  }
+  for (const s of settlements) {
+    const f = fief[s.y * W + s.x];
+    const m = f >= 0 ? out.get(f) : undefined;
+    if (!m) continue;
+    if (s.kind === 'fort') {
+      m.fort = true;
+      continue;
+    }
+    m.pop += s.population;
+    if (s.kind === 'village') m.townScore += 0.25 * Math.sqrt(s.population);
+    else {
+      m.towns++;
+      m.townScore += Math.sqrt(s.population);
+    }
+  }
+  const byRealm = new Map<number, House[]>();
+  for (const h of houses) {
+    if (h.royal && !withRoyal) continue;
+    let l = byRealm.get(h.kingdom);
+    if (!l) byRealm.set(h.kingdom, (l = []));
+    l.push(h);
+  }
+  for (const list of byRealm.values()) {
+    let cells = 0;
+    let pop = 0;
+    let score = 0;
+    for (const h of list) {
+      const m = out.get(h.id)!;
+      cells += m.cells;
+      pop += m.pop;
+      score += m.townScore;
+    }
+    for (const h of list) {
+      const m = out.get(h.id)!;
+      m.weight = W_AREA * (cells ? m.cells / cells : 0) + W_POP * (pop ? m.pop / pop : 0) + W_TOWNS * (score ? m.townScore / score : 0);
+    }
+  }
+  return out;
+}
+
+/**
+ * Give every house whose rank the user has not set a tier by its weight among its realm's vassals: the heaviest are
+ * Dukes, the lightest Barons, in between Counts and Viscounts. A Count whose fief borders another realm or holds a fort is a
+ * Marquess (the march). A house the user ranked keeps its rank. The royal house has no tier.
+ * Ties (same weight) go to the older house, so the result never depends on array order.
+ */
+export function assignTiers(input: WeightInput): void {
+  if (!input.houses.some((h) => !h.royal && !h.tierSet)) return;
+  const metrics = fiefMetrics(input);
+  const byRealm = new Map<number, House[]>();
+  for (const h of input.houses) {
+    if (h.royal) {
+      delete h.tier;
+      continue;
+    }
+    let l = byRealm.get(h.kingdom);
+    if (!l) byRealm.set(h.kingdom, (l = []));
+    l.push(h);
+  }
+  for (const list of byRealm.values()) {
+    list.sort((a, b) => metrics.get(b.id)!.weight - metrics.get(a.id)!.weight || a.id - b.id);
+    const n = list.length;
+    list.forEach((h, i) => {
+      if (h.tierSet) return;
+      const pos = n > 1 ? i / (n - 1) : 0;
+      let tier = pos <= 0.2 ? 0 : pos <= 0.55 ? 2 : pos <= 0.8 ? 3 : 4;
+      const m = metrics.get(h.id)!;
+      if (tier === 2 && (m.border || m.fort)) tier = 1;
+      h.tier = tier;
+    });
+  }
+}
+
+/**
+ * How many houses a realm can hold: with its land (about 1 per 1,200 Medium-map cells above four) and its towns (each
+ * house sits in one), at most `MAX_HOUSES_PER_REALM`. A big realm has well over twelve.
+ */
+export function houseCapacity(landCells: number, towns: number, params: MapParams): number {
+  const sz = sizeFactor(params);
+  const byLand = 4 + Math.floor(landCells / (sz * sz) / 1200);
+  return Math.max(2, Math.min(MAX_HOUSES_PER_REALM, byLand, 3 + towns));
 }

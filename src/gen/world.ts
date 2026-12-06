@@ -8,7 +8,7 @@ import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
 import { applyClaims, computeTerritory, generatePolitical, type Political } from './political';
-import { computeFiefs, reconcileHouses, type House } from './houses';
+import { assignTiers, computeFiefs, reconcileHouses, type House } from './houses';
 
 /**
  * A world.
@@ -175,6 +175,7 @@ export function settleHouses(
   const water = natural.hydro.water;
   const list = reconcileHouses({ params: natural.params, water, territory, settlements, kingdoms }, houses);
   const fiefTerritory = computeFiefs({ params: natural.params, heights: natural.heights, water, biome: natural.biome }, territory, settlements, list, fiefClaims);
+  assignTiers({ width: natural.params.width, height: natural.params.height, territory, fief: fiefTerritory, settlements, houses: list });
   return { houses: list, fiefTerritory };
 }
 

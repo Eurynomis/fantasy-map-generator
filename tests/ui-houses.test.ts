@@ -96,7 +96,8 @@ describe('the house card', () => {
     const rank = [...el.querySelectorAll<HTMLSelectElement>('select')].find((s) => s.closest('label')?.textContent?.includes('Rank'))!;
     rank.value = '0';
     rank.dispatchEvent(new Event('change'));
-    expect(doc.world.political.houses!.find((x) => x.id === h.id)!.rank).toBe(0);
+    expect(doc.world.political.houses!.find((x) => x.id === h.id)!.tier).toBe(0);
+    expect(doc.world.political.houses!.find((x) => x.id === h.id)!.tierSet).toBe(true);
     const fief = [...el.querySelectorAll<HTMLInputElement>('input[type=text]')].find((i) => i.closest('label')?.textContent?.includes('Fief name'))!;
     fief.value = 'The Marches of Dusk';
     fief.dispatchEvent(new Event('change'));
@@ -106,7 +107,8 @@ describe('the house card', () => {
     doc.undo();
     const back = doc.world.political.houses!.find((x) => x.id === h.id)!;
     expect(back.name).toBe(h.name);
-    expect(back.rank).toBe(h.rank);
+    expect(back.tier).toBe(h.tier);
+    expect(back.tierSet).toBe(h.tierSet);
     expect(back.domain).toBe(h.domain);
   });
 

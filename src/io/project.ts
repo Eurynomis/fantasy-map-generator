@@ -2,7 +2,7 @@ import { BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
 import { readArms } from '../gen/heraldry';
-import { GOVERNMENTS, ROLES, type Government, type Role } from '../gen/realm-info';
+import { GOVERNMENTS, governmentOf, legacyTier, ROLES, TIERS, type Government, type Role } from '../gen/realm-info';
 import { normalizeTuning, type MapParams, type Tuning } from '../gen/params';
 import type { Kingdom, Settlement, SettlementKind } from '../gen/political';
 import { DECOR_KINDS, emptyNotes, GRID_KM, MAX_DECOR_EDITS, PIN_KINDS, PIN_TITLES, type DecorEdit, type DecorKind, type Notes, type PinKind } from '../gen/notes';
@@ -163,7 +163,7 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
 
   const natural = deriveNatural(params, heights, override, springs, lakeSeeds, locks);
   // Houses missing from the file (an older one) are made now, from the realms, and the file itself is left as it was.
-  const houses = readHouses(o.houses, kingdoms.length);
+  const houses = readHouses(o.houses, kingdoms);
   const political = retarget(natural, { settlements, kingdoms, houses }, claims, fiefClaims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
   repairCapitals(political.settlements, political.kingdoms);
@@ -288,7 +288,8 @@ function thaiOf(v: unknown, key = 'nameTh'): Record<string, string> {
  * Noble houses: undefined when the file has none (they are made when the map opens). Anything malformed is dropped,
  * never fatal; a house that points at a missing realm is dropped, and `reconcileHouses` repairs seats afterwards.
  */
-function readHouses(v: unknown, realms: number): House[] | undefined {
+function readHouses(v: unknown, kingdoms: Kingdom[]): House[] | undefined {
+  const realms = kingdoms.length;
   if (!Array.isArray(v)) return undefined;
   const out: House[] = [];
   const ids = new Set<number>();
@@ -318,7 +319,7 @@ function readHouses(v: unknown, realms: number): House[] | undefined {
       name,
       leader: short(h.leader, 60) || name,
       ...(h.royal === true ? { royal: true } : {}),
-      ...(h.rank === 0 || h.rank === 1 || h.rank === 2 ? { rank: h.rank } : {}),
+      ...readTier(h, kingdoms[kingdom]),
       ...(domain ? { domain } : {}),
       ...thaiOf(h.nameTh),
       ...thaiOf(h.leaderTh, 'leaderTh'),
@@ -329,6 +330,16 @@ function readHouses(v: unknown, realms: number): House[] | undefined {
     });
   }
   return out;
+}
+
+/**
+ * A house's rank. New files hold `tier` (0–4) and `tierSet`; an older file holds `rank` (0–2, three ranks), which is
+ * read as the nearest of the five and counts as chosen, so it is never re-worked. The file itself is not changed.
+ */
+function readTier(h: Obj, realm: Kingdom): Partial<House> {
+  if (Number.isInteger(h.tier) && (h.tier as number) >= 0 && (h.tier as number) < TIERS) return { tier: h.tier as number, ...(h.tierSet === true ? { tierSet: true } : {}) };
+  if (h.rank === 0 || h.rank === 1 || h.rank === 2) return { tier: legacyTier(governmentOf(realm), h.rank), tierSet: true };
+  return {};
 }
 
 /** A realm's arms, government, notes and own names: optional, and dropped (not fatal) when malformed. */

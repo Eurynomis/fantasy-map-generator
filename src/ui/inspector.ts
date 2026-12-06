@@ -8,9 +8,10 @@ import {
   findHouse,
   findSettlement,
   foundKingdom,
-  freeSeats,
+  planAddHouse,
   moveTownToFief,
   realmHouses,
+  refreshTerritory,
   suggestHouseName,
   renameRealmPlaces,
   sampleRealmNames,
@@ -32,7 +33,7 @@ import { KM_PER_CELL } from '../gen/params';
 import { armsOf, cadetArms, CHARGE_IDS, CHARGES, defaultArms, DIVISION_IDS, DIVISIONS, SHAPE_IDS, SHAPES, TINCTURE_IDS, TINCTURES, type Arms, type Tincture } from '../gen/heraldry';
 import { defaultRole, roleLabel, formatPopulation, GOVERNMENT_GROUPS, GOVERNMENTS, governmentOf, nameForGovernment, nameLooksGenerated, realmStats, ROLE_IDS, ROLES, roleOf, type Government, type Role } from '../gen/realm-info';
 import { armsCanvas, tinctureColor } from '../render/heraldry';
-import { courtOf, domainName, domainTh, fiefAreas, fiefStats, houseArms, houseColor, MAX_HOUSES_PER_REALM, shownDomain, shownLeaderLine, type House } from '../gen/houses';
+import { courtOf, domainName, domainTh, fiefAreas, fiefStats, houseArms, houseColor, LOWEST_TIER, shownDomain, shownLeaderLine, type House } from '../gen/houses';
 
 /**
  * Floating editor card for whatever was clicked on the map: a settlement,
@@ -515,7 +516,8 @@ export class Inspector {
     box.className = 'houses-list';
     const muted = this.renderer.style.id === 'vintage';
     const areas = fiefAreas(w);
-    const list = [...realmHouses(w, kingdomId)].sort((a, b) => (areas.get(b.id) ?? 0) - (areas.get(a.id) ?? 0) || Number(!!b.royal) - Number(!!a.royal) || a.id - b.id);
+    // The royal house first, then by rank (Duke … Baron) and, within a rank, by land.
+    const list = [...realmHouses(w, kingdomId)].sort((a, b) => Number(!!b.royal) - Number(!!a.royal) || (a.tier ?? LOWEST_TIER) - (b.tier ?? LOWEST_TIER) || (areas.get(b.id) ?? 0) - (areas.get(a.id) ?? 0) || a.id - b.id);
     const head = document.createElement('div');
     head.className = 'row houses-head';
     const title = document.createElement('span');
@@ -527,11 +529,17 @@ export class Inspector {
       this.edit(`Add a house to ${k.name}`, () => (added = addHouse(this.doc.world, kingdomId)));
       if (added) this.house((added as House).id, this.at.x, this.at.y);
     });
-    const room = list.length < MAX_HOUSES_PER_REALM && freeSeats(w, kingdomId).length > 0;
-    add.disabled = !room;
-    add.title = room ? 'Found a new fief at the biggest town that holds none' : list.length >= MAX_HOUSES_PER_REALM ? `A realm has at most ${MAX_HOUSES_PER_REALM} houses` : 'Every town and village of the realm already seats a house';
+    const plan = planAddHouse(w, kingdomId);
+    add.disabled = !plan.ok;
+    add.title = plan.ok ? 'Carve a new fief out of the realm’s biggest fief that has a free town, seated at that town' : plan.reason;
     head.append(title, add);
     box.append(head);
+    if (!plan.ok) {
+      const why = document.createElement('div');
+      why.className = 'meta houses-note';
+      why.textContent = plan.reason;
+      box.append(why);
+    }
     for (const h of list) {
       const seat = findSettlement(w, h.seat);
       const row = document.createElement('button');
@@ -655,10 +663,21 @@ export class Inspector {
       el.append(
         selectField(
           'Rank',
-          court.ladder.map((t, i) => [String(i), `${t} · ${court.domain[i]}`]),
-          String(h.rank ?? 2),
-          (v) => this.edit(`${h.name}: ${court.ladder[Number(v)]}`, () => (house().rank = Number(v) as 0 | 1 | 2)),
-          'The house’s rank, in the titles of the realm’s government. Change the government and the titles follow',
+          [['auto', 'Automatic (by size)'], ...court.ladder.map((t, i): [string, string] => [String(i), `${t} · ${court.domain[i]}`])],
+          h.tierSet ? String(h.tier ?? LOWEST_TIER) : 'auto',
+          (v) =>
+            this.edit(`${h.name}: ${v === 'auto' ? 'automatic rank' : court.ladder[Number(v)]}`, () => {
+              const hh = house();
+              if (v === 'auto') {
+                delete hh.tierSet;
+                refreshTerritory(this.doc.world); // worked out from the land again
+              }
+              else {
+                hh.tier = Number(v);
+                hh.tierSet = true;
+              }
+            }),
+          'The house’s rank, in the titles of the realm’s government. Automatic: by the weight of its land, people and towns (Duke is the heaviest, Baron the lightest); a rank you choose is never changed. Change the government and the titles follow',
         ),
       );
     }

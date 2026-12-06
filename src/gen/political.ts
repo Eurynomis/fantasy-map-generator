@@ -8,7 +8,7 @@ import { CULTURES, NameBook, cultureById, type Culture } from './names';
 import type { MapParams } from './params';
 import type { Arms } from './heraldry';
 import type { Government, Role } from './realm-info';
-import { computeFiefs, reconcileHouses, type House } from './houses';
+import { assignTiers, computeFiefs, reconcileHouses, type House } from './houses';
 
 export type SettlementKind = 'capital' | 'town' | 'village' | 'fort';
 
@@ -308,6 +308,7 @@ export function generatePolitical(input: PoliticalInput): Political {
   const houseCtx = { params, water: hydro.water, territory, settlements, kingdoms };
   const houses = reconcileHouses(houseCtx, undefined);
   const fiefTerritory = computeFiefs({ params, heights: input.heights, water: hydro.water, biome: input.biome }, territory, settlements, houses);
+  assignTiers({ width: params.width, height: params.height, territory, fief: fiefTerritory, settlements, houses });
   return { settlements, kingdoms, territory, houses, fiefTerritory };
 }
 

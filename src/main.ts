@@ -31,7 +31,8 @@ import { MAX_EXPORT_PIXELS, POLITICAL_MODES, Renderer, type LayerVisibility, typ
 import { STYLES, THAI_FONTS, setThaiFont, styleById, thaiFontOf, type MapStyle, type ThaiFontId } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
-import { BACKUP_FORMAT, isBackup, MapChangedElsewhere, MapLibrary, newMapId, whenEdited, type MapEntry } from './io/library';
+import { Autosave } from './io/autosave';
+import { BACKUP_FORMAT, isBackup, MapLibrary, newMapId, whenEdited, type MapEntry } from './io/library';
 import { roleCounts, type Role } from './gen/realm-info';
 import { renderRoleFilter, renderRolePlaces } from './ui/role-list';
 import { PlaceSearch } from './ui/search';
@@ -39,7 +40,7 @@ import { bestOrientation, buildPdf, printLayout, type Orientation, type Paper, t
 import { LibraryDialog } from './ui/library';
 import { downloadBlob, slug } from './io/download';
 import { encodeGray16Png, heightmapToUint16, type HeightRange } from './io/png16';
-import { MAX_PROJECT_BYTES, parseProject, ProjectError, serializeProject } from './io/project';
+import { MAX_PROJECT_BYTES, parseProject, ProjectError, repairText, serializeProject } from './io/project';
 import { attachCamera } from './ui/camera';
 import { Inspector } from './ui/inspector';
 import { Tools } from './ui/tools';
@@ -258,7 +259,7 @@ doc.onChange((kind: ChangeKind) => {
   if (sizeChanged) renderer.fit();
   search.invalidate();
   if (kind === 'all') renderer.clearMark();
-  scheduleAutosave();
+  autosave.schedule();
   syncControls();
   renderKingdomList();
   updateStatus();
@@ -330,10 +331,10 @@ async function openPristine(params: MapParams): Promise<boolean> {
     if (!hit) return false;
     const got = await library.load(hit.id);
     if (!got || got.repairs.length) return false; // a map that needed repairs is opened from My maps, where the user is told
-    known.set(hit.id, hit.updatedAt);
+    autosave.known.set(hit.id, hit.updatedAt);
     await showWorld(got.world, got.style, `Open ${got.world.title}`);
     if (!hit.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
-    lastAutosave = null;
+    autosave.lastSaved = null;
     toast(`Opened “${got.world.title}” from My maps: you already have this seed and these settings.`, 5000);
     return true;
   } catch {
@@ -359,7 +360,7 @@ function regenerate(next: MapParams, _label = 'Generate world'): void {
     // A new world is a new map: the one on screen keeps its own place in My maps.
     world.mapId = newMapId();
     doc.reset(world);
-    if (hadWork && !autosaveError) toast('The map you edited is kept in My maps (press O to open it again).', 6000);
+    if (hadWork && !autosave.error) toast('The map you edited is kept in My maps (press O to open it again).', 6000);
   });
 }
 
@@ -398,7 +399,7 @@ $('btn-blank').addEventListener('click', () => {
     doc.reset(blank, { edited: true });
     tools.setTool('raise');
     toast(
-      hadWork && !autosaveError
+      hadWork && !autosave.error
         ? 'Blank map ready. Your previous map is kept in My maps.'
         : 'Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.',
       hadWork ? 6000 : 5000,
@@ -872,142 +873,52 @@ function updateStatus(): void {
   const w = doc.world;
   const time = lastGenMs ? ` · ${(lastGenMs / 1000).toFixed(2)} s` : '';
   statusInfo.replaceChildren(`${w.params.width}×${w.params.height} · ${w.political.settlements.length} settlements${time}`);
-  if (pendingSave) {
+  if (autosave.pending) {
     const u = document.createElement('span');
     u.className = 'unsaved';
     u.textContent = ' · ● saving…';
     statusInfo.append(u);
   }
-  document.title = `${pendingSave ? '● ' : ''}${titleName(w.title, w.titleTh)} — ${tr('Fantasy Map Generator')}`;
+  document.title = `${autosave.pending ? '● ' : ''}${titleName(w.title, w.titleTh)} — ${tr('Fantasy Map Generator')}`;
   updateAutosaveNote();
 }
 
 // ---------- My maps: every edited map kept in this browser (IndexedDB) ----------
 const library = new MapLibrary();
 const autosaveNote = $('autosave-note');
-let autosaveTimer = 0;
-let lastAutosave: Date | null = null;
-let autosaveError = '';
-/** The map on screen has edits that are not in My maps yet. */
-let pendingSave = false;
-/** Map ids deleted from My maps in this session: never written again (an undo can bring one back). */
-const deletedIds = new Set<string>();
-/** Maps that already have a picture in My maps (a missing one is drawn on the next save). */
-const pictured = new Set<string>();
-/** The world last seen by the change handler, to flush its edits when another map replaces it. */
-let lastWorld: World | null = null;
-
 const clock = (d: Date) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 function updateAutosaveNote(): void {
-  autosaveNote.classList.toggle('warn', !!autosaveError);
-  if (autosaveError) {
-    autosaveNote.textContent = `Not kept in this browser: ${autosaveError}. Use “Download project file”.`;
-  } else if (pendingSave) {
+  autosaveNote.classList.toggle('warn', !!autosave.error);
+  if (autosave.error) {
+    autosaveNote.textContent = `Not kept in this browser: ${autosave.error}. Use “Download project file”.`;
+  } else if (autosave.pending) {
     autosaveNote.textContent = 'Keeping your changes in My maps…';
-  } else if (lastAutosave && doc.world.mapId) {
-    autosaveNote.textContent = `Kept in My maps at ${clock(lastAutosave)}.`;
+  } else if (autosave.lastSaved && doc.world.mapId) {
+    autosaveNote.textContent = `Kept in My maps at ${clock(autosave.lastSaved)}.`;
   } else {
     autosaveNote.textContent = 'A map is kept in My maps as soon as you edit it.';
   }
 }
 
-/** What each kept map's `updatedAt` was when this tab last read or wrote it: a different value means another tab saved it since. */
-const known = new Map<string, number>();
-/** Saves go one at a time, in the order asked: a slow earlier one must never land after a newer one and put older work back. */
-let saveQueue: Promise<unknown> = Promise.resolve();
-/** Counts edits, so a save can tell whether something changed while it was being written. */
-let editSeq = 0;
-
-/** Store `world` in My maps now (with a fresh picture when it is the one on screen). */
-function storeWorld(world: World, edited = world !== doc.world || doc.modified): Promise<boolean> {
-  const run = saveQueue.then(
-    () => storeNow(world, edited),
-    () => storeNow(world, edited),
-  );
-  saveQueue = run;
-  return run;
-}
-
-async function storeNow(world: World, edited: boolean): Promise<boolean> {
-  if (!library.available) {
-    autosaveError = 'this browser keeps no storage for pages';
-    return false;
-  }
-  if (!world.mapId || deletedIds.has(world.mapId)) world.mapId = newMapId();
-  const id = world.mapId;
-  const thumb = renderer.world === world ? (renderer.thumbnail({ draw: !pictured.has(id) }) ?? undefined) : undefined;
-  try {
-    let e: MapEntry;
-    try {
-      e = await library.save(id, world, renderer.style.id, thumb, Date.now(), edited, known.get(id));
-    } catch (err) {
-      if (!(err instanceof MapChangedElsewhere)) throw err;
-      // Another tab saved this map after this one opened it. Its version is left alone; the work here becomes a copy.
-      world.mapId = newMapId();
-      e = await library.save(world.mapId, world, renderer.style.id, thumb, Date.now(), true);
-      toast(`“${world.title}” was changed in another tab, so your edits here were kept as a separate copy in My maps. The other tab's version was left as it was.`, 10000);
-    }
-    known.set(world.mapId, e.updatedAt);
-    if (e.thumb) pictured.add(world.mapId);
-    lastAutosave = new Date(e.updatedAt);
-    autosaveError = '';
-    return true;
-  } catch (e) {
-    console.error('Could not keep the map in My maps:', e);
-    const quota = e instanceof DOMException && e.name === 'QuotaExceededError';
-    autosaveError = quota ? 'the browser storage is full' : 'browser storage is unavailable';
-    return false;
-  }
-}
-
-async function saveNow(): Promise<void> {
-  clearTimeout(autosaveTimer);
-  const world = doc.world;
-  const seq = editSeq;
-  const ok = await storeWorld(world);
-  // An edit made while this was being written is not in it: the map stays pending (its own timer is already running).
-  if (doc.world === world) pendingSave = !ok || seq !== editSeq;
-  updateStatus();
-}
-
-/**
- * Before the map on screen is replaced by another (Generate, Blank, Open…): its edits are kept in My maps, or the user has
- * agreed to lose them. A full or unavailable browser store must not make "kept in My maps" quietly untrue.
- */
-async function safeToLeave(): Promise<boolean> {
-  if (!doc.modified && !pendingSave) return true;
-  // An edit made while a save was being written needs one more (a few tries at most).
-  for (let i = 0; i < 3; i++) {
-    await saveNow();
-    if (!pendingSave || autosaveError) break;
-  }
-  if (!pendingSave && !autosaveError) return true;
-  return window.confirm(`Your latest edits could not be kept in this browser (${autosaveError || 'it is still saving'}).\n\nDownload a project file first if you want them. Leave this map anyway and lose those edits?`);
-}
-
-function scheduleAutosave(): void {
-  const world = doc.world;
-  editSeq++;
-  // Another map replaced the one that had edits waiting: keep those first.
-  if (lastWorld && lastWorld !== world && lastWorld.mapId !== world.mapId && pendingSave) {
-    const prev = lastWorld;
-    clearTimeout(autosaveTimer);
-    void storeWorld(prev);
-  }
-  lastWorld = world;
-  pendingSave = doc.modified;
-  clearTimeout(autosaveTimer);
-  if (!pendingSave) return;
-  autosaveTimer = window.setTimeout(() => void saveNow(), 1500);
-}
+const autosave = new Autosave({
+  library,
+  doc: () => doc,
+  thumbnail: (world, draw) => (renderer.world === world ? (renderer.thumbnail({ draw }) ?? undefined) : undefined),
+  styleId: () => renderer.style.id,
+  toast,
+  confirm: (message) => window.confirm(message),
+  changed: () => updateStatus(),
+});
+const saveNow = () => autosave.saveNow();
+const safeToLeave = () => autosave.safeToLeave();
 
 // Closing the tab right after an edit: keep it if the browser lets us, warn otherwise.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && pendingSave) void saveNow();
+  if (document.visibilityState === 'hidden' && autosave.pending) void saveNow();
 });
 window.addEventListener('beforeunload', (e) => {
-  if (!pendingSave) return;
+  if (!autosave.pending) return;
   e.preventDefault();
   e.returnValue = '';
 });
@@ -1034,7 +945,7 @@ async function showWorld(world: World, style: string | undefined, _label: string
 function reportRepairs(title: string, repairs: string[]): void {
   if (!repairs.length) return;
   console.warn(`Repairs made while opening “${title}”:`, repairs);
-  toast(`“${title}” had problems and was repaired while opening: ${repairs.join(' ')}`, 14000);
+  toast(`“${title}” had problems and was repaired while opening: ${repairs.map(repairText).join(' ')}`, 14000);
 }
 
 /**
@@ -1089,14 +1000,14 @@ async function openProjectFile(file: File): Promise<void> {
 
 async function pictureOpenMap(world: World, tries = 0): Promise<void> {
   const id = world.mapId;
-  if (!id || doc.world !== world || pictured.has(id)) return;
+  if (!id || doc.world !== world || autosave.pictured.has(id)) return;
   const thumb = renderer.thumbnail({ draw: true });
   if (!thumb) {
     // Busy panning or previewing: try again a little later.
     if (tries < 3) window.setTimeout(() => void pictureOpenMap(world, tries + 1), 2500);
     return;
   }
-  if (await library.setThumb(id, thumb).catch(() => false)) pictured.add(id);
+  if (await library.setThumb(id, thumb).catch(() => false)) autosave.pictured.add(id);
 }
 
 function openFromLibrary(id: string): void {
@@ -1110,7 +1021,7 @@ function openFromLibrary(id: string): void {
       libraryDialog.explainFailure(entry?.title ?? 'This map', got.reason, got.json);
       return;
     }
-    if (entry) known.set(id, entry.updatedAt);
+    if (entry) autosave.known.set(id, entry.updatedAt);
     await showWorld(got.world, got.style, `Open ${got.world.title}`);
     if (got.repairs.length) {
       await keepBeforeRepair(entry, got.json, got.world.title);
@@ -1118,7 +1029,7 @@ function openFromLibrary(id: string): void {
     }
     // A map moved over from the old autosave has no picture yet: take one once its first full frame is up.
     if (entry && !entry.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
-    lastAutosave = null;
+    autosave.lastSaved = null;
     updateStatus();
   });
 }
@@ -1127,7 +1038,7 @@ $('btn-save').addEventListener('click', () => busy('Preparing file…', download
 $('btn-save-now').addEventListener('click', () =>
   busy('Saving…', async () => {
     await saveNow();
-    if (!autosaveError) toast(`“${doc.world.title}” is kept in My maps.`);
+    if (!autosave.error) toast(`“${doc.world.title}” is kept in My maps.`);
   }),
 );
 const fileInput = $<HTMLInputElement>('file-open');
@@ -1152,7 +1063,7 @@ window.addEventListener('drop', (e) => {
 const libraryDialog = new LibraryDialog($('library') as HTMLDialogElement, {
   library,
   currentId: () => doc.world.mapId,
-  pending: () => pendingSave,
+  pending: () => autosave.pending,
   open: openFromLibrary,
   saveCurrent: saveNow,
   renamedCurrent: (title) => {
@@ -1161,10 +1072,7 @@ const libraryDialog = new LibraryDialog($('library') as HTMLDialogElement, {
     doc.commit('Rename map', { kind: 'meta' });
   },
   deletedCurrent: () => {
-    if (doc.world.mapId) deletedIds.add(doc.world.mapId);
-    doc.world.mapId = newMapId();
-    lastAutosave = null;
-    pendingSave = false;
+    autosave.forgetCurrent();
     updateStatus();
   },
   newWorld: () => $('btn-generate').click(),
@@ -1379,7 +1287,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     busy('Saving…', async () => {
       await saveNow();
-      if (!autosaveError) toast(`“${doc.world.title}” is kept in My maps.`);
+      if (!autosave.error) toast(`“${doc.world.title}” is kept in My maps.`);
     });
     return;
   }

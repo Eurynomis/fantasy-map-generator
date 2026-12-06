@@ -106,6 +106,11 @@ export const MAIN: Record<string, string> = {
   "depth {0} m": "ลึก {0} ม.",
   "Land": "แผ่นดิน",
   "Unclaimed": "ไร้เจ้าของ",
+  "“{0}” was changed in another tab, so your edits here were kept as a separate copy in My maps. The other tab's version was left as it was.": "“{0}” ถูกแก้ไขในอีกแท็บหนึ่ง การแก้ไขในแท็บนี้จึงถูกเก็บเป็นสำเนาแยกใน “แผนที่ของฉัน” ส่วนเวอร์ชันของอีกแท็บคงไว้ตามเดิม",
+  "it is still saving": "ยังบันทึกไม่เสร็จ",
+  "Your latest edits could not be kept in this browser ({0}).\n\nDownload a project file first if you want them. Leave this map anyway and lose those edits?": "เก็บการแก้ไขล่าสุดของคุณไว้ในเบราว์เซอร์นี้ไม่ได้ ({0})\n\nหากต้องการเก็บไว้ ให้ดาวน์โหลดไฟล์โปรเจกต์ก่อน ต้องการออกจากแผนที่นี้ทั้งที่จะสูญเสียการแก้ไขเหล่านั้นหรือไม่?",
+  "A map holds at most {0} realms": "แผนที่มีอาณาจักรได้สูงสุด {0} แห่ง",
+  "A map holds at most {0} settlements.": "แผนที่มีชุมชนได้สูงสุด {0} แห่ง",
 };
 Object.assign(MAIN, {
   ground: 'พื้นที่',

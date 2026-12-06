@@ -1,3 +1,4 @@
+import { t, tr } from '../i18n';
 import { BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { FeatureKind, FeatureName } from '../gen/features';
 import { CULTURES } from '../gen/names';
@@ -139,6 +140,14 @@ class Repairs {
     const all = [...this.notes].map(([m, n]) => (n > 1 ? `${m} (${n}×)` : m));
     return all.length > 10 ? [...all.slice(0, 10), `…and ${all.length - 10} more repairs`] : all;
   }
+}
+
+/** A repair as the user reads it: the loader's English note (with its " (3×)" count) in the page language. */
+export function repairText(note: string): string {
+  const counted = /^(.*) \((\d+)×\)$/.exec(note);
+  if (counted) return t('{0} ({1}×)', repairText(counted[1]), counted[2]);
+  const more = /^…and (\d+) more repairs$/.exec(note);
+  return more ? t('…and {0} more repairs', more[1]) : tr(note);
 }
 
 /** Parse + validate a project; throws ProjectError with a human-readable reason. */

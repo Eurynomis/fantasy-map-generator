@@ -9,7 +9,7 @@ Score = (Impact + Risk) × (6 − Effort), each 1–5. Higher means do it sooner
 
 | # | Item | Risk | Impact | Effort | Score |
 | --- | --- | --- | --- | --- | --- |
-| A1 | Autosave / safe-to-leave logic lives in `main.ts`, so no test reaches it | 4 | 4 | 3 | 24 |
+| A1 ✅ | Autosave / safe-to-leave logic lives in `main.ts`, so no test reaches it | 4 | 4 | 3 | 24 |
 | A2 | Every per-cell layer is copied by hand in six places (adding one can silently drop it from undo or the file) | 4 | 4 | 3 | 24 |
 | A3 | IndexedDB has no `onversionchange` handler | 3 | 3 | 1 | 30 |
 | A4 | A repaired map is saved over the stored text on its first edit | 2 | 4 | 2 | 24 |
@@ -17,7 +17,7 @@ Score = (Impact + Risk) × (6 − Effort), each 1–5. Higher means do it sooner
 | A6 | A map deleted in one tab comes back when another tab saves it | 2 | 2 | 2 | 16 |
 | A7 | `library.rename` queues the title change before parsing the stored text | 2 | 2 | 1 | 20 |
 
-**A1. The save path has no unit test.** `storeWorld` / `storeNow` / `saveNow` / `safeToLeave` (save queue, conflict copy,
+**A1. (Done: `io/autosave.ts`, `tests/autosave.test.ts`.) The save path had no unit test.** `storeWorld` / `storeNow` / `saveNow` / `safeToLeave` (save queue, conflict copy,
 "storage full" prompt, `editSeq`) sit in `main.ts` next to DOM code, so only a browser run exercises them. The library
 underneath (`MapLibrary`, conflict check, atomic transaction) is tested. *Proposal:* move the queue, `known` stamps and
 `safeToLeave` into `io/autosave.ts` as a class that takes `library`, `getWorld`, `confirm` and `toast`; test it with
@@ -76,8 +76,8 @@ would still see only missing roads/trees. *Proposal:* one toast "Some details co
 | C1 | Four files over 1300 lines: `ui/tools.ts` 2000, `render/renderer.ts` 1740, `main.ts` 1500, `ui/inspector.ts` 1340 | 2 | 4 | 4 | 12 |
 | C2 | Slow tests: `houses` 8.9 s, `sketch` 7.9 s, `fuzz` 6 s, `edit-render` 3.2 s, `tuning` 3.2 s | 1 | 3 | 2 | 16 |
 | C3 | Big fuzz run is manual only | 2 | 3 | 1 | 25 |
-| C4 | New safety messages have no Thai text | 1 | 2 | 1 | 15 |
-| C5 | `window.confirm` text is not translated | 1 | 1 | 1 | 10 |
+| C4 ✅ | New safety messages have no Thai text | 1 | 2 | 1 | 15 |
+| C5 ✅ | `window.confirm` text is not translated | 1 | 1 | 1 | 10 |
 
 **C1.** Split along what already exists: `ui/tools.ts` → one file per tool family (brush, realm/fief, notes, sketch);
 `main.ts` → `panel/generate.ts`, `panel/reroll.ts`, `io/autosave.ts` (also fixes A1), `panel/export.ts`; `inspector.ts` →
@@ -90,7 +90,7 @@ use 128×88 where the size does not matter. The suite takes ~32 s wall / ~70 s C
 **C3.** CI runs 3 fuzz seeds. `FUZZ_SEEDS=150 FUZZ_FROM=<n> npx vitest run tests/fuzz-roundtrip.test.ts` (about 5 minutes) is
 worth a scheduled weekly CI job with a rotating `FUZZ_FROM`.
 
-**C4.** Add Thai strings to `src/i18n/th/main.ts` / `storage.ts` for the repair messages, the "changed in another tab" toast and the
+**C4/C5. (Done: `tests/i18n-repairs.test.ts` reads the loader's source and fails on a repair note with no Thai text.)** Add Thai strings to `src/i18n/th/main.ts` / `storage.ts` for the repair messages, the "changed in another tab" toast and the
 "found at most 64 realms" tooltips (the glossary test enforces the agreed words: realm = อาณาจักร, house = ตระกูล…). Until then
 the Thai UI shows these in English.
 

@@ -1,3 +1,4 @@
+import { drain, type Steps } from '../core/slices';
 import { DIST8, DX8, DY8 } from '../core/grid';
 import { MinHeap } from '../core/pqueue';
 import { createRng, type Rng } from '../core/random';
@@ -378,6 +379,11 @@ export function placeForts(
  * from any capital stays unclaimed.
  */
 export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], settlements: Settlement[], costOut?: Float64Array): Int16Array {
+  return drain(computeTerritorySteps(input, kingdoms, settlements, costOut));
+}
+
+/** `computeTerritory` with a `yield` every few thousand cells, so it can run in slices beside the page. */
+export function* computeTerritorySteps(input: PoliticalInput, kingdoms: Kingdom[], settlements: Settlement[], costOut?: Float64Array): Steps<Int16Array> {
   const { params, heights, hydro, biome } = input;
   const { width: W, height: H } = params;
   const N = W * H;
@@ -398,7 +404,9 @@ export function computeTerritory(input: PoliticalInput, kingdoms: Kingdom[], set
   }
   const expansion = kingdoms.map((k) => k.expansion);
 
+  let pops = 0;
   while (heap.size) {
+    if ((++pops & 16383) === 0) yield;
     const pc = heap.peekPriority();
     const c = heap.pop();
     if (pc > cost[c]) continue;

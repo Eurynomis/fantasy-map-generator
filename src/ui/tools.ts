@@ -8,6 +8,7 @@ import { hasLocks, paintLocks } from '../edit/lock-edit';
 import { applyBrush, applyRidge, BrushStroke, carveRiver, digLake, drainLake, LevelStroke, paintBiome, unionRect, type Point, type Rect } from '../edit/terrain-tools';
 import { KM_PER_CELL, METERS_PER_UNIT_LAND } from '../gen/params';
 import { LAND } from '../gen/hydrology';
+import { primeTerritory } from '../gen/world';
 import { hitTitle } from '../render/decorations';
 import type { Renderer } from '../render/renderer';
 import { rgbToCss } from '../render/color';
@@ -804,6 +805,8 @@ export class Tools {
     this.active = true;
     if (this.tool === 'realm') {
       doc.begin();
+      // While the stroke goes on, the realms without painted land are worked out beside it (the end of the stroke needs them).
+      primeTerritory(doc.world, doc.world.political);
       this.lastDab = null;
       this.realmSkipped = false;
       this.fiefOther = false;

@@ -1,4 +1,5 @@
 import { createRng } from '../core/random';
+import { drain, SliceRunner, type Steps } from '../core/slices';
 import { classifyBiomes, NO_OVERRIDE } from './biomes';
 import { computeClimate, type Climate } from './climate';
 import { generateHeightmap } from './heightmap';
@@ -7,7 +8,7 @@ import type { Notes } from './notes';
 import type { FeatureName } from './features';
 import { CULTURES, makeName } from './names';
 import type { MapParams } from './params';
-import { applyClaims, computeTerritory, generatePolitical, type Political } from './political';
+import { applyClaims, computeTerritorySteps, generatePolitical, type Political } from './political';
 import { assignTiers, computeFiefs, reconcileHouses, type House } from './houses';
 
 /**
@@ -133,6 +134,63 @@ export function rederiveWorld(world: World): World {
   return { ...natural, title: world.title, political: retarget(natural, world.political, world.claims, world.fiefClaims), featureNames: world.featureNames, notes: world.notes, mapId: world.mapId, ...(world.sculpt ? { sculpt: world.sculpt } : {}), ...(world.claims ? { claims: world.claims } : {}), ...(world.fiefClaims ? { fiefClaims: world.fiefClaims } : {}) };
 }
 
+interface TerritoryMemo {
+  sig: string;
+  territory: Int16Array;
+}
+let territoryMemo: TerritoryMemo | null = null;
+
+/** A fingerprint of the numbers in `a` (two 32-bit lanes over its bytes, plus its length). */
+function fingerprint(a: ArrayBufferView): string {
+  const words = a.byteLength >>> 2;
+  const u = a.byteOffset % 4 === 0 ? new Uint32Array(a.buffer, a.byteOffset, words) : new Uint32Array(new Uint8Array(a.buffer, a.byteOffset, a.byteLength).slice().buffer, 0, words);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < u.length; i++) {
+    const v = u[i];
+    h1 = Math.imul(h1 ^ v, 16777619);
+    h2 = Math.imul(h2 + v, 0x85ebca6b) ^ (h2 >>> 13);
+  }
+  const tail = new Uint8Array(a.buffer, a.byteOffset + words * 4, a.byteLength - words * 4);
+  for (let i = 0; i < tail.length; i++) h1 = Math.imul(h1 ^ tail[i], 16777619);
+  return `${a.byteLength}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`;
+}
+
+/**
+ * The realms before painted claims are laid over them. It depends only on the ground, the realms and their capitals,
+ * so after painting (which changes only claims) it is the same and the expansion need not run again. Anything the
+ * expansion reads is fingerprinted, so an edit of the ground, a moved capital or another realm setting always
+ * computes it afresh.
+ */
+function territorySig(natural: NaturalWorld, kingdoms: Political['kingdoms'], settlements: Political['settlements']): string {
+  const { width: W, height: H } = natural.params;
+  const caps = kingdoms.map((k) => {
+    const cap = settlements.find((s) => s.id === k.capital);
+    return `${k.id}/${k.capital}/${k.expansion}/${cap ? cap.y * W + cap.x : -1}`;
+  });
+  const h = natural.hydro;
+  return [W, H, h.riverThreshold, caps.join(','), fingerprint(natural.heights), fingerprint(h.water), fingerprint(natural.biome), fingerprint(h.riverId), fingerprint(h.flux)].join('|');
+}
+
+const primer = new SliceRunner({ budget: 4 });
+
+function* baseTerritorySteps(natural: NaturalWorld, kingdoms: Political['kingdoms'], settlements: Political['settlements']): Steps<Int16Array> {
+  const sig = territorySig(natural, kingdoms, settlements);
+  if (territoryMemo && territoryMemo.sig === sig) return territoryMemo.territory.slice();
+  yield;
+  const territory = yield* computeTerritorySteps(natural, kingdoms, settlements);
+  territoryMemo = { sig, territory: territory.slice() };
+  return territory;
+}
+
+/**
+ * Work out the realms without painted claims in the background (a few ms at a time), so that `retarget` finds them
+ * ready when a painting stroke ends. Dropped when `retarget` runs, whatever state it was in.
+ */
+export function primeTerritory(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms'>): void {
+  primer.start({ steps: baseTerritorySteps(natural, political.kingdoms, political.settlements), done: () => undefined });
+}
+
 /** Recompute territory for the current terrain. */
 export function retarget(natural: NaturalWorld, political: Pick<Political, 'settlements' | 'kingdoms' | 'houses'>, claims: Int8Array | undefined = natural.claims, fiefClaims: Int16Array | undefined = natural.fiefClaims): Political {
   const { width: W } = natural.params;
@@ -154,7 +212,8 @@ export function retarget(natural: NaturalWorld, political: Pick<Political, 'sett
       k.capital = -1;
     }
   }
-  const territory = computeTerritory(natural, kingdoms, settlements);
+  primer.abort();
+  const territory = drain(baseTerritorySteps(natural, kingdoms, settlements));
   applyClaims(territory, claims, natural.hydro.water, kingdoms, settlements, W);
   for (const s of settlements) s.kingdom = territory[s.y * W + s.x];
   return { settlements, kingdoms, territory, ...settleHouses(natural, territory, settlements, kingdoms, political.houses, fiefClaims) };

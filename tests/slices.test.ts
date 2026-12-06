@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drain, SliceRunner, stepUntil, type Steps } from '../src/render/slices';
+import { drain, SliceRunner, stepUntil, type Steps } from '../src/core/slices';
 
 /** A job of `n` steps, each of which costs `cost` ms on the fake clock. */
 function* work(clock: { t: number }, n: number, cost: number, log: string[] = []): Steps<string> {
@@ -138,5 +138,27 @@ describe('time slicing', () => {
     runner.start({ steps: work(clock, 1, 1), done: () => (ok = true) });
     pump();
     expect(ok).toBe(true);
+  });
+
+  it('makes no message channel until a job is started (an idle runner must not keep a process alive)', async () => {
+    const real = globalThis.MessageChannel;
+    let made = 0;
+    globalThis.MessageChannel = class extends real {
+      constructor() {
+        super();
+        made++;
+      }
+    } as typeof MessageChannel;
+    try {
+      const runner = new SliceRunner({ budget: 5 });
+      expect(made).toBe(0);
+      let done = false;
+      runner.start({ steps: work({ t: 0 }, 1, 0), done: () => (done = true) });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(done).toBe(true);
+      expect(made).toBe(1);
+    } finally {
+      globalThis.MessageChannel = real;
+    }
   });
 });

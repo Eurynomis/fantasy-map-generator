@@ -4,6 +4,7 @@ import type { World } from '../gen/world';
 import { LAND } from '../gen/hydrology';
 import type { RGB } from './color';
 import { chaikin, marchingSquares, polylineToPath, type Point } from './contours';
+import { drain, type Steps } from '../core/slices';
 import { blur3 } from './terrain';
 import type { Box, ScreenView } from './labels';
 import { overlaps } from './labels';
@@ -218,6 +219,11 @@ function soften(points: Point[], closed: boolean): Point[] {
 }
 
 export function buildFiefs(world: World): FiefGeometry {
+  return drain(buildFiefsSteps(world));
+}
+
+/** `buildFiefs` with a `yield` between its passes (and between fiefs), so a caller can spread it over several tasks. */
+export function* buildFiefsSteps(world: World): Steps<FiefGeometry> {
   const fief = world.political.fiefTerritory;
   const houses = world.political.houses;
   if (!fief || !houses?.length) return { lines: new Path2D(), shapes: [], fills: [] };
@@ -227,6 +233,7 @@ export function buildFiefs(world: World): FiefGeometry {
     if (ch.points.length < 2) continue;
     polylineToPath(soften(ch.points, ch.closed), ch.closed, lines);
   }
+  yield;
 
   // Label anchor per fief: one breadth-first pass for the distance of every cell to the edge of its own fief.
   const N = W * H;
@@ -260,6 +267,7 @@ export function buildFiefs(world: World): FiefGeometry {
       queue[qn++] = n;
     }
   }
+  yield;
   const best = new Map<number, FiefShape>();
   for (let c = 0; c < N; c++) {
     const f = fief[c];
@@ -274,12 +282,13 @@ export function buildFiefs(world: World): FiefGeometry {
     }
   }
   const shapes = [...best.values()];
-  const fills = buildFills(world, shapes);
+  yield;
+  const fills = yield* buildFillsSteps(world, shapes);
   return { lines, shapes, fills };
 }
 
 /** Each fief's smooth outline (blurred 0/1 indicator, contour at one half, like the realms') and its shade slot. */
-function buildFills(world: World, shapes: readonly FiefShape[]): FiefFill[] {
+function* buildFillsSteps(world: World, shapes: readonly FiefShape[]): Steps<FiefFill[]> {
   const fief = world.political.fiefTerritory!;
   const houses = world.political.houses!;
   const water = world.hydro.water;
@@ -314,6 +323,7 @@ function buildFills(world: World, shapes: readonly FiefShape[]): FiefFill[] {
       touch(fief[c + W], f);
     }
   }
+  yield;
   const byId = new Map(houses.map((h) => [h.id, h]));
   const order = [...shapes]
     .map((s) => ({ id: s.id, kingdom: byId.get(s.id)?.kingdom ?? -1, royal: !!byId.get(s.id)?.royal, area: s.area }))
@@ -353,6 +363,7 @@ function buildFills(world: World, shapes: readonly FiefShape[]): FiefFill[] {
       );
     }
     fills.push({ id, kingdom: h.kingdom, path, slot: slots.get(id) ?? 0, x0, y0, x1, y1 });
+    yield;
   }
   return fills;
 }

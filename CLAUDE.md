@@ -92,6 +92,7 @@ biome, territory ซึ่งคำนวณใหม่ได้เสมอ)
 | --- | --- |
 | `core/grid.ts` | offset 4/8 ทิศ, clamp, smoothstep |
 | `core/pqueue.ts` | MinHeap ใช้ใน Priority-Flood, Dijkstra, A* |
+| `core/slices.ts` | time slicing: งานวาด/คำนวณยาวเขียนเป็น generator ที่ `yield` เป็นช่วง ๆ; `SliceRunner` เดินทีละ ~5 ms ต่อ task (`drain` = รันรวดเดียวได้ผลเท่ากัน); ใช้กับเฟรมคมหลัง pan/zoom, world cache, โครงเส้นอาณาจักร/ศักดินา, การคำนวณอาณาเขตเบื้องหลัง |
 | `core/random.ts` | cyrb128 + sfc32, `createRng(seed).fork(label)` |
 | `gen/params.ts` | `MapParams` และขนาดแผนที่ (Small…Huge) |
 | `gen/params.ts` (Tuning, THEMES), `ui/tuning-panel.ts`, `worker/preview.ts`, `render/preview.ts` | แถบปรับของ Re-roll (`params.tuning`, ทุกช่องเป็นกลางเมื่อไม่มีค่า → ไม่กระทบแผนที่เดิม), ธีม, "Show 4 options" (worker แยกต่างหากตัวที่สอง คำนวณ `rerollNatural` แล้ววาดภาพย่อ; กด apply = รัน re-roll ด้วย key เดิม) |

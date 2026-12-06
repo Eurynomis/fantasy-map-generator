@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_PARAMS } from '../src/gen/params';
 import { generateWorld } from '../src/gen/world';
 import { Renderer, type FrameEnv } from '../src/render/renderer';
-import { drain } from '../src/render/slices';
+import { drain } from '../src/core/slices';
 import { VINTAGE, VIVID } from '../src/render/style';
 
 /** Every drawing call and property set, in order; save/restore depth; the current transform. */
@@ -250,5 +250,81 @@ describe('the sharp frame after a gesture', () => {
     canvas.width = 640; // a resize clears the canvas and makes the old frame the wrong size
     r.draw();
     expect(priv.frameJob).toBeNull();
+  });
+});
+
+describe('a political edit', () => {
+  type P = Record<string, unknown> & { frameJob: unknown; softDirty: boolean; dirty: boolean; kingdoms: unknown; fiefGeom: unknown; polSlicer: { opts: { budget: number }; active: boolean } };
+  const settledFrame = async (priv: { frameJob: unknown }) => vi.waitFor(() => expect(priv.frameJob).toBeNull(), { timeout: 5000 });
+
+  function shown() {
+    const t = makeRenderer();
+    t.r.draw();
+    return { ...t, p: t.priv as unknown as P };
+  }
+
+  it('redraws from the last frame in slices (a soft draw) instead of stalling on a full redraw', async () => {
+    const { r, p } = shown();
+    r.requestDraw(true);
+    expect(p.dirty).toBe(false);
+    expect(p.softDirty).toBe(true);
+    r.draw();
+    expect(p.frameJob).not.toBeNull(); // started in slices
+    expect(p.softDirty).toBe(false);
+    await settledFrame(p);
+  });
+
+  it('is drawn in one go when slicing is switched off', () => {
+    const { r, p } = shown();
+    r.slicedFrames = false;
+    r.requestDraw(true);
+    expect(p.dirty).toBe(true);
+    r.draw();
+    expect(p.frameJob).toBeNull();
+    expect(p.dirty).toBe(false);
+  });
+
+  it('is not drawn from a stale frame when something else changes at the same time', () => {
+    const { r, p } = shown();
+    r.requestDraw(true);
+    r.requestDraw(); // a hard change: the old frame is no stand-in for it
+    expect(p.dirty).toBe(true);
+    r.draw();
+    expect(p.frameJob).toBeNull();
+    expect(p.softDirty).toBe(false);
+  });
+
+  it('rebuilds the outlines in slices, keeps the old ones up meanwhile, and survives redraw requests', async () => {
+    const { r, p } = shown();
+    p.polSlicer.opts.budget = 0; // one step a turn
+    const oldK = p.kingdoms;
+    const oldF = p.fiefGeom;
+    r.rebuildPoliticalSliced();
+    expect(p.polSlicer.active).toBe(true);
+    expect(p.kingdoms).toBe(oldK);
+    expect(p.fiefGeom).toBe(oldF);
+    r.requestDraw(); // a redraw request (roads arriving, a toggle…) must not kill the rebuild
+    expect(p.polSlicer.active).toBe(true);
+    await vi.waitFor(() => expect(p.polSlicer.active).toBe(false), { timeout: 5000 });
+    expect(p.kingdoms).not.toBe(oldK);
+    expect(p.fiefGeom).not.toBe(oldF);
+  });
+
+  it('drops a rebuild for a world that is no longer on show', async () => {
+    const { r, p } = shown();
+    p.polSlicer.opts.budget = 0;
+    const oldK = p.kingdoms;
+    r.rebuildPoliticalSliced();
+    (r as unknown as { world: unknown }).world = generateWorld({ ...params, seed: 'northern-shore-7583' });
+    await vi.waitFor(() => expect(p.polSlicer.active).toBe(false), { timeout: 5000 });
+    expect(p.kingdoms).toBe(oldK);
+  });
+
+  it('a blocking rebuild replaces a sliced one that is still going', () => {
+    const { r, p } = shown();
+    p.polSlicer.opts.budget = 0;
+    r.rebuildPoliticalSliced();
+    r.rebuildPolitical();
+    expect(p.polSlicer.active).toBe(false);
   });
 });

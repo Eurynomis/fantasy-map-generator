@@ -3,7 +3,7 @@ import type { World } from '../gen/world';
 import { overlaps, type Box, type ScreenView } from './labels';
 import type { MapStyle } from './style';
 import { fontFor, graphemes, hasThai, spacingFor } from './text';
-import { drain, type Steps } from './slices';
+import { drain, type Steps } from '../core/slices';
 
 /**
  * Names of mountain ranges, woods, deserts, lakes and seas, set along a curve

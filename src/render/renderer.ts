@@ -6,8 +6,8 @@ import { hexToRgb, rgbToCss } from './color';
 import { drawDecorations, layoutDecorations, type DecorLayout } from './decorations';
 import { drawFeatureLabelsSteps, type PlacedFeature } from './feature-labels';
 import { drawKingdomLabels, drawSettlementsSteps, pictureBoxes, settlementGlyph, type Box, type PlacedSettlement, type ScreenView } from './labels';
-import { buildKingdomShapes, type KingdomShape } from './political';
-import { buildFiefs, drawFiefLabels, fiefShade, rgbToHex, type FiefFill, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
+import { buildKingdomShapes, buildKingdomShapesSteps, type KingdomShape } from './political';
+import { buildFiefs, buildFiefsSteps, drawFiefLabels, fiefShade, rgbToHex, type FiefFill, type FiefGeometry, type FiefShape, type PlacedFief } from './fiefs';
 import { volcanicSymbols, type LandColoring, type MapStyle, type SymbolStyle } from './style';
 import { GLYPH_IDS, GLYPHS, MAX_RISE, type GlyphDef } from './glyphs';
 import { getAtlas, tierIndex, TIERS, warmAtlas, type Atlas } from './sprites';
@@ -25,7 +25,7 @@ import { chaikin, marchingSquares, polylineToPath } from './contours';
 import { paintTerrain, prepareTerrain, terrainScaleFor, updateTerrainFields, type TerrainFields } from './terrain';
 import { buildVectors, vectorPaths, type VectorLayers } from './vectors';
 import type { RenderBuild } from './build';
-import { drain, SliceRunner, type Steps } from './slices';
+import { drain, SliceRunner, type Steps } from '../core/slices';
 
 /** screen = world * zoom + (x, y), in CSS pixels. */
 export interface Camera {
@@ -224,6 +224,11 @@ export class Renderer {
   /** Spreads the sharp frame and the whole-map image over many short tasks. Turn off to draw each in one go. */
   slicedFrames = true;
   private readonly slicer = new SliceRunner({ budget: SLICE_MS });
+  /** Realm and fief outlines after a political edit (kept apart from `slicer`, which every redraw drops). */
+  private readonly polSlicer = new SliceRunner({ budget: SLICE_MS });
+  /** The content changed, but the last frame can stand in while the new one is drawn in slices. */
+  private softDirty = false;
+  private cacheWaiters: (() => void)[] = [];
   /** The sharp frame being drawn in slices, and the camera it is for. */
   private frameJob: { cam: Camera } | null = null;
   /** The whole-map image is being drawn in slices. */
@@ -366,17 +371,46 @@ export class Renderer {
 
   /** Borders, names or settlements changed. */
   rebuildPolitical(): void {
+    this.polSlicer.abort();
     if (!this.world) return;
     this.kingdoms = buildKingdomShapes(this.world);
     this.fiefGeom = buildFiefs(this.world);
+    this.afterPolitical();
+  }
+
+  /**
+   * `rebuildPolitical` after an edit to realms or fiefs, spread over several short
+   * tasks: the old outlines stay up while the new ones are made, then the map is
+   * redrawn (also in slices). Same result as the blocking version.
+   */
+  rebuildPoliticalSliced(): void {
+    const w = this.world;
+    if (!w) return;
+    if (!this.slicedFrames) {
+      this.rebuildPolitical();
+      return;
+    }
+    this.polSlicer.start({ steps: this.politicalSteps(w), done: () => undefined });
+  }
+
+  private *politicalSteps(w: World): Steps {
+    const kingdoms = yield* buildKingdomShapesSteps(w);
+    const fiefGeom = yield* buildFiefsSteps(w);
+    if (this.world !== w) return;
+    this.kingdoms = kingdoms;
+    this.fiefGeom = fiefGeom;
+    this.afterPolitical(true);
+  }
+
+  private afterPolitical(soft = false): void {
     this.refreshRoads();
     // Draw the pictures of this map's settlements while the page is idle, before anyone zooms in.
     const sym = this.style.symbols;
     if (sym && typeof document !== 'undefined') {
-      const w = this.world;
+      const w = this.world!;
       warmAtlas(this.style.id, sym, [...w.political.settlements.map((s) => settlementGlyph(w, s)), GLYPH_IDS.anchor[0], ...GLYPH_IDS.pier]);
     }
-    this.requestDraw();
+    this.requestDraw(soft);
   }
 
   /** Title text changed (or fonts finished loading). */
@@ -778,9 +812,14 @@ export class Renderer {
   private fullFrameMarked = false;
   private quickFrame = false;
 
-  requestDraw(): void {
+  /**
+   * `soft`: the change is one the last frame can wait for (borders after a
+   * political edit): the new frame is drawn in slices while the old one stays up.
+   */
+  requestDraw(soft = false): void {
     this.abortSlices();
-    this.dirty = true;
+    if (soft && this.slicedFrames) this.softDirty = true;
+    else this.dirty = true;
     this.worldCache = null;
     this.schedule();
   }
@@ -835,11 +874,12 @@ export class Renderer {
       if (j.x === c.x && j.y === c.y && j.zoom === c.zoom && !this.dirty) return;
       this.abortSlices();
     }
-    if (snap && !this.dirty && !moved && this.pendingRegion) {
+    const stale = this.softDirty;
+    if (snap && !this.dirty && !stale && !moved && this.pendingRegion) {
       this.redrawRegion(snap, this.pendingRegion);
       this.pendingRegion = null;
       this.blit(() => this.ctx.drawImage(snap, 0, 0));
-    } else if (snap && !this.dirty && !moved) {
+    } else if (snap && !this.dirty && !stale && !moved) {
       // Nothing changed under the overlay: reuse the last frame.
       this.blit(() => this.ctx.drawImage(snap, 0, 0));
     } else if (snap && !this.dirty && this.interacting && s && this.layersEl) {
@@ -848,6 +888,7 @@ export class Renderer {
       this.startFrameJob(s!);
     } else {
       this.pendingRegion = null;
+      this.softDirty = false;
       this.drawFull();
       this.saveSnapshot();
       if (!this.worldCache) this.scheduleWorldCache();
@@ -924,7 +965,7 @@ export class Renderer {
     if (this.worldCacheJob) return;
     const run = () => {
       this.worldCacheJob = 0;
-      if (!this.world || this.worldCache || this.dirty || this.cacheBusy) return;
+      if (!this.world || this.worldCache || this.dirty || this.softDirty || this.cacheBusy) return;
       // Never during a gesture, or while a sharp frame is being drawn: that is exactly when a long task would show.
       if (this.interacting || this.frameJob) {
         this.scheduleWorldCache();
@@ -987,9 +1028,17 @@ export class Renderer {
       yield* this.drawMapSteps(cx, scale, { x0: -1, y0: -1, x1: W + 1, y1: H + 1 }, undefined, env);
       if (this.world !== world || this.dirty) return;
       this.worldCache = { canvas, margin, scale };
+      const waiting = this.cacheWaiters.splice(0);
+      for (const f of waiting) f();
     } finally {
       this.cacheBusy = false;
     }
+  }
+
+  /** Run `f` once the whole-map image is ready (so a picture of the map can be cut from it cheaply). */
+  whenWorldCacheReady(f: () => void): void {
+    if (this.worldCache && !this.dirty) f();
+    else this.cacheWaiters.push(f);
   }
 
   /**
@@ -1132,6 +1181,7 @@ export class Renderer {
   private startFrameJob(s: Camera): void {
     const cam = { ...this.camera };
     this.pendingRegion = null;
+    this.softDirty = false;
     this.gestureFrame(s);
     this.frameJob = { cam };
     this.slicer.start({

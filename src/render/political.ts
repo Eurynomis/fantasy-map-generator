@@ -2,6 +2,7 @@ import { DX4, DY4 } from '../core/grid';
 import { LAND } from '../gen/hydrology';
 import type { World } from '../gen/world';
 import { chaikin, marchingSquares, polylineToPath } from './contours';
+import { drain, type Steps } from '../core/slices';
 import { blur3 } from './terrain';
 
 export interface KingdomShape {
@@ -23,6 +24,11 @@ export interface KingdomShape {
  * neighbouring kingdoms' contours coincide along their shared border.
  */
 export function buildKingdomShapes(world: World): KingdomShape[] {
+  return drain(buildKingdomShapesSteps(world));
+}
+
+/** `buildKingdomShapes` with a `yield` between a realm's passes, so a caller can spread it over several tasks. */
+export function* buildKingdomShapesSteps(world: World): Steps<KingdomShape[]> {
   const { width: W, height: H } = world.params;
   const { territory } = world.political;
   const water = world.hydro.water;
@@ -41,6 +47,7 @@ export function buildKingdomShapes(world: World): KingdomShape[] {
         if (water[c] === LAND) area++;
       }
     }
+    yield;
     if (x1 < 0 || area === 0) continue;
     const pad = 2;
     const bx = Math.max(0, x0 - pad);
@@ -65,6 +72,7 @@ export function buildKingdomShapes(world: World): KingdomShape[] {
       polylineToPath(pts, line.closed, path);
     }
 
+    yield;
     // Label anchor via a BFS distance transform over the kingdom's land.
     const dist = new Int32Array(bw * bh).fill(-1);
     const queue: number[] = [];
@@ -101,6 +109,7 @@ export function buildKingdomShapes(world: World): KingdomShape[] {
     const lx = best >= 0 ? (best % bw) + bx : (x0 + x1) / 2;
     const ly = best >= 0 ? Math.floor(best / bw) + by : (y0 + y1) / 2;
     shapes.push({ id: k.id, path, labelX: lx, labelY: ly, room: Math.max(1, bestD), area });
+    yield;
   }
   return shapes;
 }

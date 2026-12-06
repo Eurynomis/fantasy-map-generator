@@ -70,7 +70,7 @@ export class SliceRunner {
   private job: SliceJob<unknown> | null = null;
   private pending = false;
   private readonly now: () => number;
-  private readonly defer: (f: () => void) => void;
+  private defer: ((f: () => void) => void) | undefined;
   private readonly later: (f: () => void, ms: number) => void;
   /** Longest slice so far in ms (for diagnostics and tests). */
   longest = 0;
@@ -78,7 +78,7 @@ export class SliceRunner {
 
   constructor(private readonly opts: SliceOptions) {
     this.now = opts.now ?? (() => performance.now());
-    this.defer = opts.defer ?? channelDefer();
+    this.defer = opts.defer;
     this.later = opts.later ?? ((f, ms) => void setTimeout(f, ms));
   }
 
@@ -111,7 +111,7 @@ export class SliceRunner {
       this.tick();
     };
     if (parked) this.later(go, 60);
-    else this.defer(go);
+    else (this.defer ??= channelDefer())(go); // the channel is made when first needed: an idle runner keeps no process alive
   }
 
   private tick(): void {

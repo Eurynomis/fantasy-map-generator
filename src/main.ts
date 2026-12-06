@@ -252,7 +252,7 @@ doc.onChange((kind: ChangeKind) => {
     if (b) renderer.adopt(b);
     else renderer.setWorld(world);
   } else if (kind === 'political') {
-    renderer.rebuildPolitical();
+    renderer.rebuildPoliticalSliced();
   } else {
     renderer.relayout();
   }
@@ -904,7 +904,15 @@ function updateAutosaveNote(): void {
 const autosave = new Autosave({
   library,
   doc: () => doc,
-  thumbnail: (world, draw) => (renderer.world === world ? (renderer.thumbnail({ draw }) ?? undefined) : undefined),
+  thumbnail: (world, draw) => {
+    if (renderer.world !== world) return undefined;
+    const t = renderer.thumbnail();
+    if (t || !draw) return t ?? undefined;
+    // No whole-map image yet (an edit just dropped it): drawing the map small here would stall the page for a
+    // tenth of a second on a big map. Save without a picture now and cut one from the image when it is ready.
+    renderer.whenWorldCacheReady(() => void window.setTimeout(() => void pictureOpenMap(world), 1500));
+    return undefined;
+  },
   styleId: () => renderer.style.id,
   toast,
   confirm: (message) => window.confirm(message),

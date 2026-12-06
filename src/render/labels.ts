@@ -11,7 +11,7 @@ import type { MapStyle } from './style';
 import { armsOf } from '../gen/heraldry';
 import { ARMS_ASPECT, armsBitmap } from './heraldry';
 import { fontFor, graphemes, spacingFor } from './text';
-import { drain, type Steps } from './slices';
+import { drain, type Steps } from '../core/slices';
 
 /** Maps world coordinates to the target context's pixel space. */
 export interface ScreenView {

@@ -3,7 +3,8 @@ import { fbm, makeNoise, ridged } from './noise';
 import { LAND, OCEAN } from './hydrology';
 import { createRng as rngFor } from '../core/random';
 import { dissolveSeatlessRealms, suggestName } from '../edit/political-edit';
-import { computeTerritory, generatePolitical, settlementSuitability, type Kingdom, type Settlement } from './political';
+import { MAX_REALMS, MAX_SETTLEMENTS } from './limits';
+import { applyClaims, computeTerritory, generatePolitical, settlementSuitability, type Kingdom, type Settlement } from './political';
 import { rederiveWorld, settleHouses, type World } from './world';
 
 /**
@@ -295,9 +296,12 @@ export function sketchWorld(world: World, sketch: Sketch): World {
   if (!applySketch(heights, W, H, sketch, world.params.seed)) return world;
   const wasLand = Uint8Array.from(world.hydro.water, (v) => (v === LAND ? 1 : 0));
   const keep = world.political;
+  // Dissolving a realm below renumbers painted borders in place: they are copied so the old world (undo's "before") keeps its own.
   const next = rederiveWorld({
     ...world,
     heights,
+    ...(world.claims ? { claims: world.claims.slice() } : {}),
+    ...(world.fiefClaims ? { fiefClaims: world.fiefClaims.slice() } : {}),
     political: { settlements: keep.settlements.map((s) => ({ ...s })), kingdoms: keep.kingdoms.map((k) => ({ ...k })), territory: keep.territory, ...(keep.houses ? { houses: structuredClone(keep.houses) } : {}) },
   });
   // Re-deriving already crowned the biggest remaining town of a realm whose capital drowned (as Delete does);
@@ -352,7 +356,7 @@ export function sketchWorld(world: World, sketch: Sketch): World {
         best = c;
       }
     }
-    if (best >= 0) {
+    if (best >= 0 && settlements.length < MAX_SETTLEMENTS) {
       const x = best % W;
       const y = (best - x) / W;
       let port = false;
@@ -395,10 +399,11 @@ export function sketchWorld(world: World, sketch: Sketch): World {
     // Capitals first, so a new realm keeps its seat.
     const ordered = [...proposal.settlements].sort((a, b) => (a.kind === 'capital' ? 0 : 1) - (b.kind === 'capital' ? 0 : 1));
     for (const s of ordered) {
+      if (settlements.length >= MAX_SETTLEMENTS) break;
       if (used.some(([x, y]) => Math.hypot(x - s.x, y - s.y) < TOWN_GAP)) continue;
       const id = nextId++;
       let kind = s.kind;
-      const k = kind === 'capital' && realms > 0 ? proposal.kingdoms.find((q) => q.capital === s.id) : undefined;
+      const k = kind === 'capital' && realms > 0 && kingdoms.length < MAX_REALMS ? proposal.kingdoms.find((q) => q.capital === s.id) : undefined;
       if (k) {
         let colour = 0;
         for (let i = 1; i < 10; i++) if (colourUse[i] < colourUse[colour]) colour = i;
@@ -412,6 +417,8 @@ export function sketchWorld(world: World, sketch: Sketch): World {
       used.push([s.x, s.y]);
     }
     next.political.territory = computeTerritory(next, kingdoms, settlements);
+    // The borders the user painted lie over the new ones, as they do after every other edit.
+    applyClaims(next.political.territory, next.claims, next.hydro.water, kingdoms, settlements, W);
     for (const s of settlements) s.kingdom = next.political.territory[s.y * W + s.x];
     // The new realms get their houses and every fief its land.
     Object.assign(next.political, settleHouses(next, next.political.territory, settlements, kingdoms, next.political.houses, next.fiefClaims));

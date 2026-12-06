@@ -56,38 +56,93 @@ export class ProjectError extends Error {
 }
 
 export const MAX_PROJECT_BYTES = 80 * 1024 * 1024;
+/**
+ * What the editor allows (see `MAX_REALMS`, `MAX_SETTLEMENTS`) is well inside what a file may hold, so a map the editor
+ * saved always opens; a file beyond even these limits is cut to them and the user is told.
+ */
+const FILE_MAX_REALMS = 126; // painted borders keep a realm as k + 1 in a signed byte
+const FILE_MAX_SETTLEMENTS = 60000;
 const MIN_SIDE = 64;
 const MAX_SIDE = 2048;
 const PALETTE = 10;
 const KINDS: readonly SettlementKind[] = ['capital', 'town', 'village', 'fort'];
 
 export async function serializeProject(world: World, style?: string): Promise<ProjectFile> {
-  return {
-    format: PROJECT_FORMAT,
-    version: PROJECT_VERSION,
+  // Everything is taken in this one synchronous stretch: compressing the layers takes a moment, and an edit made meanwhile
+  // must not leave a file that mixes two states of the map (painted borders from before a realm was dissolved, realms from after).
+  const bytes = (a: Int8Array) => new Uint8Array(a.buffer, a.byteOffset, a.length);
+  const layers = Promise.all([
+    encodeFloat32(world.heights),
+    encodeUint8(world.biomeOverride),
+    world.sculpt?.some((v) => v) ? encodeUint8(world.sculpt) : undefined,
+    world.locks?.some((v) => v) ? encodeUint8(world.locks) : undefined,
+    world.claims?.some((v) => v) ? encodeUint8(bytes(world.claims)) : undefined,
+    world.fiefClaims?.some((v) => v) ? encodeInt16(world.fiefClaims) : undefined,
+  ]);
+  const rest = {
     savedAt: new Date().toISOString(),
-    style,
     params: { ...world.params },
     title: world.title,
-    ...(world.titleTh ? { titleTh: world.titleTh } : {}),
-    heights: await encodeFloat32(world.heights),
-    biomeOverride: await encodeUint8(world.biomeOverride),
-    ...(world.sculpt?.some((v) => v) ? { sculpt: await encodeUint8(world.sculpt) } : {}),
-    ...(world.locks?.some((v) => v) ? { locks: await encodeUint8(world.locks) } : {}),
-    ...(world.claims?.some((v) => v) ? { claims: await encodeUint8(new Uint8Array(world.claims.buffer, world.claims.byteOffset, world.claims.length)) } : {}),
-    ...(world.fiefClaims?.some((v) => v) ? { fiefClaims: await encodeInt16(world.fiefClaims) } : {}),
     springs: [...world.springs],
     lakeSeeds: [...world.lakeSeeds],
     settlements: world.political.settlements.map((s) => ({ ...s })),
     kingdoms: world.political.kingdoms.map((k) => ({ ...k })),
-    ...(world.political.houses ? { houses: structuredClone(world.political.houses) } : {}),
-    ...(world.featureNames?.length ? { featureNames: world.featureNames.map((n) => ({ ...n })) } : {}),
-    ...(world.notes ? { notes: JSON.parse(JSON.stringify(world.notes)) as Notes } : {}),
+    houses: world.political.houses ? structuredClone(world.political.houses) : undefined,
+    featureNames: world.featureNames?.length ? world.featureNames.map((n) => ({ ...n })) : undefined,
+    notes: world.notes ? (JSON.parse(JSON.stringify(world.notes)) as Notes) : undefined,
+    titleTh: world.titleTh,
+  };
+  const [heights, biomeOverride, sculpt, locks, claims, fiefClaims] = await layers;
+  return {
+    format: PROJECT_FORMAT,
+    version: PROJECT_VERSION,
+    savedAt: rest.savedAt,
+    style,
+    params: rest.params,
+    title: rest.title,
+    ...(rest.titleTh ? { titleTh: rest.titleTh } : {}),
+    heights,
+    biomeOverride,
+    ...(sculpt ? { sculpt } : {}),
+    ...(locks ? { locks } : {}),
+    ...(claims ? { claims } : {}),
+    ...(fiefClaims ? { fiefClaims } : {}),
+    springs: rest.springs,
+    lakeSeeds: rest.lakeSeeds,
+    settlements: rest.settlements,
+    kingdoms: rest.kingdoms,
+    ...(rest.houses ? { houses: rest.houses } : {}),
+    ...(rest.featureNames ? { featureNames: rest.featureNames } : {}),
+    ...(rest.notes ? { notes: rest.notes } : {}),
   };
 }
 
+/** A project opened: the world, and what was wrong with the file and was put right on the way in. */
+export interface OpenedProject {
+  world: World;
+  style?: string;
+  savedAt?: string;
+  /**
+   * What was damaged in the file and was repaired while opening it, in plain words (empty for a healthy file). Nothing is
+   * written back: the file or the kept map stays as it was until the user saves or edits.
+   */
+  repairs: string[];
+}
+
+/** Collects what was repaired, counting repeats ("3 settlements …") and keeping the list short enough to read. */
+class Repairs {
+  private notes = new Map<string, number>();
+  add(message: string, count = 1): void {
+    if (count > 0) this.notes.set(message, (this.notes.get(message) ?? 0) + count);
+  }
+  list(): string[] {
+    const all = [...this.notes].map(([m, n]) => (n > 1 ? `${m} (${n}×)` : m));
+    return all.length > 10 ? [...all.slice(0, 10), `…and ${all.length - 10} more repairs`] : all;
+  }
+}
+
 /** Parse + validate a project; throws ProjectError with a human-readable reason. */
-export async function parseProject(text: string): Promise<{ world: World; style?: string; savedAt?: string }> {
+export async function parseProject(text: string): Promise<OpenedProject> {
   if (text.length > MAX_PROJECT_BYTES) throw new ProjectError('The file is too large to be a map project.');
   let raw: unknown;
   try {
@@ -98,19 +153,38 @@ export async function parseProject(text: string): Promise<{ world: World; style?
   return deserializeProject(raw);
 }
 
-export async function deserializeProject(input: unknown): Promise<{ world: World; style?: string; savedAt?: string }> {
+/**
+ * Open a project. A file that is not a map, or whose ground cannot be read, is refused; anything smaller that is wrong
+ * (a repeated number, a settlement outside the map, a layer that will not decode…) is put right, so one bad entry
+ * never costs the whole map, and each repair is listed in `repairs`.
+ */
+export async function deserializeProject(input: unknown): Promise<OpenedProject> {
   const o = migrate(input);
-  const params = readParams(o.params);
+  const fix = new Repairs();
+  const params = readParams(o.params, fix);
   const N = params.width * params.height;
 
   const heights = await decode(() => decodeFloat32(str(o.heights, 'heights'), N), 'heights');
-  for (let i = 0; i < N; i++) {
-    const h = heights[i];
-    if (!Number.isFinite(h)) throw new ProjectError('The heightmap contains invalid values.');
-    heights[i] = h < -1 ? -1 : h > 1 ? 1 : h;
+  repairHeights(heights, params.width, params.height, fix);
+  let override: Uint8Array;
+  if (typeof o.biomeOverride === 'string' && o.biomeOverride) {
+    try {
+      override = await decodeUint8(o.biomeOverride, N);
+    } catch {
+      override = new Uint8Array(N).fill(NO_OVERRIDE);
+      fix.add('The painted biomes were damaged and were dropped.');
+    }
+  } else {
+    override = new Uint8Array(N).fill(NO_OVERRIDE);
+    fix.add('The file held no painted biomes.');
   }
-  const override = await decode(() => decodeUint8(str(o.biomeOverride, 'biomeOverride'), N), 'painted biomes');
-  for (let i = 0; i < N; i++) if (override[i] !== NO_OVERRIDE && override[i] >= BIOMES.length) override[i] = NO_OVERRIDE;
+  let unknownBiomes = 0;
+  for (let i = 0; i < N; i++)
+    if (override[i] !== NO_OVERRIDE && override[i] >= BIOMES.length) {
+      override[i] = NO_OVERRIDE;
+      unknownBiomes++;
+    }
+  fix.add('Painted biomes of an unknown kind were cleared.', unknownBiomes ? 1 : 0);
 
   // Optional, and never fatal: without it a re-roll simply has nothing to protect.
   let sculpt: Uint8Array | undefined;
@@ -120,12 +194,13 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
       if (m.some((v) => v)) sculpt = m.map((v) => (v ? 1 : 0));
     } catch {
       sculpt = undefined;
+      fix.add('The record of hand-shaped ground was damaged and was dropped.');
     }
   }
 
-  const springs = arr(o.springs, 'springs').map((v) => int(v, 'spring', 0, N - 1));
-  const lakeSeeds = o.lakeSeeds === undefined ? [] : arr(o.lakeSeeds, 'lakeSeeds').map((v) => int(v, 'lake', 0, N - 1));
-  const { settlements, kingdoms } = readPolitical(o, params);
+  const springs = cells(o.springs, N, 'drawn rivers', fix);
+  const lakeSeeds = o.lakeSeeds === undefined ? [] : cells(o.lakeSeeds, N, 'drawn lakes', fix);
+  const { settlements, kingdoms } = readPolitical(o, params, fix);
 
   // Painted borders: optional and never fatal; a claim for a realm that is not there is dropped.
   let locks: Uint8Array | undefined;
@@ -136,16 +211,24 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
       if (m.some((v) => v)) locks = m.map((v) => (v > 60 ? 1 : v));
     } catch {
       locks = undefined;
+      fix.add('The locked areas were damaged and were dropped.');
     }
   }
   let claims: Int8Array | undefined;
   if (typeof o.claims === 'string') {
     try {
       const raw = Int8Array.from(await decodeUint8(o.claims, N), (b) => (b << 24) >> 24);
-      claims = raw.map((v) => (v === -1 || (v > 0 && v <= kingdoms.length) ? v : 0));
+      let stray = 0;
+      claims = raw.map((v) => {
+        if (v === -1 || (v > 0 && v <= kingdoms.length) || v === 0) return v;
+        stray++;
+        return 0;
+      });
+      fix.add('Painted realm borders that pointed at realms which are not there were dropped.', stray ? 1 : 0);
       if (!claims.some((v) => v)) claims = undefined;
     } catch {
       claims = undefined;
+      fix.add('The painted realm borders were damaged and were dropped.');
     }
   }
 
@@ -158,20 +241,27 @@ export async function deserializeProject(input: unknown): Promise<{ world: World
       if (!fiefClaims.some((v) => v)) fiefClaims = undefined;
     } catch {
       fiefClaims = undefined;
+      fix.add('The painted fief borders were damaged and were dropped.');
     }
   }
 
   const natural = deriveNatural(params, heights, override, springs, lakeSeeds, locks);
   // Houses missing from the file (an older one) are made now, from the realms, and the file itself is left as it was.
-  const houses = readHouses(o.houses, kingdoms);
+  const houses = readHouses(o.houses, kingdoms, fix);
+  const filed = kingdoms.map((k) => k.capital);
   const political = retarget(natural, { settlements, kingdoms, houses }, claims, fiefClaims);
   // Settlements on water were dropped by retarget; reconcile capitals again.
-  repairCapitals(political.settlements, political.kingdoms);
+  fix.add('Settlements that stood on water or an impossible spot were removed.', settlements.length - political.settlements.length > 0 ? 1 : 0);
+  for (const k of political.kingdoms) {
+    if (filed[k.id] >= 0 && k.capital !== filed[k.id]) fix.add(k.capital >= 0 ? `The capital of “${k.name}” was lost; another town took its place.` : `“${k.name}” lost its capital and is kept without a seat.`);
+  }
+  repairCapitals(political.settlements, political.kingdoms, fix);
   const title = typeof o.title === 'string' && o.title.trim() ? o.title.trim().slice(0, 120) : 'Untitled map';
   return {
-    world: { ...natural, ...thaiTitle(o.titleTh), ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), ...(fiefClaims ? { fiefClaims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params), notes: readNotes(o.notes, params) },
+    world: { ...natural, ...thaiTitle(o.titleTh), ...(sculpt ? { sculpt } : {}), ...(claims ? { claims } : {}), ...(fiefClaims ? { fiefClaims } : {}), title, political, featureNames: readFeatureNames(o.featureNames, params, fix), notes: readNotes(o.notes, params, fix) },
     style: typeof o.style === 'string' ? o.style : undefined,
     savedAt: typeof o.savedAt === 'string' ? o.savedAt : undefined,
+    repairs: fix.list(),
   };
 }
 
@@ -192,13 +282,18 @@ function migrate(input: unknown): Obj {
   return o;
 }
 
-function readParams(v: unknown): MapParams {
+function readParams(v: unknown, fix: Repairs): MapParams {
   if (!v || typeof v !== 'object') throw new ProjectError('The project has no map settings.');
   const p = v as Obj;
   const num = (k: string, lo: number, hi: number, fallback?: number): number => {
     const x = p[k];
     if (x === undefined && fallback !== undefined) return fallback;
-    if (typeof x !== 'number' || !Number.isFinite(x)) throw new ProjectError(`Invalid setting “${k}”.`);
+    if (typeof x !== 'number' || !Number.isFinite(x)) {
+      // The size cannot be guessed; anything else has a sensible default.
+      if (fallback === undefined) throw new ProjectError(`Invalid setting “${k}”.`);
+      fix.add(`The setting “${k}” was damaged; its default was used.`);
+      return fallback;
+    }
     return Math.min(hi, Math.max(lo, x));
   };
   const width = Math.round(num('width', MIN_SIDE, MAX_SIDE));
@@ -228,51 +323,134 @@ function tuningField(v: unknown): { tuning?: Tuning } {
   return t ? { tuning: t } : {};
 }
 
-function readPolitical(o: Obj, params: MapParams): { settlements: Settlement[]; kingdoms: Kingdom[] } {
-  const { width: W, height: H } = params;
-  const rawSettlements = arr(o.settlements, 'settlements');
-  const rawKingdoms = arr(o.kingdoms, 'kingdoms');
-  if (rawSettlements.length > 20000 || rawKingdoms.length > 64) throw new ProjectError('The project has too many settlements or kingdoms.');
-  const cultureIds = new Set(CULTURES.map((c) => c.id));
+/**
+ * Heights must be finite and within -1…1. A few damaged cells are smoothed over from their neighbours (a hole in the
+ * ground is better than a map that will not open); values just outside the range are clamped.
+ */
+function repairHeights(heights: Float32Array, W: number, H: number, fix: Repairs): void {
+  const bad: number[] = [];
+  let clamped = 0;
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i];
+    if (!Number.isFinite(h)) bad.push(i);
+    else if (h < -1 || h > 1) {
+      heights[i] = h < -1 ? -1 : 1;
+      clamped++;
+    }
+  }
+  if (bad.length > heights.length / 20) throw new ProjectError('The heightmap contains invalid values.');
+  const isBad = new Set(bad);
+  for (const i of bad) {
+    const x = i % W;
+    const y = (i - x) / W;
+    let sum = 0;
+    let n = 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || isBad.has(ny * W + nx)) continue;
+      sum += heights[ny * W + nx];
+      n++;
+    }
+    heights[i] = n ? sum / n : -0.1;
+  }
+  fix.add('Damaged cells of the heightmap were smoothed over.', bad.length ? 1 : 0);
+  fix.add('Heights outside the allowed range were clamped.', clamped ? 1 : 0);
+}
 
-  const kingdoms: Kingdom[] = rawKingdoms.map((k, i) => {
-    const e = obj(k, `kingdom ${i + 1}`);
-    if (e.id !== i) throw new ProjectError(`Kingdom ${i + 1} has an inconsistent id.`);
+/** A list of cell numbers: entries that are not cells of this map are dropped. */
+function cells(v: unknown, N: number, what: string, fix: Repairs): number[] {
+  if (!Array.isArray(v)) {
+    fix.add(`The list of ${what} was missing; none was assumed.`);
+    return [];
+  }
+  const out = v.filter((c): c is number => typeof c === 'number' && Number.isInteger(c) && c >= 0 && c < N);
+  fix.add(`Entries of the list of ${what} that are not on the map were dropped.`, out.length < v.length ? 1 : 0);
+  return out;
+}
+
+function readPolitical(o: Obj, params: MapParams, fix: Repairs): { settlements: Settlement[]; kingdoms: Kingdom[] } {
+  const { width: W, height: H } = params;
+  const rawSettlements = Array.isArray(o.settlements) ? o.settlements : [];
+  const rawKingdoms = Array.isArray(o.kingdoms) ? o.kingdoms : [];
+  if (!Array.isArray(o.settlements) || !Array.isArray(o.kingdoms)) fix.add('The list of settlements or realms was missing.');
+  if (rawSettlements.length > FILE_MAX_SETTLEMENTS) fix.add(`The file held ${rawSettlements.length} settlements; only the first ${FILE_MAX_SETTLEMENTS} were kept.`);
+  if (rawKingdoms.length > FILE_MAX_REALMS) fix.add(`The file held ${rawKingdoms.length} realms; only the first ${FILE_MAX_REALMS} were kept.`);
+  const cultureIds = new Set(CULTURES.map((c) => c.id));
+  const plain = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : null);
+  const whole = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+
+  const kingdoms: Kingdom[] = rawKingdoms.slice(0, FILE_MAX_REALMS).map((k, i) => {
+    const e = plain(k);
+    if (!e) {
+      // Realms are known by their place in the list (painted borders and houses count them), so a broken one keeps its place.
+      fix.add('A damaged realm was replaced by an empty one.');
+      return { id: i, name: 'Lost realm', culture: CULTURES[0].id, capital: -1, color: i % PALETTE, expansion: 1 };
+    }
+    if (e.id !== i) fix.add('Realm numbers were out of order and were renumbered.');
+    if (typeof e.name !== 'string') fix.add('A realm without a name was called “Unnamed realm”.');
+    if (!whole(e.capital, -1, 1e9)) fix.add('A realm whose capital could not be read was kept without a seat.');
+    if (!whole(e.color, 0, 1e6)) fix.add('A realm without a valid colour was given one.');
     return {
       id: i,
-      name: text(e.name, `kingdom ${i + 1} name`),
+      name: typeof e.name === 'string' ? text(e.name) : 'Unnamed realm',
       culture: typeof e.culture === 'string' && cultureIds.has(e.culture) ? e.culture : CULTURES[0].id,
-      capital: int(e.capital, 'kingdom capital', -1, 1e9),
-      color: ((int(e.color, 'kingdom colour', 0, 1e6) % PALETTE) + PALETTE) % PALETTE,
+      capital: whole(e.capital, -1, 1e9) ? e.capital : -1,
+      color: whole(e.color, 0, 1e6) ? e.color % PALETTE : i % PALETTE,
       expansion: typeof e.expansion === 'number' && Number.isFinite(e.expansion) ? Math.min(3, Math.max(0.3, e.expansion)) : 1,
       ...thaiOf(e.nameTh),
       ...realmExtras(e),
     };
   });
 
+  // Numbers settlements already carry, so a new one never takes a number in use.
+  let top = -1;
+  for (const s of rawSettlements.slice(0, FILE_MAX_SETTLEMENTS)) {
+    const e = plain(s);
+    if (e && whole(e.id, 0, 1e9)) top = Math.max(top, e.id);
+  }
   const ids = new Set<number>();
-  const settlements: Settlement[] = rawSettlements.map((s, i) => {
-    const e = obj(s, `settlement ${i + 1}`);
-    const id = int(e.id, 'settlement id', 0, 1e9);
-    if (ids.has(id)) throw new ProjectError(`Two settlements share the id ${id}.`);
+  const settlements: Settlement[] = [];
+  let skipped = 0;
+  let moved = 0;
+  let renumbered = 0;
+  let retyped = 0;
+  for (const s of rawSettlements.slice(0, FILE_MAX_SETTLEMENTS)) {
+    const e = plain(s);
+    if (!e || typeof e.x !== 'number' || typeof e.y !== 'number' || !Number.isFinite(e.x) || !Number.isFinite(e.y)) {
+      skipped++;
+      continue;
+    }
+    const x = Math.min(W - 1, Math.max(0, Math.round(e.x)));
+    const y = Math.min(H - 1, Math.max(0, Math.round(e.y)));
+    if (x !== e.x || y !== e.y) moved++;
+    let id = whole(e.id, 0, 1e9) ? e.id : -1;
+    if (id < 0 || ids.has(id)) {
+      id = ++top;
+      renumbered++;
+    }
     ids.add(id);
-    const kind = e.kind as SettlementKind;
-    if (!KINDS.includes(kind)) throw new ProjectError(`Settlement “${String(e.name)}” has an unknown type.`);
-    return {
+    const kind = KINDS.includes(e.kind as SettlementKind) ? (e.kind as SettlementKind) : 'village';
+    if (kind !== e.kind) retyped++;
+    settlements.push({
       id,
-      name: text(e.name, 'settlement name'),
+      name: typeof e.name === 'string' ? text(e.name) : 'Unnamed',
       kind,
-      x: int(e.x, 'settlement x', 0, W - 1),
-      y: int(e.y, 'settlement y', 0, H - 1),
+      x,
+      y,
       kingdom: -1, // recomputed from territory
       port: e.port === true,
       ...thaiOf(e.nameTh),
       population: typeof e.population === 'number' && Number.isFinite(e.population) ? Math.max(0, Math.round(e.population)) : 0,
       ...(typeof e.role === 'string' && e.role in ROLES ? { role: e.role as Role } : {}),
       ...(typeof e.notes === 'string' && e.notes ? { notes: e.notes.slice(0, MAX_NOTE) } : {}),
-    };
-  });
-  repairCapitals(settlements, kingdoms);
+    });
+  }
+  fix.add('Settlements that were damaged beyond reading were skipped.', skipped);
+  fix.add('Settlements outside the map were moved back onto it.', moved);
+  fix.add('Settlements with a missing or repeated number were given a new one.', renumbered);
+  fix.add('Settlements of an unknown kind became villages.', retyped);
+  repairCapitals(settlements, kingdoms, fix);
   return { settlements, kingdoms };
 }
 
@@ -289,25 +467,31 @@ function thaiOf(v: unknown, key = 'nameTh'): Record<string, string> {
  * Noble houses: undefined when the file has none (they are made when the map opens). Anything malformed is dropped,
  * never fatal; a house that points at a missing realm is dropped, and `reconcileHouses` repairs seats afterwards.
  */
-function readHouses(v: unknown, kingdoms: Kingdom[]): House[] | undefined {
+function readHouses(v: unknown, kingdoms: Kingdom[], fix: Repairs): House[] | undefined {
   const realms = kingdoms.length;
   if (!Array.isArray(v)) return undefined;
   const out: House[] = [];
   const ids = new Set<number>();
   const perRealm = new Map<number, number>();
   const short = (s: unknown, max: number) => (typeof s === 'string' ? s.trim().slice(0, max) : '');
-  for (const e of v.slice(0, 64 * MAX_HOUSES_PER_REALM)) {
-    if (!e || typeof e !== 'object') continue;
-    const h = e as Obj;
-    const id = h.id;
-    if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 30000 || ids.has(id)) continue;
-    const kingdom = h.kingdom;
-    if (typeof kingdom !== 'number' || !Number.isInteger(kingdom) || kingdom < 0 || kingdom >= realms) continue;
-    const seat = h.seat;
-    if (typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0) continue;
-    const name = short(h.name, 60);
-    if (!name) continue;
-    if ((perRealm.get(kingdom) ?? 0) >= MAX_HOUSES_PER_REALM) continue;
+  let dropped = 0;
+  for (const e of v.slice(0, FILE_MAX_REALMS * MAX_HOUSES_PER_REALM)) {
+    const h = e && typeof e === 'object' ? (e as Obj) : null;
+    const id = h?.id;
+    const kingdom = h?.kingdom;
+    const seat = h?.seat;
+    const name = short(h?.name, 60);
+    if (
+      !h ||
+      typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id > 30000 || ids.has(id) ||
+      typeof kingdom !== 'number' || !Number.isInteger(kingdom) || kingdom < 0 || kingdom >= realms ||
+      typeof seat !== 'number' || !Number.isInteger(seat) || seat < 0 ||
+      !name ||
+      (perRealm.get(kingdom) ?? 0) >= MAX_HOUSES_PER_REALM
+    ) {
+      dropped++;
+      continue;
+    }
     ids.add(id);
     perRealm.set(kingdom, (perRealm.get(kingdom) ?? 0) + 1);
     const arms = readArms(h.arms);
@@ -330,6 +514,7 @@ function readHouses(v: unknown, kingdoms: Kingdom[]): House[] | undefined {
       ...(note ? { notes: note } : {}),
     });
   }
+  fix.add('Noble houses that were damaged were dropped (their realms get new ones).', dropped ? 1 : 0);
   return out;
 }
 
@@ -362,43 +547,62 @@ function realmExtras(e: Obj): Partial<Kingdom> {
 const FEATURE_KINDS: readonly FeatureKind[] = ['range', 'forest', 'desert', 'lake', 'ocean', 'sea', 'bay'];
 
 /** Optional; entries that do not make sense are dropped rather than failing the whole file. */
-function readFeatureNames(v: unknown, params: MapParams): FeatureName[] {
+function readFeatureNames(v: unknown, params: MapParams, fix: Repairs): FeatureName[] {
   if (!Array.isArray(v)) return [];
   const out: FeatureName[] = [];
+  let dropped = 0;
   for (const e of v.slice(0, 5000)) {
-    if (!e || typeof e !== 'object') continue;
-    const n = e as Obj;
-    const kind = n.kind as FeatureKind;
-    if (!FEATURE_KINDS.includes(kind) || typeof n.name !== 'string' || !n.name.trim()) continue;
-    if (!Number.isInteger(n.x) || !Number.isInteger(n.y)) continue;
-    const x = n.x as number;
-    const y = n.y as number;
-    if (x < 0 || y < 0 || x >= params.width || y >= params.height) continue;
-    out.push({ kind, x, y, name: n.name.trim().slice(0, 80), ...thaiOf(n.nameTh) });
+    const n = e && typeof e === 'object' ? (e as Obj) : null;
+    const x = n?.x as number;
+    const y = n?.y as number;
+    if (
+      !n ||
+      !FEATURE_KINDS.includes(n.kind as FeatureKind) || typeof n.name !== 'string' || !n.name.trim() ||
+      !Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= params.width || y >= params.height
+    ) {
+      dropped++;
+      continue;
+    }
+    out.push({ kind: n.kind as FeatureKind, x, y, name: (n.name as string).trim().slice(0, 80), ...thaiOf(n.nameTh) });
   }
+  fix.add('Names of mountains, seas and woods that were damaged were skipped.', dropped ? 1 : 0);
   return out;
 }
 
 /** Pins, area names, grid and legend: anything malformed is skipped, never fatal. */
-function readNotes(v: unknown, params: MapParams): Notes | undefined {
+function readNotes(v: unknown, params: MapParams, fix: Repairs): Notes | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const o = v as Obj;
   const n = emptyNotes();
+  // A pin, a name's curve or a moved decoration dragged past the map's edge is brought back to the edge, never dropped.
+  const finite = (x: unknown, y: unknown) => typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y);
+  const cx = (v: number) => Math.min(params.width, Math.max(0, v));
+  const cy = (v: number) => Math.min(params.height, Math.max(0, v));
   const inMap = (x: unknown, y: unknown) => typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x <= params.width && y <= params.height;
   const str = (s: unknown, max: number) => (typeof s === 'string' ? s.slice(0, max) : '');
   const ids = new Set<number>();
+  let dropped = 0;
   for (const e of Array.isArray(o.pins) ? o.pins.slice(0, 5000) : []) {
     const p = e as Obj;
-    if (!p || !PIN_KINDS.includes(p.kind as PinKind) || !inMap(p.x, p.y) || !Number.isInteger(p.id) || ids.has(p.id as number)) continue;
+    if (!p || !PIN_KINDS.includes(p.kind as PinKind) || !finite(p.x, p.y) || !Number.isInteger(p.id) || ids.has(p.id as number)) {
+      dropped++;
+      continue;
+    }
     ids.add(p.id as number);
-    n.pins.push({ id: p.id as number, kind: p.kind as PinKind, x: p.x as number, y: p.y as number, name: str(p.name, 120) || PIN_TITLES[p.kind as PinKind], note: str(p.note, 4000) });
+    n.pins.push({ id: p.id as number, kind: p.kind as PinKind, x: cx(p.x as number), y: cy(p.y as number), name: str(p.name, 120) || PIN_TITLES[p.kind as PinKind], note: str(p.note, 4000) });
   }
   ids.clear();
   for (const e of Array.isArray(o.texts) ? o.texts.slice(0, 2000) : []) {
     const t = e as Obj;
-    if (!t || !Number.isInteger(t.id) || ids.has(t.id as number) || typeof t.text !== 'string' || !t.text.trim() || !Array.isArray(t.pts)) continue;
-    const pts = (t.pts as unknown[]).filter((q): q is [number, number] => Array.isArray(q) && inMap(q[0], q[1])).slice(0, 500).map((q) => [q[0], q[1]] as [number, number]);
-    if (pts.length < 2) continue;
+    if (!t || !Number.isInteger(t.id) || ids.has(t.id as number) || typeof t.text !== 'string' || !t.text.trim() || !Array.isArray(t.pts)) {
+      dropped++;
+      continue;
+    }
+    const pts = (t.pts as unknown[]).filter((q): q is [number, number] => Array.isArray(q) && finite(q[0], q[1])).slice(0, 500).map((q) => [cx(q[0]), cy(q[1])] as [number, number]);
+    if (pts.length < 2) {
+      dropped++;
+      continue;
+    }
     const size = typeof t.size === 'number' && Number.isFinite(t.size) ? Math.min(60, Math.max(1, t.size)) : 6;
     ids.add(t.id as number);
     n.texts.push({ id: t.id as number, text: t.text.trim().slice(0, 120), pts, size });
@@ -412,9 +616,11 @@ function readNotes(v: unknown, params: MapParams): Notes | undefined {
   const decor: DecorEdit[] = [];
   for (const e of Array.isArray(o.decor) ? o.decor.slice(0, MAX_DECOR_EDITS) : []) {
     const d = e as Obj;
-    if (!d || !DECOR_KINDS.includes(d.kind as DecorKind) || !inMap(d.ox, d.oy)) continue;
-    const moved = d.x !== undefined || d.y !== undefined;
-    if (moved && !inMap(d.x, d.y)) continue;
+    const moved = !!d && (d.x !== undefined || d.y !== undefined);
+    if (!d || !DECOR_KINDS.includes(d.kind as DecorKind) || !inMap(d.ox, d.oy) || (moved && !finite(d.x, d.y))) {
+      dropped++;
+      continue;
+    }
     const base = { kind: d.kind as DecorKind, ox: d.ox as number, oy: d.oy as number };
     if (!moved) {
       decor.push(base);
@@ -424,33 +630,37 @@ function readNotes(v: unknown, params: MapParams): Notes | undefined {
     if (Number.isInteger(d.v) && (d.v as number) >= 0 && (d.v as number) < 20) look.v = d.v as number;
     if (typeof d.s === 'number' && Number.isFinite(d.s)) look.s = Math.min(40, Math.max(1, d.s));
     if (typeof d.f === 'boolean') look.f = d.f;
-    decor.push({ ...base, x: d.x as number, y: d.y as number, ...look });
+    decor.push({ ...base, x: cx(d.x as number), y: cy(d.y as number), ...look });
   }
   n.decor = decor;
+  fix.add('Pins, area names and moved map decorations that were damaged were skipped.', dropped ? 1 : 0);
   return n;
 }
 
-/** Every kingdom needs a capital settlement; every capital belongs to exactly one kingdom. */
-function repairCapitals(settlements: Settlement[], kingdoms: Kingdom[]): void {
+/**
+ * Every capital is the capital of exactly one realm, and every realm's capital is a settlement that exists. A realm whose
+ * capital is gone (or taken by another realm) is kept without a seat and without land, as it was on screen, rather than
+ * making the whole map unreadable.
+ */
+function repairCapitals(settlements: Settlement[], kingdoms: Kingdom[], fix?: Repairs): void {
   const byId = new Map(settlements.map((s) => [s.id, s]));
-  // A realm whose capital is gone (the sea took it before older versions passed the seat on) is kept
-  // without a seat and without land, as it was on screen, rather than making the whole map unreadable.
-  for (const k of kingdoms) if (!byId.has(k.capital)) k.capital = -1;
-  const owned = new Set(kingdoms.map((k) => k.capital));
-  for (const s of settlements) {
-    if (s.kind === 'capital' && !owned.has(s.id)) s.kind = 'town';
+  const seen = new Set<number>();
+  for (const k of kingdoms) {
+    if (k.capital >= 0 && (!byId.has(k.capital) || seen.has(k.capital))) {
+      fix?.add(`“${k.name}” had no usable capital town and is kept without a seat.`);
+      k.capital = -1;
+    }
+    if (k.capital >= 0) seen.add(k.capital);
   }
+  let demoted = 0;
+  for (const s of settlements) {
+    if (s.kind === 'capital' && !seen.has(s.id)) {
+      s.kind = 'town';
+      demoted++;
+    }
+  }
+  fix?.add('Capitals of no realm became ordinary towns.', demoted);
   for (const k of kingdoms) if (k.capital >= 0) byId.get(k.capital)!.kind = 'capital';
-}
-
-function obj(v: unknown, what: string): Obj {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ProjectError(`Invalid ${what}.`);
-  return v as Obj;
-}
-
-function arr(v: unknown, what: string): unknown[] {
-  if (!Array.isArray(v)) throw new ProjectError(`Missing or invalid “${what}”.`);
-  return v;
 }
 
 function str(v: unknown, what: string): string {
@@ -458,14 +668,8 @@ function str(v: unknown, what: string): string {
   return v;
 }
 
-function text(v: unknown, what: string): string {
-  if (typeof v !== 'string') throw new ProjectError(`Invalid ${what}.`);
+function text(v: string): string {
   return v.trim().slice(0, 80) || '?';
-}
-
-function int(v: unknown, what: string, lo: number, hi: number): number {
-  if (typeof v !== 'number' || !Number.isInteger(v) || v < lo || v > hi) throw new ProjectError(`Invalid ${what}.`);
-  return v;
 }
 
 async function decode<T>(fn: () => Promise<T>, what: string): Promise<T> {

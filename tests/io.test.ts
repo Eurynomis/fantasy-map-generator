@@ -206,12 +206,9 @@ describe('project files', () => {
     await reject((f) => (f.version = 'one'), /version/);
   });
 
-  it('rejects damaged or inconsistent data', async () => {
+  it('rejects only what cannot be put right (the ground itself, the size); the rest is repaired (see loader-repairs.test.ts)', async () => {
     await reject((f) => (f.heights = 'AAAA'), /heights/);
     await reject((f) => ((f.params as Record<string, unknown>).width = 'wide'), /width/);
-    await reject((f) => delete f.settlements, /settlements/);
-    await reject((f) => ((f.settlements as Record<string, unknown>[])[0].kind = 'castle'), /unknown type/);
-    await reject((f) => ((f.settlements as Record<string, unknown>[])[0].x = 99999), /settlement x/);
   });
 
   it('opens a map whose realm lost its capital (saved by older versions) with that realm left without a seat', async () => {

@@ -282,7 +282,7 @@ export class Renderer {
           else this.refreshRoads();
           this.requestDraw();
         })
-        .catch(() => {});
+        .catch((e) => console.warn('The trees, roads and names could not be drawn in the background:', e));
     }
     this.rebuildPolitical();
     this.relayout();
@@ -329,7 +329,7 @@ export class Renderer {
         this.setRoads(roads, key);
         this.requestDraw();
       })
-      .catch(() => {});
+      .catch((e) => console.warn('The roads could not be laid in the background:', e));
   }
 
   /** Borders, names or settlements changed. */

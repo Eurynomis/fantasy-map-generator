@@ -31,7 +31,7 @@ import { MAX_EXPORT_PIXELS, POLITICAL_MODES, Renderer, type LayerVisibility, typ
 import { STYLES, THAI_FONTS, setThaiFont, styleById, thaiFontOf, type MapStyle, type ThaiFontId } from './render/style';
 import { armsOf } from './gen/heraldry';
 import { armsCanvas } from './render/heraldry';
-import { BACKUP_FORMAT, isBackup, MapLibrary, newMapId, whenEdited } from './io/library';
+import { BACKUP_FORMAT, isBackup, MapChangedElsewhere, MapLibrary, newMapId, whenEdited, type MapEntry } from './io/library';
 import { roleCounts, type Role } from './gen/realm-info';
 import { renderRoleFilter, renderRolePlaces } from './ui/role-list';
 import { PlaceSearch } from './ui/search';
@@ -329,7 +329,8 @@ async function openPristine(params: MapParams): Promise<boolean> {
     const hit = await library.findPristine(writeHash(params, ''));
     if (!hit) return false;
     const got = await library.load(hit.id);
-    if (!got) return false;
+    if (!got || got.repairs.length) return false; // a map that needed repairs is opened from My maps, where the user is told
+    known.set(hit.id, hit.updatedAt);
     await showWorld(got.world, got.style, `Open ${got.world.title}`);
     if (!hit.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
     lastAutosave = null;
@@ -344,7 +345,10 @@ function regenerate(next: MapParams, _label = 'Generate world'): void {
   inspector.close();
   busy('Shaping the world…', async () => {
     const hadWork = doc.modified;
-    if (hadWork) await saveNow();
+    if (!(await safeToLeave())) {
+      syncControls();
+      return;
+    }
     if (await openPristine(next)) {
       updateStatus();
       return;
@@ -355,7 +359,7 @@ function regenerate(next: MapParams, _label = 'Generate world'): void {
     // A new world is a new map: the one on screen keeps its own place in My maps.
     world.mapId = newMapId();
     doc.reset(world);
-    if (hadWork) toast('The map you edited is kept in My maps (press O to open it again).', 6000);
+    if (hadWork && !autosaveError) toast('The map you edited is kept in My maps (press O to open it again).', 6000);
   });
 }
 
@@ -388,12 +392,13 @@ $('btn-blank').addEventListener('click', () => {
   inspector.close();
   busy('Clearing the seas…', async () => {
     const hadWork = doc.modified;
+    if (!(await safeToLeave())) return;
     const blank = await worldJob({ op: 'blank', params: { ...readControls() } });
     blank.mapId = newMapId();
     doc.reset(blank, { edited: true });
     tools.setTool('raise');
     toast(
-      hadWork
+      hadWork && !autosaveError
         ? 'Blank map ready. Your previous map is kept in My maps.'
         : 'Blank map: paint land with Raise (R), add ranges (M) and rivers (I). Then “Re-roll realms”.',
       hadWork ? 6000 : 5000,
@@ -907,8 +912,24 @@ function updateAutosaveNote(): void {
   }
 }
 
+/** What each kept map's `updatedAt` was when this tab last read or wrote it: a different value means another tab saved it since. */
+const known = new Map<string, number>();
+/** Saves go one at a time, in the order asked: a slow earlier one must never land after a newer one and put older work back. */
+let saveQueue: Promise<unknown> = Promise.resolve();
+/** Counts edits, so a save can tell whether something changed while it was being written. */
+let editSeq = 0;
+
 /** Store `world` in My maps now (with a fresh picture when it is the one on screen). */
-async function storeWorld(world: World, edited = world !== doc.world || doc.modified): Promise<boolean> {
+function storeWorld(world: World, edited = world !== doc.world || doc.modified): Promise<boolean> {
+  const run = saveQueue.then(
+    () => storeNow(world, edited),
+    () => storeNow(world, edited),
+  );
+  saveQueue = run;
+  return run;
+}
+
+async function storeNow(world: World, edited: boolean): Promise<boolean> {
   if (!library.available) {
     autosaveError = 'this browser keeps no storage for pages';
     return false;
@@ -917,12 +938,23 @@ async function storeWorld(world: World, edited = world !== doc.world || doc.modi
   const id = world.mapId;
   const thumb = renderer.world === world ? (renderer.thumbnail({ draw: !pictured.has(id) }) ?? undefined) : undefined;
   try {
-    const e = await library.save(id, world, renderer.style.id, thumb, Date.now(), edited);
-    if (e.thumb) pictured.add(id);
+    let e: MapEntry;
+    try {
+      e = await library.save(id, world, renderer.style.id, thumb, Date.now(), edited, known.get(id));
+    } catch (err) {
+      if (!(err instanceof MapChangedElsewhere)) throw err;
+      // Another tab saved this map after this one opened it. Its version is left alone; the work here becomes a copy.
+      world.mapId = newMapId();
+      e = await library.save(world.mapId, world, renderer.style.id, thumb, Date.now(), true);
+      toast(`“${world.title}” was changed in another tab, so your edits here were kept as a separate copy in My maps. The other tab's version was left as it was.`, 10000);
+    }
+    known.set(world.mapId, e.updatedAt);
+    if (e.thumb) pictured.add(world.mapId);
     lastAutosave = new Date(e.updatedAt);
     autosaveError = '';
     return true;
   } catch (e) {
+    console.error('Could not keep the map in My maps:', e);
     const quota = e instanceof DOMException && e.name === 'QuotaExceededError';
     autosaveError = quota ? 'the browser storage is full' : 'browser storage is unavailable';
     return false;
@@ -932,13 +964,31 @@ async function storeWorld(world: World, edited = world !== doc.world || doc.modi
 async function saveNow(): Promise<void> {
   clearTimeout(autosaveTimer);
   const world = doc.world;
+  const seq = editSeq;
   const ok = await storeWorld(world);
-  if (doc.world === world) pendingSave = !ok;
+  // An edit made while this was being written is not in it: the map stays pending (its own timer is already running).
+  if (doc.world === world) pendingSave = !ok || seq !== editSeq;
   updateStatus();
+}
+
+/**
+ * Before the map on screen is replaced by another (Generate, Blank, Open…): its edits are kept in My maps, or the user has
+ * agreed to lose them. A full or unavailable browser store must not make "kept in My maps" quietly untrue.
+ */
+async function safeToLeave(): Promise<boolean> {
+  if (!doc.modified && !pendingSave) return true;
+  // An edit made while a save was being written needs one more (a few tries at most).
+  for (let i = 0; i < 3; i++) {
+    await saveNow();
+    if (!pendingSave || autosaveError) break;
+  }
+  if (!pendingSave && !autosaveError) return true;
+  return window.confirm(`Your latest edits could not be kept in this browser (${autosaveError || 'it is still saving'}).\n\nDownload a project file first if you want them. Leave this map anyway and lose those edits?`);
 }
 
 function scheduleAutosave(): void {
   const world = doc.world;
+  editSeq++;
   // Another map replaced the one that had edits waiting: keep those first.
   if (lastWorld && lastWorld !== world && lastWorld.mapId !== world.mapId && pendingSave) {
     const prev = lastWorld;
@@ -980,6 +1030,27 @@ async function showWorld(world: World, style: string | undefined, _label: string
   renderer.fit();
 }
 
+/** Tell the user what was put right while a map opened (the saved copy itself is untouched until they save or edit). */
+function reportRepairs(title: string, repairs: string[]): void {
+  if (!repairs.length) return;
+  console.warn(`Repairs made while opening “${title}”:`, repairs);
+  toast(`“${title}” had problems and was repaired while opening: ${repairs.join(' ')}`, 14000);
+}
+
+/**
+ * A kept map that needed repairs is opened repaired but left as it is in storage; the first edit saves the repaired map over it.
+ * So the text as it was kept is first put aside as its own map, once, in case a repair removed something that mattered.
+ */
+async function keepBeforeRepair(entry: MapEntry | null, json: string, title: string): Promise<void> {
+  try {
+    const name = `${title} (before repair)`.slice(0, 120);
+    if ((await library.list()).some((m) => m.title === name && m.seed === (entry?.seed ?? ''))) return;
+    await library.put(newMapId(), json, { title: name, size: entry?.size ?? '?', seed: entry?.seed ?? '', style: entry?.style, edited: true }, entry?.thumb ?? null);
+  } catch (e) {
+    console.warn('Could not put the unrepaired copy aside:', e);
+  }
+}
+
 async function openProjectText(text: string, label: string): Promise<void> {
   try {
     if (text.includes(BACKUP_FORMAT)) {
@@ -995,12 +1066,14 @@ async function openProjectText(text: string, label: string): Promise<void> {
         return;
       }
     }
-    const { world, style } = await parseProject(text);
+    const { world, style, repairs } = await parseProject(text);
+    if (!(await safeToLeave())) return;
     world.mapId = newMapId();
     await showWorld(world, style, `Open ${label}`, true);
     // An opened file goes into My maps straight away.
     await saveNow();
-    toast(`Opened “${world.title}” — it is now in My maps too.`, 4500);
+    if (repairs.length) reportRepairs(world.title, repairs);
+    else toast(`Opened “${world.title}” — it is now in My maps too.`, 4500);
   } catch (e) {
     toast(e instanceof ProjectError ? `Couldn’t open the file: ${e.message}` : 'Couldn’t open the file.', 7000);
   }
@@ -1029,15 +1102,20 @@ async function pictureOpenMap(world: World, tries = 0): Promise<void> {
 function openFromLibrary(id: string): void {
   hideResume();
   busy('Opening map…', async () => {
-    if (pendingSave) await saveNow();
+    if (!(await safeToLeave())) return;
+    // Read the stamp before the map: if another tab saves in between, the next save here finds a newer map and keeps its work as a copy.
+    const entry = await library.entry(id).catch(() => null);
     const got = await library.tryLoad(id);
     if (!got.ok) {
-      const entry = await library.entry(id).catch(() => null);
       libraryDialog.explainFailure(entry?.title ?? 'This map', got.reason, got.json);
       return;
     }
-    const entry = await library.entry(id).catch(() => null);
+    if (entry) known.set(id, entry.updatedAt);
     await showWorld(got.world, got.style, `Open ${got.world.title}`);
+    if (got.repairs.length) {
+      await keepBeforeRepair(entry, got.json, got.world.title);
+      reportRepairs(got.world.title, got.repairs);
+    }
     // A map moved over from the old autosave has no picture yet: take one once its first full frame is up.
     if (entry && !entry.thumb) window.setTimeout(() => void pictureOpenMap(got.world), 1800);
     lastAutosave = null;

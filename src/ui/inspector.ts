@@ -21,6 +21,7 @@ import {
   suggestKingdomName,
   suggestName,
 } from '../edit/political-edit';
+import { MAX_REALMS } from '../gen/limits';
 import { BIOMES } from '../gen/biomes';
 import { featureLabel, featureShown, makeFeatureName, renameFeature, userFeatureName, type FeatureKind } from '../gen/features';
 import { featureTh, getMapLang, houseLabel, houseName, houseTh, personTh, placeName, placeTh, realmName, realmTh, titleTh } from '../i18n/mapnames';
@@ -256,7 +257,9 @@ export class Inspector {
         const b = document.createElement('button');
         b.textContent = label;
         b.setAttribute('aria-pressed', String(s.kind === k));
-        b.title = k === 'capital' && s.kind !== 'capital' ? (s.kingdom >= 0 ? 'Move the realm’s capital here' : 'Found a new kingdom here') : '';
+        const noRoom = k === 'capital' && s.kingdom < 0 && w.political.kingdoms.length >= MAX_REALMS;
+        b.title = noRoom ? `A map holds at most ${MAX_REALMS} realms` : k === 'capital' && s.kind !== 'capital' ? (s.kingdom >= 0 ? 'Move the realm’s capital here' : 'Found a new kingdom here') : '';
+        b.disabled = noRoom;
         b.addEventListener('click', () => this.edit(`Make ${s.name} a ${label.toLowerCase()}`, () => setSettlementKind(this.doc.world, t.id, k)));
         g.append(b);
       }
@@ -280,7 +283,12 @@ export class Inspector {
       const actions = document.createElement('div');
       actions.className = 'actions';
       if (s.kind !== 'capital') {
-        actions.append(button('Found kingdom', () => this.edit(`Found kingdom at ${s.name}`, () => foundKingdom(this.doc.world, t.id))));
+        const found = button('Found kingdom', () => this.edit(`Found kingdom at ${s.name}`, () => foundKingdom(this.doc.world, t.id)));
+        if (w.political.kingdoms.length >= MAX_REALMS) {
+          found.disabled = true;
+          found.title = `A map holds at most ${MAX_REALMS} realms`;
+        }
+        actions.append(found);
       }
       actions.append(
         button(

@@ -79,7 +79,8 @@ describe('notes in the project file', () => {
     const file = (await serializeProject(world)) as unknown as Record<string, unknown>;
     file.notes = { pins: [{ id: 0, kind: 'dragon', x: 1, y: 1 }, { id: 1, kind: 'cave', x: -5, y: 1 }, { id: 2, kind: 'cave', x: 5, y: 5, name: 'Deep Hole' }], texts: [{ id: 0, text: '', pts: [] }], grid: { type: 'spiral', km: 1e9 }, legend: 'yes' };
     const back = await parseProject(JSON.stringify(file));
-    expect(back.world.notes!.pins.map((p) => p.name)).toEqual(['Deep Hole']);
+    // A pin of an unknown kind is dropped; one beyond the map's edge is brought back to the edge.
+    expect(back.world.notes!.pins.map((p) => [p.name, p.x])).toEqual([['Cave', 0], ['Deep Hole', 5]]);
     expect(back.world.notes!.texts).toEqual([]);
     expect(back.world.notes!.grid).toEqual({ type: 'none', km: 1000 });
     expect(back.world.notes!.legend).toBe(false);
@@ -292,7 +293,7 @@ describe('moving and deleting generated decorations', () => {
     setDecor(n, 'church', 12, 13, null);
     expect(applyDecor(items, n.decor, ['windmill', 'church', 'tower', 'ruin'])).toHaveLength(3);
   });
-  it('is one undo step, survives the project file, and drops malformed edits', async () => {
+  it('is one undo step, survives the project file, and drops malformed edits and keeps moves dragged past the edge', async () => {
     const doc = new MapDoc(generateWorld(params));
     doc.begin();
     setDecor(notesOf(doc.world), 'church', 70, 41, [72, 43], { variant: 1 });
@@ -304,6 +305,7 @@ describe('moving and deleting generated decorations', () => {
     const o = JSON.parse(JSON.stringify(await serializeProject(doc.world)));
     o.notes.decor.push({ kind: 'dragon', ox: 1, oy: 1 }, { kind: 'ship', ox: 5, oy: 5, x: 9999, y: 1 }, { kind: 'ship', ox: -3, oy: 2 }, 7);
     const back = (await parseProject(JSON.stringify(o))).world;
-    expect(back.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43, v: 1 }]);
+    // A move dragged past the edge is kept at the edge; an unknown kind and an original spot off the map are dropped.
+    expect(back.notes?.decor).toEqual([{ kind: 'church', ox: 70, oy: 41, x: 72, y: 43, v: 1 }, { kind: 'ship', ox: 5, oy: 5, x: params.width, y: 1 }]);
   });
 });

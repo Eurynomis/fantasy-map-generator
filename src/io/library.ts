@@ -38,6 +38,17 @@ export function isBackup(b: unknown): b is MapsBackup {
   return !!b && typeof b === 'object' && (b as MapsBackup).format === BACKUP_FORMAT && Array.isArray((b as MapsBackup).maps);
 }
 
+/**
+ * Another tab (or window) saved this map after this one last read or wrote it. Saving over it would silently throw away
+ * that tab's work, so the save is refused and the caller keeps its own work as a separate copy.
+ */
+export class MapChangedElsewhere extends Error {
+  constructor(public entry: MapEntry) {
+    super('this map was changed in another tab');
+    this.name = 'MapChangedElsewhere';
+  }
+}
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -119,15 +130,27 @@ export class MapLibrary {
    * Store `world` as map `id` (new or existing). `thumb` undefined keeps the
    * stored picture; null clears it.
    */
-  async save(id: string, world: World, style?: string, thumb?: string | null, now = Date.now(), edited = true): Promise<MapEntry> {
+  async save(id: string, world: World, style?: string, thumb?: string | null, now = Date.now(), edited = true, expect?: number): Promise<MapEntry> {
     const project = await serializeProject(world, style);
-    return this.put(id, JSON.stringify(project), { title: world.title, size: `${world.params.width} × ${world.params.height}`, seed: world.params.seed, style, key: writeHash(world.params, ''), edited }, thumb, now);
+    return this.put(id, JSON.stringify(project), { title: world.title, size: `${world.params.width} × ${world.params.height}`, seed: world.params.seed, style, key: writeHash(world.params, ''), edited }, thumb, now, expect);
   }
 
-  /** Store a project file's text as map `id` (used for imports and old autosaves). */
-  async put(id: string, json: string, info: Pick<MapEntry, 'title' | 'size' | 'seed' | 'key' | 'edited'> & { style?: string }, thumb?: string | null, now = Date.now()): Promise<MapEntry> {
+  /**
+   * Store a project file's text as map `id` (used for imports and old autosaves). With `expect` (the `updatedAt` this
+   * caller last saw or wrote), a map that has been saved by anyone else since is left alone and `MapChangedElsewhere`
+   * is thrown. The check and the write are one transaction, so two tabs cannot both pass it.
+   */
+  async put(id: string, json: string, info: Pick<MapEntry, 'title' | 'size' | 'seed' | 'key' | 'edited'> & { style?: string }, thumb?: string | null, now = Date.now(), expect?: number): Promise<MapEntry> {
     const db = await this.open();
-    const old = await this.entry(id);
+    const tx = db.transaction([META, DATA], 'readwrite');
+    const finished = done(tx);
+    finished.catch(() => undefined); // an abort below is reported by the throw, not twice
+    const meta = tx.objectStore(META);
+    const old = ((await req(meta.get(id))) as MapEntry | undefined) ?? null;
+    if (expect !== undefined && old && old.updatedAt !== expect) {
+      tx.abort();
+      throw new MapChangedElsewhere(old);
+    }
     const entry: MapEntry = {
       id,
       title: info.title,
@@ -140,10 +163,9 @@ export class MapLibrary {
       ...(info.key ? { key: info.key } : {}),
       ...editedFlag(old, info.edited),
     };
-    const tx = db.transaction([META, DATA], 'readwrite');
-    tx.objectStore(META).put(entry);
+    meta.put(entry);
     tx.objectStore(DATA).put({ id, json });
-    await done(tx);
+    await finished;
     return entry;
   }
 
@@ -153,13 +175,13 @@ export class MapLibrary {
   }
 
   /** The map's world (with its id set), or null if it is gone or unreadable. */
-  async load(id: string): Promise<{ world: World; style?: string } | null> {
+  async load(id: string): Promise<{ world: World; style?: string; repairs: string[] } | null> {
     const r = await this.tryLoad(id);
-    return r.ok ? { world: r.world, style: r.style } : null;
+    return r.ok ? { world: r.world, style: r.style, repairs: r.repairs } : null;
   }
 
   /** Like `load`, but says why a map could not be opened, and hands back its stored text so it can be saved. Reads only. */
-  async tryLoad(id: string): Promise<{ ok: true; world: World; style?: string } | { ok: false; reason: string; json: string | null }> {
+  async tryLoad(id: string): Promise<{ ok: true; world: World; style?: string; repairs: string[]; json: string } | { ok: false; reason: string; json: string | null }> {
     let json: string | null = null;
     try {
       json = await this.rawJson(id);
@@ -168,9 +190,9 @@ export class MapLibrary {
     }
     if (json === null) return { ok: false, reason: 'its data is missing from this browser’s storage (only the list entry is left)', json: null };
     try {
-      const { world, style } = await parseProject(json);
+      const { world, style, repairs } = await parseProject(json);
       world.mapId = id;
-      return { ok: true, world, style };
+      return { ok: true, world, style, repairs, json };
     } catch (e) {
       return { ok: false, reason: errText(e), json };
     }

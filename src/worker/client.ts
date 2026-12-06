@@ -51,7 +51,7 @@ function getWorker(): Worker | null {
             build.extras = null;
             return x;
           });
-          build.extras.catch(() => {});
+          build.extras.catch((e) => console.warn('The trees, roads and names could not be drawn in the background:', e));
         }
         p.resolve(build);
       } else if ('roads' in r) p.resolve(r.roads);

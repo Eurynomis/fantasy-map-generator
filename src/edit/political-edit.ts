@@ -4,6 +4,7 @@ import { LAND } from '../gen/hydrology';
 import { cultureById, NameBook } from '../gen/names';
 import { fiefMetrics, houseCapacity, houseNameBook, LOWEST_TIER, type House } from '../gen/houses';
 import { cultureFor, generatePolitical, type Kingdom, type Settlement, type SettlementKind } from '../gen/political';
+import { MAX_REALMS, MAX_SETTLEMENTS } from '../gen/limits';
 import { retarget, type World } from '../gen/world';
 
 /**
@@ -87,13 +88,14 @@ export function sampleRealmNames(world: World, kingdom: Kingdom, n = 5): string[
 
 const rank = (s: Settlement) => (s.kind === 'capital' ? 0 : s.kind === 'town' ? 1 : s.kind === 'fort' ? 3 : 2);
 
-/** Add a settlement on a land cell. Returns it, or null if the cell is water. */
+/** Add a settlement on a land cell. Returns it, or null if the cell is water (or the map already holds as many as it can). */
 export function addSettlement(world: World, x: number, y: number, kind: Exclude<SettlementKind, 'capital'>): Settlement | null {
   const { width: W } = world.params;
   x = Math.round(x);
   y = Math.round(y);
   const c = y * W + x;
   if (x < 0 || y < 0 || x >= W || y >= world.params.height || world.hydro.water[c] !== LAND) return null;
+  if (world.political.settlements.length >= MAX_SETTLEMENTS) return null;
   const s: Settlement = {
     id: nextSettlementId(world),
     name: kind === 'fort' ? `Fort ${suggestName(world, c)}` : suggestName(world, c),
@@ -117,6 +119,8 @@ export function moveSettlement(world: World, id: number, x: number, y: number): 
   if (!s || x < 0 || y < 0 || x >= W || y >= H || world.hydro.water[y * W + x] !== LAND) return false;
   s.x = x;
   s.y = y;
+  // The town now stands in whichever realm owns the ground it was dropped on (a capital's borders are worked out by the caller).
+  s.kingdom = world.political.territory[y * W + x];
   return true;
 }
 
@@ -190,13 +194,16 @@ export function setSettlementKind(world: World, id: number, kind: SettlementKind
     return;
   }
   s.kind = kind;
+  // A house's seat must be a town or a village: made a fort, it has to move (and the fiefs follow).
+  if (kind === 'fort' && (pol.houses ?? []).some((h) => h.seat === s.id)) refreshTerritory(world);
 }
 
-/** Make a settlement the capital of a brand-new kingdom. */
+/** Make a settlement the capital of a brand-new kingdom (null when there is no such settlement, or the map holds `MAX_REALMS` already). */
 export function foundKingdom(world: World, settlementId: number): Kingdom | null {
   const s = findSettlement(world, settlementId);
   if (!s) return null;
   const pol = world.political;
+  if (s.kind !== 'capital' && pol.kingdoms.length >= MAX_REALMS) return null;
   const { width: W } = world.params;
   // If it was the capital of another kingdom, that kingdom needs a new capital first.
   if (s.kind === 'capital') return pol.kingdoms.find((k) => k.capital === s.id) ?? null;

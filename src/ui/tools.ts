@@ -1,6 +1,7 @@
 import { B, BIOMES, NO_OVERRIDE } from '../gen/biomes';
 import type { MapDoc } from '../edit/history';
 import { addSettlement, findHouse, findSettlement, hasPaintedBorders, hasPaintedFiefs, moveSettlement, paintClaims, paintFiefClaims, realmHouses, refreshTerritory, resetClaims, resetFiefClaims } from '../edit/political-edit';
+import { MAX_SETTLEMENTS } from '../gen/limits';
 import { fiefAreas, houseColor, shownDomain, shownLeaderLine } from '../gen/houses';
 import { houseLabel, houseName, realmName } from '../i18n/mapnames';
 import { hasLocks, paintLocks } from '../edit/lock-edit';
@@ -173,7 +174,7 @@ export class Tools {
   /** The raise / lower stroke in progress (max-of-stroke, see BrushStroke). */
   private brushStroke: BrushStroke | LevelStroke | null = null;
   private previewQueued = false;
-  private drag: { id: number; moved: boolean; sx: number; sy: number } | null = null;
+  private drag: { id: number; moved: boolean; sx: number; sy: number; realm: number } | null = null;
   private active = false;
   private buttons = new Map<ToolId, HTMLButtonElement>();
   private undoBtn!: HTMLButtonElement;
@@ -773,7 +774,7 @@ export class Tools {
         this.decorDrag = { kind: d.kind, look: d.look, ox: d.ox, oy: d.oy, gx: wx0 - d.x, gy: wy0 - d.y, sx: p.x, sy: p.y, moved: false, to: [d.x, d.y] };
         return true;
       }
-      this.drag = { id, moved: false, sx: p.x, sy: p.y };
+      this.drag = { id, moved: false, sx: p.x, sy: p.y, realm: findSettlement(doc.world, id)?.kingdom ?? -1 };
       return true;
     }
     if (this.tool === 'city' || this.tool === 'pin') return true;
@@ -987,7 +988,9 @@ export class Tools {
         return;
       }
       const s = findSettlement(doc.world, d.id);
-      if (s?.kind === 'capital') refreshTerritory(doc.world);
+      // Borders follow a capital; a house follows its seat; a town dropped across a border changes realm: all of them need
+      // the realms and fiefs worked out again so nothing is left pointing at the old arrangement.
+      if (s && (s.kind === 'capital' || s.kingdom !== d.realm || (doc.world.political.houses ?? []).some((h) => h.seat === s.id))) refreshTerritory(doc.world);
       doc.commit(`Move ${s?.name ?? 'settlement'}`, { kind: 'political' });
       return;
     }
@@ -998,7 +1001,7 @@ export class Tools {
       const s = addSettlement(doc.world, wx, wy, this.cityKind);
       if (!s) {
         doc.cancel();
-        this.host.toast('Settlements need dry land.');
+        this.host.toast(doc.world.political.settlements.length >= MAX_SETTLEMENTS ? `A map holds at most ${MAX_SETTLEMENTS} settlements.` : 'Settlements need dry land.');
         return;
       }
       doc.commit(`Add ${s.name}`, { kind: 'political' });
@@ -1046,7 +1049,9 @@ export class Tools {
     }
     if (tool === 'text') {
       doc.begin();
-      const t = addText(notesOf(doc.world), stroke);
+      // A curve dragged past the map's edge ends at the edge: the saved file keeps names inside the map.
+      const { width: tw, height: th } = doc.world.params;
+      const t = addText(notesOf(doc.world), stroke.map(([x, y]) => [Math.min(tw, Math.max(0, x)), Math.min(th, Math.max(0, y))] as [number, number]));
       if (!t) {
         doc.cancel();
         this.host.toast('Drag a longer curve along the area to name it.');

@@ -185,9 +185,22 @@ export class MapDoc {
    */
   async commitAsync(label: string, derive: (w: World) => Promise<World>): Promise<boolean> {
     if (!this.record(label)) return false;
-    this.world = await derive(this.world);
+    this.world = await this.derived(this.world, derive);
     this.emit('all');
     return true;
+  }
+
+  /**
+   * `derive` (a Web Worker) did not deliver: the same work is done here, slower. The ground has already changed by now, so
+   * the map must never be left with rivers, climate and biomes from before it.
+   */
+  private async derived(w: World, derive: (w: World) => Promise<World>): Promise<World> {
+    try {
+      return await derive(w);
+    } catch (e) {
+      console.error('Re-deriving the map off the page failed; doing it here instead:', e);
+      return rederiveWorld(w);
+    }
   }
 
   /** Push the edit since `begin()` onto the undo stack (no rederive, no event). */
@@ -293,7 +306,7 @@ export class MapDoc {
   private async restoreAsync(e: Entry, which: 'before' | 'after', derive: (w: World) => Promise<World>): Promise<void> {
     const { next, terrain } = this.restored(e, which);
     if (terrain) {
-      this.world = await derive(next);
+      this.world = await this.derived(next, derive);
       this.emit('all');
     } else this.finishPolitical(e, next);
   }
